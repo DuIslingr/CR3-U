@@ -49,7 +49,10 @@ bool CameraFigure::at(float t, Mat34& world, float& fovY, float& zn, float& zf) 
     fovY = c.fovY;
     for (size_t k = 0; k < skel_.userChannels.size() && k < user.size(); ++k) // (its field of view, animated: EventScene::camera's)
         if (skel_.userChannels[k].material == c.hash && user[k] > 0.5f && user[k] < 179) fovY = user[k];
-    zn = std::max(c.near, 0.05f), zf = std::min(c.far * 5, 5000.0f);
+    // (the far plane: the record's own at least - MVGL's Camera draws to it, VistaCamera::SetLayerCamera unchanged.
+    // CR2-U's five times it, capped at 5000, for the rest: s000_t01_00201's 9999.999 clipped e0019f's sky - its
+    // joints x2.5 - to the clear colour's black above the ship)
+    zn = std::max(c.near, 0.05f), zf = std::max(std::min(c.far * 5, 5000.0f), c.far);
     zf = std::max(zf, zn * 2);
     return true;
 }
@@ -289,7 +292,7 @@ bool EventScene::camera(Mat34& world, float& fovY, float& zn, float& zf, float l
                 camera_.anim.poseAbsolute(camera_.skel.basePose, std::clamp(t * camera_.anim.sampleRate(), 0.0f, frames), &user);
                 if (k < user.size() && user[k] > 0.5f && user[k] < 179) fovY = user[k];
             }
-    zn = std::max(c.near, 0.05f), zf = std::min(c.far * 5, 5000.0f);
+    zn = std::max(c.near, 0.05f), zf = std::max(std::min(c.far * 5, 5000.0f), c.far); // (CameraFigure::at's)
     zn = std::max(zn, 0.001f), zf = std::max(zf, zn * 2);
     return true;
 }

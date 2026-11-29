@@ -773,7 +773,8 @@ void Viewer::drawCr3GeneLab(cr3::EventRuntime& ev, int w, int h, bool front) {
                     cr3UiPut(b == geneLabFocus ? "combtntexttap_fr00" : "combtntext_fr00", "", float(id) / 30, cx, cy, view);
                 if (cr3UiCall(panel, "call_comBtnR", cx, cy)) cr3UiPut("combtnr", "", 0, cx, cy, view);
                 float ax, ay, bx, by;
-                if (!off && cr3UiCall(panel, "tapAreaS01", ax, ay) && cr3UiCall(panel, "tapAreaE01", bx, by)) geneLabTaps.push_back({ax, ay, bx, by, id});
+                if (!off)
+                    for (const auto& [ax, ay, bx, by] : cr3UiTapAreas(panel)) geneLabTaps.push_back({ax, ay, bx, by, id});
             }
             {
                 cr3UiTint[0] = cr3UiTint[1] = cr3UiTint[2] = 1.0f;
@@ -1365,7 +1366,7 @@ void Viewer::drawGeneAsk(int w, int h, const Mat4& view) {
         if (cr3UiCall(panel, "call_comBtnText_fr00", cx, cy)) cr3UiPut(b == geneLabFocus ? "combtntexttap_fr00" : "combtntext_fr00", "", float(id) / 30, cx, cy, view);
         if (cr3UiCall(panel, "call_comBtnR", cx, cy)) cr3UiPut("combtnr", "", 0, cx, cy, view);
         float ax, ay, bx, by;
-        if (cr3UiCall(panel, "tapAreaS01", ax, ay) && cr3UiCall(panel, "tapAreaE01", bx, by)) geneLabTaps.push_back({ax, ay, bx, by, b == 0 ? kTapYes : kTapNo});
+        for (const auto& [ax, ay, bx, by] : cr3UiTapAreas(panel)) geneLabTaps.push_back({ax, ay, bx, by, b == 0 ? kTapYes : kTapNo});
     }
 }
 
@@ -3321,7 +3322,7 @@ void Viewer::drawCr3Shop(cr3::EventRuntime& ev, int w, int h, bool front) {
                 if (cr3UiCall(panel, "call_comBtnIcon_fr00", cx, cy)) cr3UiPut("combtnicon_fr00", "", float(id) / 30, cx, cy, view);
                 if (cr3UiCall(panel, "call_comBtnText_fr00", cx, cy)) cr3UiPut(b == m.focus ? "combtntexttap_fr00" : "combtntext_fr00", "", float(id) / 30, cx, cy, view);
                 if (cr3UiCall(panel, "call_comBtnR", cx, cy)) cr3UiPut("combtnr", "", 0, cx, cy, view);
-                if (cr3UiCall(panel, "tapAreaS01", ax, ay) && cr3UiCall(panel, "tapAreaE01", bx, by)) cr3CampTaps.push_back({ax, ay, bx, by, m.screen == 0 ? id : kTapShopSecond + b});
+                for (const auto& [ax, ay, bx, by] : cr3UiTapAreas(panel)) cr3CampTaps.push_back({ax, ay, bx, by, m.screen == 0 ? id : kTapShopSecond + b});
             }
         }
     }
@@ -3910,7 +3911,8 @@ void Viewer::drawCr3SpacePort(cr3::EventRuntime& ev, int w, int h, bool front) {
                 if (cr3UiCall(panel, "call_comBtnR", cx, cy)) cr3UiPut("combtnr", "", 0, cx, cy, view);
                 cr3UiTint[0] = cr3UiTint[1] = cr3UiTint[2] = 1;
                 float ax, ay, bx, by;
-                if (!off && cr3UiCall(panel, "tapAreaS01", ax, ay) && cr3UiCall(panel, "tapAreaE01", bx, by)) cr3CampTaps.push_back({ax, ay, bx, by, id});
+                if (!off)
+                    for (const auto& [ax, ay, bx, by] : cr3UiTapAreas(panel)) cr3CampTaps.push_back({ax, ay, bx, by, id});
             }
         }
         drawCr3CampFooter(w, h, view);

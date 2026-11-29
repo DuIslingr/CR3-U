@@ -4825,7 +4825,7 @@ void Viewer::drawCr3BattleHud(int w, int h) {
                     cr3UiPut(focused ? "combtntexttap_fr00" : "combtntext_fr00", "", float(id) / 30, cx, cy, view);
                 if (cr3UiCall(panel, "call_comBtnR", cx, cy)) cr3UiPut("combtnr", "", 0, cx, cy, view);
                 float ax, ay, bx, by;
-                if (cr3UiCall(panel, "tapAreaS01", ax, ay) && cr3UiCall(panel, "tapAreaE01", bx, by)) cr3Taps.push_back({ax, ay, bx, by, b});
+                for (const auto& [ax, ay, bx, by] : cr3UiTapAreas(panel)) cr3Taps.push_back({ax, ay, bx, by, b});
                 cr3UiTintMaterial.clear();
                 cr3UiMaterialTint[0] = cr3UiMaterialTint[1] = cr3UiMaterialTint[2] = 1;
             }

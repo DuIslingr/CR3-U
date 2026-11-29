@@ -3306,6 +3306,8 @@ struct Viewer {
         int id; // (a button's: 17, 28, 21, 29, 30, 31; -1 back; kTapCard + n a card, kTapRow + n a row, kTapTab + n a tab; kTapMix the mix button; kTapYes / kTapNo)
     };
     static Cr3GeneLabTap circleTap(float cx, float cy, float ax, float ay, int id);
+    // a part's tap areas, each x0, y0, x1, y1 (UI units): every tapAreaS<n> / E<n> box and tapAreaCP<n> / AP<n> circle's square
+    std::vector<std::array<float, 4>> cr3UiTapAreas(const UiFig& u);
     std::vector<Cr3GeneLabTap> modeTaps; // (CR3's title's mode select: its buttons, its Yes / No)
     static constexpr int kTapCard = 1000, kTapRow = 2000, kTapTab = 3000, kTapMix = 4000, kTapYes = 4001, kTapNo = 4002, kTapOk = 4003, kTapAlert = 4004;
     static constexpr int kTapGeneTab = 9020, kTapGeneSort = 9022; // (the camp gene footer's Parameters / Skills - + 1 -, its sort button)

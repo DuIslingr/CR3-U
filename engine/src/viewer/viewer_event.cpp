@@ -1838,7 +1838,7 @@ void Viewer::drawCr3ModeSelect(int w, int h) {
                 if (cr3UiCall(panel, "call_comBtnR", cx, cy)) cr3UiPut("combtnr", "", 0, cx, cy, view, a);
                 cr3UiTintMaterial.clear();
                 cr3UiMaterialTint[0] = cr3UiMaterialTint[1] = cr3UiMaterialTint[2] = 1;
-                if (cr3UiCall(panel, "tapAreaS01", ax, ay) && cr3UiCall(panel, "tapAreaE01", bx, by))
+                for (const auto& [ax, ay, bx, by] : cr3UiTapAreas(panel))
                     modeTaps.push_back({std::min(ax, bx), std::min(ay, by), std::max(ax, bx), std::max(ay, by), b == 0 ? kTapModeYes : kTapModeNo});
             }
         }
@@ -2869,7 +2869,8 @@ void Viewer::drawYesNo(cr3::EventRuntime& ev, int w, int h) {
         if (cr3UiCall(panel, "call_comBtnText_fr00", cx, cy)) cr3UiPut("combtntext_fr00", "", float(id) / 30, cx, cy, view, a);
         if (cr3UiCall(panel, "call_comBtnR", cx, cy)) cr3UiPut("combtnr", "", 0, cx, cy, view, a);
         float ax, ay, bx, by;
-        if (!closing && cr3UiCall(panel, "tapAreaS01", ax, ay) && cr3UiCall(panel, "tapAreaE01", bx, by)) yesNoRects.push_back({b == 0, ax / 10, ay / 10, bx / 10, by / 10});
+        if (!closing)
+            for (const auto& [ax, ay, bx, by] : cr3UiTapAreas(panel)) yesNoRects.push_back({b == 0, ax / 10, ay / 10, bx / 10, by / 10});
         cr3UiTintMaterial.clear();
         cr3UiMaterialTint[0] = cr3UiMaterialTint[1] = cr3UiMaterialTint[2] = 1;
     }
@@ -3627,8 +3628,8 @@ void Viewer::drawClearedSaveChoices(int w, int h, const Mat4& view) {
             drawUiText(tr(labels[b]), fitUiTextSize(tr(labels[b]), 22, room, w, h), (left + labelRight + 0.08f) / 20, (bottom + top) / 20, w, h, false,
                        enabled ? (b == m.askFocus ? 0.0f : 0.08f) : 0.6f, room);
         }
-        if (enabled && cr3UiCall(panel, "tapAreaS01", ax, ay) && cr3UiCall(panel, "tapAreaE01", bx, by))
-            saveTaps.push_back({ax, ay, bx, by, ids[b]});
+        if (enabled)
+            for (const auto& [ax, ay, bx, by] : cr3UiTapAreas(panel)) saveTaps.push_back({ax, ay, bx, by, ids[b]});
     }
 }
 

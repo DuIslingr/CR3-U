@@ -5531,6 +5531,25 @@ auto Viewer::circleTap(float cx, float cy, float ax, float ay, int id) -> Cr3Gen
     return {cx - r, cy - r, cx + r, cy + r, id};
 }
 
+// (CRXPartsBase::ProvisionalCheckHitTapCollision 0x906550 -> ProvisionalCheckHitCollision 0x90657c: a part is hit
+// in any of its tap areas - each tapAreaS<n> / tapAreaE<n> box, each tapAreaCP<n> / tapAreaAP<n> circle, its centre
+// and a point on its edge. comBtnPanel's box is its label; its round button at the end, call_comBtnR, its circle)
+std::vector<std::array<float, 4>> Viewer::cr3UiTapAreas(const UiFig& u) {
+    std::vector<std::array<float, 4>> out;
+    for (const std::string& j : u.joints) {
+        const bool box = j.compare(0, 8, "tapAreaS") == 0, circle = j.compare(0, 9, "tapAreaCP") == 0;
+        if (!box && !circle) continue;
+        float ax, ay, bx, by;
+        if (!uiJoint(u, j, ax, ay) || !uiJoint(u, (box ? "tapAreaE" : "tapAreaAP") + j.substr(box ? 8 : 9), bx, by)) continue;
+        if (box) out.push_back({ax, ay, bx, by});
+        else {
+            const Cr3GeneLabTap c = circleTap(ax, ay, bx, by, 0);
+            out.push_back({c.x0, c.y0, c.x1, c.y1});
+        }
+    }
+    return out;
+}
+
 // a value in a panel's numbered digit joints (call_<prefix>_001 ..): InterfaceMain::SetViewNumbers
 void Viewer::cr3UiDigits(const UiFig& panel, const std::string& prefix, const std::string& figure, long value, int places, int offset,
                  const Mat4& view, bool hideLead) {
