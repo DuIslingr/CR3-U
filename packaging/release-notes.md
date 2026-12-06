@@ -1,43 +1,55 @@
-# CR3-U v0.7.3
+# CR3-U v0.7.4
 
-Touch play in battle as the original has it, the port's own menus in nine languages, and fan
-translations as loose files. Since [v0.7.2](https://github.com/DuIslingr/CR3-U/releases/tag/v0.7.2);
-everything in its notes still applies.
+Fixes from players' reports, SDL 3.5 on every platform, Steam Deck fixes and a cleaner text outline.
+Since [v0.7.3](https://github.com/DuIslingr/CR3-U/releases/tag/v0.7.3); everything in its notes still
+applies.
 
 ## New
 
-- **Menu Language** (Options > Other): the port's own text - its Options rows and help lines, the first
-  start's setup, the Vita save import - in English, Japanese, French, German, Spanish, Simplified or
-  Traditional Chinese, Korean or Russian. *Auto* follows the game text's language; until you pick one,
-  your system's language is used. The game's own text still comes from your copy. The translations are
-  machine translations (the Russian Options wording is metastigma's), not yet reviewed by native
-  speakers: corrections are welcome, and a `lang/<code>.po` beside the game can be tried without
-  building (`engine/lang/README.md`).
-- **Fan translations as loose files:** a translation's files now also work taken out of its
-  `.psp2.mvgl` archives, in `translation/<code>/` - its message files straight in the folder, or in the
-  archives' own folders (`message/`, `images/` ...). Beside the archives, loose files are read over
-  the archives' copies, so a few corrected files can sit beside the whole patch.
+- **Text Outline** (Options > Graphics): *Fixed* draws the text's black outline once, antialiased, with
+  no darker spots where the original's eight offset copies overlap; *Original* keeps those copies.
+  Fixed is the default.
+- **Quit on desktop:** a *Quit Game* row at the bottom of Options' Sound tab and a Quit button on the
+  title screen, both asking first. Escape on the title now asks instead of quitting at once.
+- **F11 / Alt+Enter** switches fullscreen for this session only; the Display mode chosen in Options is
+  what the next start uses.
 
 ## Fixed
 
-- **Battle by touch:** tapping a skill or item that isn't highlighted now highlights it and shows its
-  description; a second tap uses it, as in the original. Before, the first tap used it, so the
-  descriptions couldn't be read.
-- **A back button in battle:** while choosing commands, skills or targets, the original's back button is
-  in the bottom-right corner. From the targets it goes back to the skill list with that skill still
-  highlighted, from the list to the commands, from the commands to the previous character or the first
-  menu. Backspace, the Android back key and the pad's × now go back the same way.
-- **Long descriptions:** a help line too long for its box no longer runs off the screen; after a
-  moment it scrolls sideways inside the box, as the original's do.
-- **Linux, AMD graphics:** FSR 4 is a little faster at 4K (about 0.3 ms a frame).
+- **Fast-forward in story scenes:** the fast-forward button now stays up for the whole scene, between
+  lines too, instead of only while a line was being typed. Hold it to rush the text and the scene.
+  Before, it showed with each new line and was gone before it could be used.
+- **Round buttons:** the round button at the end of Yes / No and other menu buttons (the title's file
+  question, the camp, shops, battle) now takes taps; before, only the text beside it did.
+- **The opening's ship:** a black patch no longer cuts into the sky above the ship.
+- **Battle sounds:** choosing a command, skill, item or target plays the menu's confirm sound, not an
+  effect's blast.
+- **The camp:** the player no longer walks on behind the camp or the field's other menus.
+- **Looping motions:** a scene's looping motion that runs past the end of its animation now holds
+  the last pose until the loop starts again, as in the original, instead of jumping to the first.
+- **The Black Jacket:** once the hero wears it, his sister notices and the stairs let him down; before,
+  the house's upper floor couldn't be left.
+- **Menus' art with Sharp filtering:** only the 3D world is sharpened now; the menus, windows and HD
+  interface art stay smooth.
+- **Steam Deck (Gaming Mode):** the window is named *Chaos Rings III*; the first start's setup fills the
+  screen and can be answered with the gamepad; no "Triangle: Pause" line over scenes.
+- **Desktop:** the window no longer flashes at the wrong size when it opens; the port's own button
+  labels shrink to fit longer translations.
+- **Controllers:** SDL 3.5 on every platform (it was Windows only), for pads 3.4 doesn't find (the
+  Flydigi Vader 4 Pro among them).
+- **Building for Android** no longer fails with `-lliblzma` after CMake re-runs
+  ([#8](https://github.com/DuIslingr/CR3-U/issues/8)).
+- **Phones:** the log (`cr3view.log`) now records the keyboard, the screen's size and the app going to
+  the background and back, to help with reports like
+  [#9](https://github.com/DuIslingr/CR3-U/issues/9).
 
 ### Thanks
 
-- [ferrervicente14-creator](https://github.com/ferrervicente14-creator) reported the battle's skill
-  descriptions and the missing back button ([#7](https://github.com/DuIslingr/CR3-U/issues/7)).
-- [metastigma](https://github.com/metastigma) asked for the menus in every language
-  ([CRO-U #10](https://github.com/DuIslingr/CRO-U/issues/10)) and for loose translation files
-  ([CRO-U #11](https://github.com/DuIslingr/CRO-U/issues/11)), and wrote the Russian Options wording.
+- [metastigma](https://github.com/metastigma) for the Text Outline and the smooth menus under Sharp,
+  from their fork.
+- [alextosaga-png](https://github.com/alextosaga-png) for the Android build report
+  ([#8](https://github.com/DuIslingr/CR3-U/issues/8)), and the players who reported the camp, the
+  jacket, the battle sound, the round buttons, the ship and the fast-forward button.
 
 ## Downloads
 

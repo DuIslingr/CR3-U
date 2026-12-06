@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 project(CR3U LANGUAGES C CXX)
 # (the iOS bundle's version - numbers alone, as Apple asks: CI passes the tag's)
-set(CR_VERSION "0.7.3" CACHE STRING "The release's version (x.y.z): the iPhone and macOS apps', and Android's (android/app/build.gradle reads it here)")
+set(CR_VERSION "0.7.4" CACHE STRING "The release's version (x.y.z): the iPhone and macOS apps', and Android's (android/app/build.gradle reads it here)")
 if(WIN32)
     enable_language(RC) # (the .exe's icon: cmake/app-icon.cmake)
 endif()
