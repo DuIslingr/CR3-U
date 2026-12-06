@@ -4301,7 +4301,10 @@ void Viewer::poseEventFigure(cr3::EventRuntime& ev, const cr3::EventModel& m, Vi
     f.place = ev.scene().placeAt(m, eventLead());
     for (int k = 0; k < 3; ++k) f.tint[k] = m.tint[k]; // (ChangeColor)
     f.tint[3] = m.alpha(eventLead()); // (ChangeAlpha)
-    pose(f, m.motionTime(eventLead()), m.loop);
+    // (a loop point set: motionTime wraps at its end - MVGL::Draw::Animator::Step 0xb93118 runs the time on to the loop's end,
+    // which may lie past the clip's last key: c141_bs03's 1..100 on 50 frames. The clip itself not wrapped as well: held at its
+    // last key till then, not back to frame 0)
+    pose(f, m.motionTime(eventLead()), m.loop && !(m.loopEnd > m.loopStart));
 }
 
 auto Viewer::uiFig(const std::string& name) -> UiFig& {

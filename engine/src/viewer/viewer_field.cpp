@@ -4054,7 +4054,7 @@ void Viewer::drawArea(int w, int h) {
             fieldFace(*fp, npc.face, areaClock - npc.faceAt, npc.faceFrom, areaClock - npc.faceFromAt, (areaClock - npc.faceAt) * 6);
             float at = npc.eventMotion ? areaClock - npc.motionAt : areaClock + npc.phase;
             if (npc.eventMotion && npc.loopEnd > npc.loopStart && at > npc.loopEnd) at = npc.loopStart + std::fmod(at - npc.loopEnd, npc.loopEnd - npc.loopStart);
-            pose(*fp, at, true);
+            pose(*fp, at, !(npc.eventMotion && npc.loopEnd > npc.loopStart)); // (a loop point's end past the clip: its last key held, as an event model's)
             drawFigure(*fp, vp.data());
         }
     }
