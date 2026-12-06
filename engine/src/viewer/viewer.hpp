@@ -718,6 +718,7 @@ struct Viewer {
     // mouse on it, or F), and --input fast's two seconds of it
     struct { int id = 0; float x0 = 0, y0 = 0, x1 = 0, y1 = 0; } fastRect;
     bool fastHeld = false;
+    bool fastLogged = false; // (the fast-forward button as last logged: shown / hidden)
     float fastUntil = -1;
     // a press on the screen at (fx, fy) - fractions of it, from the top left: what's over it takes it
     struct MenuList { int* cursor = nullptr; int count = 0, context = 0; };

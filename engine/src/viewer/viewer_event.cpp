@@ -4197,7 +4197,9 @@ void Viewer::drawEventUi() {
     // the fast-forward button (CR3: comMsgFBMenu at comMsgFBPosition's call_comMsgFBMenu_fit6;
     // CR2: speedUp, its loop, at its own place - over the message's window while allowed)
     fastRect.id = 0;
-    if ((message && ev->fastForwardShown() && ev->windowOpen(ev->messageWindow())) || ev->skipButtonShown()) {
+    const bool fastShown = (message && ev->fastForwardShown() && ev->windowOpen(ev->messageWindow())) || ev->skipButtonShown() || ev->vistaFastShown();
+    if (fastShown != fastLogged) SDL_Log("event: the fast-forward button %s", fastShown ? "shown" : "hidden"), fastLogged = fastShown;
+    if (fastShown) {
         if (vistaFastButton.loaded) {
             drawCr3Part(vistaFastButton, screenW, screenH, 0, 1);
             float sx, sy, ex, ey;

@@ -178,7 +178,13 @@ public:
     // (CheckButtonTouch: TestApp::onUpdate's), the game runs five updates a frame, the scripts'
     // PlaySE stays quiet and the pages race as the windows' button makes them
     bool skipButtonShown() const { return skipButton_ || fastWindow_ == 2 || vistaSkipOnly_; }
-    bool skipHeld() const { return fastForward && skipButtonShown(); }
+    // the vista window's own fast-forward button (VistaWindowMenu +0x48, a FastForwardButton): up while the window is open
+    // and SetVistaSkipButtonEnable allows it - between its lines too: ReOpen'd at each message (ChangeVistaMessageWindowMessage),
+    // closed only by PermitFastForward(false). Held, it races the pages (VistaWindowMenu::Update 0xb52c88) and, through
+    // IsVistaMessageWindowFastForward, counts as the skip button (Cr3EvtCheckSkipButtonTouch: the scene sped up). The
+    // original draws it only for 3 s after a tap on the window (FastForwardButton::Render 0x88b9a0's timer); CR3-U keeps it up
+    bool vistaFastShown() const { return openWindows_.count(Vista) != 0 && !skipOff_.count(Vista); }
+    bool skipHeld() const { return fastForward && (skipButtonShown() || vistaFastShown()); }
     bool fastForwardShown() const {
         return message_ > 0 && !ended_ && ((messageWindow_ >= 0 && messageWindow_ <= 6) || (messageWindow_ >= 8 && messageWindow_ <= 10)) &&
                !skipOff_.count(messageWindow_) && !parsed_.noSkip;
