@@ -144,6 +144,12 @@ Saves and `settings.ini` go to your profile folder, not the game folder:
 | iPhone / iPad | inside the app (`Library/Application Support/DuIslingr/CR3-U/`; not shown in the Files app, kept in the device's backups) |
 | Android | the app's internal storage (not reachable over USB; removed when the app is uninstalled) |
 
+Started from [RecompLauncher](https://recomplauncher.com), the port keeps everything - your copy as its setup puts it
+in place, the saves, `settings.ini`, the log - in the game's `recompdata` folder instead, which the launcher backs up
+and moves with the game (the Vulkan cache in its `cache/`). Saves made without the launcher stay in the profile folder.
+Its setup step runs `cr3view --prepare --game=<your copy>`: the first start's setup without a window. `--game <copy>`
+also works like `--data`.
+
 With Vulkan it also keeps `vulkan-pipelines.bin`, the driver's compiled shaders, so later starts
 and new screens are smoother (safe to delete; a new GPU or driver starts it afresh).
 
