@@ -856,7 +856,8 @@ static std::string copyPlaces() {
 // (RECOMPLAUNCHER_DATA's under the launcher) as the setup's window would, with `progress <0..1> <text>` lines on stdout.
 // A game folder set up already - by the same copy, or with none given -: done at once. One run at a time (a lock file
 // the system holds, let go however the run ends); what a run cut short left half-copied (<name>.part, an archive's
-// vita/.unpack/) cleared first. 0: set up; 1: not, the reason the last line
+// vita/.unpack/) cleared first. Another copy: checked first, the one set up before kept aside until the new one reads,
+// put back where it doesn't. 0: set up; 1: not, the reason the last line
 static int prepareGame(int argc, char** argv) {
     namespace fs = std::filesystem;
     std::string game;
@@ -906,6 +907,25 @@ static int prepareGame(int argc, char** argv) {
     }
     // (the copy this set up from, written once it's in place: a later run from the same copy - every new release's - has nothing to do)
     const std::string marker = folder + "cr3-prepared.txt";
+    // (a run from another copy: the one set up before kept aside - vita/, android/, ios/ as vita.old, ..., then the marker
+    // as cr3-prepared.txt.old - while the new one is set up; put back where it doesn't read)
+    const fs::path markerOld = fs::u8path(marker + ".old");
+    const auto putBack = [&](bool clear) { // (clear: what the new setup put in vita/, android/, ios/ taken out first)
+        if (clear)
+            for (const char* kind : {"ios", "android", "vita"}) fs::remove_all(fs::u8path(folder + kind), ec);
+        if (fs::exists(markerOld, ec)) fs::rename(markerOld, fs::u8path(marker), ec);
+        for (const char* kind : {"ios", "android", "vita"}) {
+            const fs::path k = fs::u8path(folder + kind), old = fs::u8path(folder + kind + ".old");
+            if (fs::exists(old, ec)) fs::remove_all(k, ec), fs::rename(old, k, ec);
+        }
+    };
+    // (a run cut short there: the new copy marked set up - the marker and its .old both -, the .old folders go; else the
+    // copy before is put back, as a failed setup puts it, so a run killed while it sets up never loses the copy that
+    // played. The marker is moved aside last and put back first: cr3-prepared.txt.old alone, the folders are all aside)
+    if (fs::exists(fs::u8path(marker), ec) && fs::exists(markerOld, ec)) {
+        for (const char* kind : {"ios", "android", "vita"}) fs::remove_all(fs::u8path(folder + kind + ".old"), ec);
+        fs::remove(markerOld, ec);
+    } else putBack(fs::exists(markerOld, ec));
     std::string madeFrom;
     const bool marked = [&] {
         size_t n = 0;
@@ -923,10 +943,6 @@ static int prepareGame(int argc, char** argv) {
     if ((game.empty() || (marked && game == madeFrom)) && inPlace()) return progress(1, "Already set up"), 0;
     if (game.empty())
         return failWith("No copy of the game is set up yet: choose yours - the Android .apks, the iPhone / iPad .ipa, or a Vita dump.");
-    // (another copy: the one set up before goes - the first of vita/, android/, ios/ is the game -, the player's own untouched)
-    SDL_RemovePath(marker.c_str());
-    if (marked)
-        for (const char* kind : {"ios", "android", "vita"}) fs::remove_all(fs::u8path(folder + kind), ec);
     // the setup's answers: the button for the copy's kind, the copy, no fan translation asked for, then Quit
     if (game.find_first_of(";|") != std::string::npos)
         return failWith("wrong-input game The setup can't take a path with ; or | in it: rename the file or its folder.");
@@ -949,6 +965,15 @@ static int prepareGame(int argc, char** argv) {
     else if (archives && (ext == ".vpk" || ext == ".zip" || ext == ".rar" || ext == ".7z")) answers = "3;2;" + game;
     else return failWith("wrong-input game Choose the Android .apks (or .xapk), the iPhone / iPad .ipa, or a Vita dump: its folder, or a .vpk, .zip, .rar or .7z.");
     answers += ";0;0";
+    // (another copy: the one set up before aside - the first of vita/, android/, ios/ is the game -, the player's own untouched)
+    if (marked) {
+        bool aside = true;
+        for (const char* kind : {"ios", "android", "vita"})
+            if (aside && fs::exists(fs::u8path(folder + kind), ec))
+                fs::rename(fs::u8path(folder + kind), fs::u8path(folder + kind + ".old"), ec), aside = !ec;
+        if (aside) fs::rename(fs::u8path(marker), markerOld, ec), aside = !ec;
+        if (!aside) return putBack(false), failWith("The copy set up before can't be moved aside in " + folder + ": is the game running?");
+    }
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "CRU_SETUP_ANSWERS", answers.c_str(), true);
     progress(0.05, "Setting up " + p.filename().u8string());
     const cr3::SetupGame setup = cr3SetupGame();
@@ -960,9 +985,14 @@ static int prepareGame(int argc, char** argv) {
     }
     for (const std::string& place : places)
         if (cr3::installDroppedIpa(setup, place, true)) break;
-    if (!inPlace()) return failWith(told.empty() ? "Your copy couldn't be set up: the log above says why." : told);
+    if (!inPlace()) {
+        if (marked) putBack(true); // (the copy set up before back as it was)
+        return failWith(told.empty() ? "Your copy couldn't be set up: the log above says why." : told);
+    }
     std::string error;
     if (!crstorage::replaceFile(marker, game, &error)) SDL_Log("%s: %s", marker.c_str(), error.c_str());
+    for (const char* kind : {"ios", "android", "vita"}) fs::remove_all(fs::u8path(folder + kind + ".old"), ec); // (the copy before: gone now)
+    fs::remove(markerOld, ec);
     return progress(1, "Set up"), 0;
 }
 
