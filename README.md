@@ -1,5 +1,7 @@
 # CR3-U - Chaos Rings III, native
 
+<a href="https://recomplauncher.com/game/cr3-u"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 CR3-U is a from-scratch native port of *Chaos Rings III* (Square Enix / Media.Vision, 2014) for
 Windows, macOS, Linux, Android and iPhone / iPad. It runs the game from the files of **your own copy**: nothing of
 the game is included.
