@@ -956,10 +956,12 @@ static int prepareGame(int argc, char** argv) {
 #endif
     std::string answers;
     if (fs::is_directory(p, ec)) {
-        bool ios = ext == ".app" || fs::is_directory(p / "Payload", ec);
-        for (const fs::directory_entry& e : fs::directory_iterator(p, ec))
-            ios = ios || (e.is_directory(ec) && e.path().extension() == ".app");
-        answers = ios ? "1;" + game : std::string("3;") + (archives ? "1;" : "") + game;
+        // (iOS: the .app itself to the setup - it looks for the .app up from the pick -: the folder, or the first in it or its Payload/)
+        std::string app = ext == ".app" ? game : std::string();
+        for (const fs::path& in : {p, p / "Payload"})
+            for (const fs::directory_entry& e : fs::directory_iterator(in, ec))
+                if (app.empty() && e.is_directory(ec) && e.path().extension() == ".app") app = e.path().u8string();
+        answers = !app.empty() ? "1;" + app : std::string("3;") + (archives ? "1;" : "") + game;
     } else if (ext == ".ipa") answers = "1;" + game;
     else if (ext == ".apks" || ext == ".xapk" || ext == ".apk") answers = "2;" + game;
     else if (archives && (ext == ".vpk" || ext == ".zip" || ext == ".rar" || ext == ".7z")) answers = "3;2;" + game;
