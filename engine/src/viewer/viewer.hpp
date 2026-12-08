@@ -59,6 +59,9 @@
 #include "viewer/setup.hpp"
 
 std::string storedSetting(const char* key); // (settings.ini's data= / patch=: below)
+// The profile folder (settings.ini, the saves, the log), with a slash: RecompLauncher's data folder for the game when the
+// launcher starts the port (RECOMPLAUNCHER_DATA), else the system's per-user one (SDL_GetPrefPath)
+std::string profileFolder();
 // The port's own text (platform/ui_text.hpp) before the game starts - the first start's setup, its messages: the
 // catalogs' lang/ folders (each game folder's, the profile folder's) and settings.ini's ui_lang= (none: the system's)
 void startUiText(const std::vector<std::string>& gameFolders);

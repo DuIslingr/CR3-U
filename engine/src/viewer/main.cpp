@@ -48,6 +48,15 @@
 // and exits.
 #include "viewer/viewer.hpp"
 #include <SDL3/SDL_main.h>
+#include <fcntl.h> // (--prepare's lock file)
+#if defined(_WIN32)
+#include <io.h>
+#include <share.h>
+#include <sys/stat.h>
+#else
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 
 using namespace cr3_viewer;
 
@@ -72,6 +81,28 @@ std::string upscaleName(const cr3::UpscaleSettings& u) {
 
 } // namespace
 
+// RecompLauncher's data folder for this game (RECOMPLAUNCHER_DATA), with a slash; "" when the launcher didn't start the
+// port. Under the launcher it is the game folder and the profile folder both: what the port writes - the copy the setup
+// puts in place, settings.ini, the saves, the log - stays in the game's own folder there, not beside the program (an
+// unpacked AppImage's usr/bin, which an update replaces) nor in the system's profile folder
+std::string launcherData() {
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    return {};
+#else
+    const char* d = SDL_getenv("RECOMPLAUNCHER_DATA");
+    std::string p = d ? d : "";
+    if (!p.empty() && p.back() != '/' && p.back() != '\\') p += '/';
+    return p;
+#endif
+}
+std::string profileFolder() {
+    if (std::string d = launcherData(); !d.empty()) return d;
+    char* pref = SDL_GetPrefPath("DuIslingr", "CR3-U");
+    const std::string p = pref ? pref : "";
+    SDL_free(pref);
+    return p;
+}
+
 // Where a copy of the game is looked for without --data: beside the executable (Android: the app's
 // folder on the shared storage, reachable over USB - Android/data/local.preservation.chaosrings3/
 // files/), beside an AppImage or a macOS .app (their base paths are inside them), the working directory.
@@ -86,6 +117,7 @@ std::vector<std::string> dataPlaces() {
 #ifdef SDL_PLATFORM_ANDROID
     if (const char* ext = SDL_GetAndroidExternalStoragePath()) add(ext);
 #else
+    if (std::string d = launcherData(); !d.empty()) return {d}; // (RecompLauncher's: its data folder alone)
     const char* basePath = SDL_GetBasePath();
     const std::string base = basePath ? basePath : "";
 #ifdef SDL_PLATFORM_LINUX
@@ -100,7 +132,7 @@ std::vector<std::string> dataPlaces() {
 #endif
     add(base);
     if (char* cwd = SDL_GetCurrentDirectory()) add(cwd), SDL_free(cwd);
-    if (char* pref = SDL_GetPrefPath("DuIslingr", "CR3-U")) add(pref), SDL_free(pref); // (the profile folder: an .ipa the first start unpacked there)
+    add(profileFolder()); // (the profile folder: an .ipa the first start unpacked there)
 #endif
     return out;
 }
@@ -164,10 +196,7 @@ void addTranslations(cr3::Database& db, const std::string& dir, bool loud) {
 // settings.ini's line `key` (data=, patch= - the first start's setup's: a copy read where it lies, the
 // Vita release's fan translation): its value; and set, the other lines kept
 static std::string settingsIni() {
-    char* dir = SDL_GetPrefPath("DuIslingr", "CR3-U");
-    const std::string path = (dir ? std::string(dir) : std::string()) + "settings.ini";
-    SDL_free(dir);
-    return path;
+    return profileFolder() + "settings.ini";
 }
 std::string storedSetting(const char* key) {
     std::string out;
@@ -188,7 +217,7 @@ std::string storedSetting(const char* key) {
 // Before the game: the catalogs' folders, and the language settings.ini names - the system's where it names none
 void startUiText(const std::vector<std::string>& gameFolders) {
     for (const std::string& g : gameFolders) uitext::addFolder(g + "lang/");
-    if (char* pref = SDL_GetPrefPath("DuIslingr", "CR3-U")) uitext::addFolder(std::string(pref) + "lang/"), SDL_free(pref);
+    if (const std::string pref = profileFolder(); !pref.empty()) uitext::addFolder(pref + "lang/");
     std::string want = storedSetting("ui_lang=");
     if (want == "auto") { // (the game text's: settings.ini's language= - cr3::Language + 1 -, else English)
         const int l = std::atoi(storedSetting("language=").c_str()) - 1;
@@ -822,6 +851,153 @@ static std::string copyPlaces() {
                                 ".zip, .rar, .7z or .vpk (unpacked and decrypted when it is found)");
 }
 
+// --prepare [--game=<your copy>]: a launcher's setup step (RecompLauncher's Easy Setup), without a window - the first
+// start's setup, answered from the command line as a test's CRU_SETUP_ANSWERS answers it: the copy put in the game folder
+// (RECOMPLAUNCHER_DATA's under the launcher) as the setup's window would, with `progress <0..1> <text>` lines on stdout.
+// A game folder set up already - by the same copy, or with none given -: done at once. One run at a time (a lock file
+// the system holds, let go however the run ends); what a run cut short left half-copied (<name>.part, an archive's
+// vita/.unpack/) cleared first. Another copy: checked first, the one set up before kept aside until the new one reads,
+// put back where it doesn't. 0: set up; 1: not, the reason the last line
+static int prepareGame(int argc, char** argv) {
+    namespace fs = std::filesystem;
+    std::string game;
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if ((a == "--game" || a == "--data") && i + 1 < argc) game = argv[++i];
+        else if (a.compare(0, 7, "--game=") == 0) game = a.substr(7);
+    }
+    static std::string told; // (what the setup said last: the reason, where it fails)
+    SDL_SetLogOutputFunction(
+        [](void*, int, SDL_LogPriority, const char* m) {
+            if (!m) return;
+            const std::string s = m;
+            if (s.compare(0, 13, "setup tells: ") == 0) told = s.substr(13);
+            if (s.compare(0, 7, "setup: ") == 0) std::printf("progress 0.5 %s\n", m + 7); // (a step's own label: its progress window's)
+            else std::printf("%s\n", m);
+            std::fflush(stdout);
+        },
+        nullptr);
+    const auto progress = [](double f, const std::string& text) { std::printf("progress %.2f %s\n", f, text.c_str()), std::fflush(stdout); };
+    const auto failWith = [](const std::string& why) { return std::printf("%s\n", why.c_str()), std::fflush(stdout), 1; };
+    const std::vector<std::string> places = dataPlaces();
+    if (places.empty()) return failWith("No game folder.");
+    const std::string folder = places.front();
+    startUiText(places);
+    std::error_code ec;
+    fs::create_directories(fs::u8path(folder), ec);
+    { // (one run at a time: held by the system while this runs - deleted with it on Windows -, let go however it ends)
+        const std::string lock = folder + "cr3-prepare.lock";
+        int fd = -1;
+#if defined(_WIN32)
+        if (_wsopen_s(&fd, fs::u8path(lock).c_str(), _O_RDWR | _O_CREAT | _O_TEMPORARY, _SH_DENYRW, _S_IREAD | _S_IWRITE) != 0) fd = -1;
+#else
+        fd = open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) close(fd), fd = -1;
+#endif
+        if (fd < 0) return failWith("Another setup of the game is running, or its folder can't be written: " + folder);
+    }
+    { // (what a run cut short left: half-copied <name>.part folders and files, an archive's vita/.unpack/, the picks' .picked/)
+        std::vector<fs::path> left{fs::u8path(folder + ".picked")};
+        for (const char* kind : {"ios", "android", "vita", "translation"})
+            for (const fs::directory_entry& e : fs::directory_iterator(fs::u8path(folder + kind), ec)) {
+                const std::string n = e.path().filename().u8string();
+                if (n == ".unpack" || (n.size() > 5 && n.compare(n.size() - 5, 5, ".part") == 0)) left.push_back(e.path());
+            }
+        for (const fs::path& p : left) fs::remove_all(p, ec);
+    }
+    // (the copy this set up from, written once it's in place: a later run from the same copy - every new release's - has nothing to do)
+    const std::string marker = folder + "cr3-prepared.txt";
+    // (a run from another copy: the one set up before kept aside - vita/, android/, ios/ as vita.old, ..., then the marker
+    // as cr3-prepared.txt.old - while the new one is set up; put back where it doesn't read)
+    const fs::path markerOld = fs::u8path(marker + ".old");
+    const auto putBack = [&](bool clear) { // (clear: what the new setup put in vita/, android/, ios/ taken out first)
+        if (clear)
+            for (const char* kind : {"ios", "android", "vita"}) fs::remove_all(fs::u8path(folder + kind), ec);
+        if (fs::exists(markerOld, ec)) fs::rename(markerOld, fs::u8path(marker), ec);
+        for (const char* kind : {"ios", "android", "vita"}) {
+            const fs::path k = fs::u8path(folder + kind), old = fs::u8path(folder + kind + ".old");
+            if (fs::exists(old, ec)) fs::remove_all(k, ec), fs::rename(old, k, ec);
+        }
+    };
+    // (a run cut short there: the new copy marked set up - the marker and its .old both -, the .old folders go; else the
+    // copy before is put back, as a failed setup puts it, so a run killed while it sets up never loses the copy that
+    // played. The marker is moved aside last and put back first: cr3-prepared.txt.old alone, the folders are all aside)
+    if (fs::exists(fs::u8path(marker), ec) && fs::exists(markerOld, ec)) {
+        for (const char* kind : {"ios", "android", "vita"}) fs::remove_all(fs::u8path(folder + kind + ".old"), ec);
+        fs::remove(markerOld, ec);
+    } else putBack(fs::exists(markerOld, ec));
+    std::string madeFrom;
+    const bool marked = [&] {
+        size_t n = 0;
+        char* t = static_cast<char*>(SDL_LoadFile(marker.c_str(), &n));
+        if (t) madeFrom.assign(t, n), SDL_free(t);
+        return t != nullptr;
+    }();
+    const auto inPlace = [&] { // (a copy in the game folder that reads - a repacked .apks' asset packs unpacked by it, once)
+        const std::string d = cr3::resolveArchive(cr3::defaultArchive(places));
+        if (d.empty()) return false;
+        cr3::MvglArchive db;
+        db.setUnpackProgress([&](const std::string& item, double f) { progress(0.9 + 0.1 * f, "Unpacking " + item); });
+        return db.open(d);
+    };
+    if ((game.empty() || (marked && game == madeFrom)) && inPlace()) return progress(1, "Already set up"), 0;
+    if (game.empty())
+        return failWith("No copy of the game is set up yet: choose yours - the Android .apks, the iPhone / iPad .ipa, or a Vita dump.");
+    // the setup's answers: the button for the copy's kind, the copy, no fan translation asked for, then Quit
+    if (game.find_first_of(";|") != std::string::npos)
+        return failWith("wrong-input game The setup can't take a path with ; or | in it: rename the file or its folder.");
+    const fs::path p = fs::u8path(game);
+    std::string ext = p.extension().u8string();
+    for (char& c : ext) c = char(std::tolower((unsigned char)c));
+#ifdef CR_HAVE_LIBARCHIVE
+    const bool archives = true; // (the setup asks a Vita copy's way - a folder or an archive - only with these)
+#else
+    const bool archives = false;
+#endif
+    std::string answers;
+    if (fs::is_directory(p, ec)) {
+        // (iOS: the .app itself to the setup - it looks for the .app up from the pick -: the folder, or the first in it or its Payload/)
+        std::string app = ext == ".app" ? game : std::string();
+        for (const fs::path& in : {p, p / "Payload"})
+            for (const fs::directory_entry& e : fs::directory_iterator(in, ec))
+                if (app.empty() && e.is_directory(ec) && e.path().extension() == ".app") app = e.path().u8string();
+        answers = !app.empty() ? "1;" + app : std::string("3;") + (archives ? "1;" : "") + game;
+    } else if (ext == ".ipa") answers = "1;" + game;
+    else if (ext == ".apks" || ext == ".xapk" || ext == ".apk") answers = "2;" + game;
+    else if (archives && (ext == ".vpk" || ext == ".zip" || ext == ".rar" || ext == ".7z")) answers = "3;2;" + game;
+    else return failWith("wrong-input game Choose the Android .apks (or .xapk), the iPhone / iPad .ipa, or a Vita dump: its folder, or a .vpk, .zip, .rar or .7z.");
+    answers += ";0;0";
+    // (another copy: the one set up before aside - the first of vita/, android/, ios/ is the game -, the player's own untouched)
+    if (marked) {
+        bool aside = true;
+        for (const char* kind : {"ios", "android", "vita"})
+            if (aside && fs::exists(fs::u8path(folder + kind), ec))
+                fs::rename(fs::u8path(folder + kind), fs::u8path(folder + kind + ".old"), ec), aside = !ec;
+        if (aside) fs::rename(fs::u8path(marker), markerOld, ec), aside = !ec;
+        if (!aside) return putBack(false), failWith("The copy set up before can't be moved aside in " + folder + ": is the game running?");
+    }
+    SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "CRU_SETUP_ANSWERS", answers.c_str(), true);
+    progress(0.05, "Setting up " + p.filename().u8string());
+    const cr3::SetupGame setup = cr3SetupGame();
+    cr3::SetupResult got;
+    cr3::runSetup(setup, folder, profileFolder(), got);
+    for (const std::string& place : places) { // (as a start does: a dump put in place decrypted, an .ipa unpacked)
+        cr3::SetupResult dropped;
+        if (cr3::installDroppedVita(setup, place, dropped, true)) break;
+    }
+    for (const std::string& place : places)
+        if (cr3::installDroppedIpa(setup, place, true)) break;
+    if (!inPlace()) {
+        if (marked) putBack(true); // (the copy set up before back as it was)
+        return failWith(told.empty() ? "Your copy couldn't be set up: the log above says why." : told);
+    }
+    std::string error;
+    if (!crstorage::replaceFile(marker, game, &error)) SDL_Log("%s: %s", marker.c_str(), error.c_str());
+    for (const char* kind : {"ios", "android", "vita"}) fs::remove_all(fs::u8path(folder + kind + ".old"), ec); // (the copy before: gone now)
+    fs::remove(markerOld, ec);
+    return progress(1, "Set up"), 0;
+}
+
 int main(int argc, char** argv) {
     if (argc>1 && std::strcmp(argv[1],"--selftest-vista-pause")==0) return vistaPauseSelfTest();
     if (argc > 1 && std::strcmp(argv[1], "--selftest-quake") == 0) return quakeSelfTest();
@@ -835,6 +1011,8 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--selftest-scene-audio") == 0) return sceneAudioViewerSelfTest();
     if (argc > 1 && std::strcmp(argv[1], "--selftest-lifecycle-clock") == 0) return lifecycleClockViewerSelfTest();
     if (argc > 1 && std::strcmp(argv[1], "--selftest-input-cancel") == 0) return inputCancelViewerSelfTest();
+    for (int i = 1; i < argc; ++i)
+        if (std::strcmp(argv[i], "--prepare") == 0) return prepareGame(argc, argv); // (a launcher's setup step: no window)
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     std::string data, model, capture, animName, renderer = "vulkan", lights = "d0101c", fieldName, at = "defaultPos", binary;
     // --patch: a fan translation over the release (Database::addOverlay; once for each); --language ja | en | fan-en | fan-es
@@ -898,7 +1076,8 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         const char* next = i + 1 < argc ? argv[i + 1] : nullptr;
-        if (a == "--data" && next) data = next, ++i;
+        if ((a == "--data" || a == "--game") && next) data = next, ++i;
+        else if (a.compare(0, 7, "--game=") == 0) data = a.substr(7); // (a launcher's: the flag and the copy one argument)
         else if (a == "--patch" && next) patches.push_back(next), ++i;
         else if (a == "--bgm" && next) bgmArg = next, ++i;
         else if (a == "--se" && next) seArg = next, ++i;
@@ -1105,7 +1284,7 @@ int main(int argc, char** argv) {
         const cr3::SetupGame setup = cr3SetupGame();
         std::string profile;
 #if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_IOS) // (a phone's game folder, Documents on iOS, always its own: its places made at the start)
-        if (char* pref = SDL_GetPrefPath("DuIslingr", "CR3-U")) profile = pref, SDL_free(pref); // (the profile folder: where the game folder can't be written)
+        profile = profileFolder(); // (the profile folder: where the game folder can't be written)
 #endif
         cr3::SetupResult got;
         if (!cr3::runSetup(setup, searched.empty() ? profile : searched.front(), profile, got)) return 0;
@@ -1472,7 +1651,11 @@ int main(int argc, char** argv) {
     // (the Vulkan pipelines compiled in earlier runs: the profile's, as the settings are kept - not
     // a capture's or an export's; CR3_PIPELINE_CACHE names another file, "" none)
     if (const char* pc = SDL_getenv("CR3_PIPELINE_CACHE")) cr3::setPipelineCacheFile(pc);
-    else if (v.settingsPersist) cr3::setPipelineCacheFile(Viewer::savePath("vulkan-pipelines.bin"));
+    else if (v.settingsPersist) {
+        const std::string d = launcherData(); // (RecompLauncher's: in its data folder's cache/, which save backups leave out)
+        if (!d.empty()) SDL_CreateDirectory((d + "cache").c_str());
+        cr3::setPipelineCacheFile(d.empty() ? Viewer::savePath("vulkan-pipelines.bin") : d + "cache/vulkan-pipelines.bin");
+    }
     std::unique_ptr<cr3::RenderDevice> dev;
     SDL_Window* win = nullptr;
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)

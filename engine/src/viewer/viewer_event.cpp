@@ -2530,10 +2530,8 @@ void Viewer::drawTitle() {
 }
 
 std::string Viewer::savePath(const char* file) {
-    char* dir = SDL_GetPrefPath("DuIslingr", "CR3-U");
-    std::string p = dir ? std::string(dir) + file : std::string("cr3u-") + file;
-    SDL_free(dir);
-    return p;
+    const std::string dir = profileFolder();
+    return dir.empty() ? std::string("cr3u-") + file : dir + file;
 }
 
 void Viewer::scriptSave(int kind) {

@@ -1,5 +1,7 @@
 # CR3-U - Chaos Rings III, native
 
+<a href="https://recomplauncher.com/game/cr3-u"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 CR3-U is a from-scratch native port of *Chaos Rings III* (Square Enix / Media.Vision, 2014) for
 Windows, macOS, Linux, Android and iPhone / iPad. It runs the game from the files of **your own copy**: nothing of
 the game is included.
@@ -143,6 +145,12 @@ Saves and `settings.ini` go to your profile folder, not the game folder:
 | macOS | `~/Library/Application Support/DuIslingr/CR3-U/` |
 | iPhone / iPad | inside the app (`Library/Application Support/DuIslingr/CR3-U/`; not shown in the Files app, kept in the device's backups) |
 | Android | the app's internal storage (not reachable over USB; removed when the app is uninstalled) |
+
+Started from [RecompLauncher](https://recomplauncher.com), the port keeps everything - your copy as its setup puts it
+in place, the saves, `settings.ini`, the log - in the game's `recompdata` folder instead, which the launcher backs up
+and moves with the game (the Vulkan cache in its `cache/`). Saves made without the launcher stay in the profile folder.
+Its setup step runs `cr3view --prepare --game=<your copy>`: the first start's setup without a window. `--game <copy>`
+also works like `--data`.
 
 With Vulkan it also keeps `vulkan-pipelines.bin`, the driver's compiled shaders, so later starts
 and new screens are smoother (safe to delete; a new GPU or driver starts it afresh).
