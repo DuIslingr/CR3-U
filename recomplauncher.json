@@ -82,7 +82,7 @@
       "id": "fps",
       "label": "Frame Rate",
       "group": "Graphics",
-      "help": "The most frames drawn a second. The game itself runs at 20, smoothed between them.",
+      "help": "The most frames drawn a second. The game itself runs at 30, smoothed between them.",
       "choices": [
         { "label": "30", "set": { "fps": "30" } },
         { "label": "60", "set": { "fps": "60" } },
