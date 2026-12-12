@@ -124,7 +124,7 @@ own cheats. It works like the Graphics tab: ↑ / ↓ (the wheel or a swipe too)
 ○ / Return / a tap on the arrows change it, the header shows the focused cheat's help, **Reset**
 (or R) turns every cheat off, and × / Back / Esc leaves the Options. L / R, Tab and the tabs go to
 the other tabs (L / R stop at the first and last, as the game's). The cheats are listed in the
-README's Settings section; the battle ones are not used in VS battles.
+README's [Gameplay options](../README.md#gameplay-options); the battle ones are not used in VS battles.
 
 ## CR3's save files
 
