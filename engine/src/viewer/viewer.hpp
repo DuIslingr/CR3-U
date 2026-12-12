@@ -322,7 +322,11 @@ struct Viewer {
     static const char* settingsFile();
     void loadSettings();
     void saveSettings() const;
-    std::string settingsText() const; // (settings.ini's text as saveSettings writes it - the self-test reads it)
+    std::string settingsText() const;
+    // one settings.ini line into `settings` (loadSettings' for each of the file's; --set's); --set's keys and values
+    // (for one run: saveSettings writes the file's line back while the setting is still at it), the file's own lines by key
+    void settingLine(const char* line);
+    std::map<std::string, std::string> settingsOverride, settingsFileLines; // (settings.ini's text as saveSettings writes it - the self-test reads it)
     void applySettings();
     void toggleFullscreen(); // (F11 / Alt+Enter: windowed <-> the fullscreen last chosen, for this session; a desktop's)
     // The HD replacement for a picture; one that doesn't fit it is left out, said once

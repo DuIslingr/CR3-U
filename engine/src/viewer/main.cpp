@@ -48,6 +48,7 @@
 // and exits.
 #include "viewer/viewer.hpp"
 #include <SDL3/SDL_main.h>
+#include <csignal> // (--prepare's cancel: exit code 3)
 #include <fcntl.h> // (--prepare's lock file)
 #if defined(_WIN32)
 #include <io.h>
@@ -95,12 +96,89 @@ std::string launcherData() {
     return p;
 #endif
 }
-std::string profileFolder() {
-    if (std::string d = launcherData(); !d.empty()) return d;
+// The system's per-user folder (SDL_GetPrefPath: ~/.local/share/DuIslingr/CR3-U/, %APPDATA%\DuIslingr\CR3-U\ ...), with a
+// slash: the profile folder before portable installs, and still where one goes when the program's folder can't be written
+static std::string perUserFolder() {
     char* pref = SDL_GetPrefPath("DuIslingr", "CR3-U");
     const std::string p = pref ? pref : "";
     SDL_free(pref);
     return p;
+}
+
+// --user-dir <folder> / --portable / --per-user (the r/decomps standards' "portable by default"): set from the command line
+// before anything reads the profile folder
+static std::string userDirArg;
+static int userModeArg = 0; // (0 the default, 1 --portable, 2 --per-user)
+
+static bool writableFolder(const std::string& dir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(fs::u8path(dir), ec);
+    const std::string probe = dir + ".cr3u-write-test";
+    std::FILE* f = std::fopen(probe.c_str(), "wb");
+    if (!f) return false;
+    std::fclose(f);
+    fs::remove(fs::u8path(probe), ec);
+    return true;
+}
+
+// A first portable start: the per-user install's saves and settings copied over - copied, never moved: the originals stay.
+// Top-level .txt and .ini (the saves, system.txt, settings.ini) and its lang/ and translation/; not its log, its pipeline
+// cache, nor a copy of the game the setup unpacked there (still found there: dataPlaces looks in the per-user folder too)
+static void copyPerUserInto(const std::string& to) {
+    namespace fs = std::filesystem;
+    const std::string from = perUserFolder();
+    std::error_code ec;
+    if (from.empty() || !fs::is_directory(fs::u8path(from), ec) || fs::equivalent(fs::u8path(from), fs::u8path(to), ec)) return;
+    int copied = 0;
+    for (const fs::directory_entry& e : fs::directory_iterator(fs::u8path(from), ec)) {
+        const std::string name = e.path().filename().u8string();
+        const std::string ext = e.path().extension().u8string();
+        if (e.is_regular_file(ec) && (ext == ".txt" || ext == ".ini")) {
+            if (fs::copy_file(e.path(), fs::u8path(to + name), fs::copy_options::skip_existing, ec)) ++copied;
+        } else if (e.is_directory(ec) && (name == "lang" || name == "translation")) {
+            fs::copy(e.path(), fs::u8path(to + name), fs::copy_options::recursive | fs::copy_options::skip_existing, ec);
+            ++copied;
+        }
+    }
+    if (copied) std::fprintf(stderr, "profile: %d saves, settings and folders copied from %s (the originals kept)\n", copied, from.c_str());
+}
+
+// The profile folder (settings.ini, the saves, the log), with a slash. Portable by default: user/ beside the program -
+// deleting the game's folder takes them too - unless that can't be written (an AppImage's mount, a macOS .app, a system
+// install): then the per-user folder, as before. RecompLauncher's data folder wins over all; --user-dir, --portable and
+// --per-user choose. Phones keep their app folders. Worked out once
+std::string profileFolder() {
+    static const std::string folder = [] {
+        if (std::string d = launcherData(); !d.empty()) return d;
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+        return perUserFolder();
+#else
+        std::string dir;
+        if (!userDirArg.empty()) {
+            dir = userDirArg;
+            if (dir.back() != '/' && dir.back() != '\\') dir += '/';
+        } else if (userModeArg == 2) return perUserFolder();
+        else {
+            const char* basePath = SDL_GetBasePath();
+            const std::string base = basePath ? basePath : "";
+            // (by default not inside an AppImage's mount or a macOS .app: the bundle isn't the program's folder to write in)
+            const bool bundled = SDL_getenv("APPIMAGE") || base.find(".app/") != std::string::npos;
+            if (base.empty() || (bundled && userModeArg != 1)) return perUserFolder();
+            dir = base + "user/";
+        }
+        namespace fs = std::filesystem;
+        std::error_code ec;
+        const bool fresh = !fs::exists(fs::u8path(dir), ec);
+        if (!writableFolder(dir)) {
+            if (!userDirArg.empty()) std::fprintf(stderr, "profile: %s can't be written - the per-user folder instead\n", dir.c_str());
+            return perUserFolder();
+        }
+        if (fresh) copyPerUserInto(dir);
+        return dir;
+#endif
+    }();
+    return folder;
 }
 
 // Where a copy of the game is looked for without --data: beside the executable (Android: the app's
@@ -133,6 +211,7 @@ std::vector<std::string> dataPlaces() {
     add(base);
     if (char* cwd = SDL_GetCurrentDirectory()) add(cwd), SDL_free(cwd);
     add(profileFolder()); // (the profile folder: an .ipa the first start unpacked there)
+    add(perUserFolder()); // (the per-user folder too: an older install's unpacked .ipa there, from before user/)
 #endif
     return out;
 }
@@ -675,6 +754,39 @@ int fullscreenKeySelfTest() {
 #endif
 }
 
+// --set key=value and the window flags (the r/decomps standards' "a flag for everything"): over settings.ini for one run -
+// saveSettings writes the file's own line back while the setting is still at --set's value, the player's change in the
+// Options kept; a key the file didn't have stays out of it
+int setOverrideSelfTest() {
+    if (!SDL_Init(SDL_INIT_EVENTS)) return 1;
+    int problems = 0;
+    {
+        Viewer v;
+        auto check = [&](bool ok, const char* what) {
+            if (!ok) { ++problems; std::printf("--set FAILED: %s\n", what); }
+        };
+        auto has = [&v](const char* line) { return v.settingsText().find(std::string("\n") + line + "\n") != std::string::npos; };
+        v.settingLine("vsync=1"), v.settingsFileLines["vsync"] = "vsync=1";
+        v.settingLine("display=0"), v.settingsFileLines["display"] = "display=0";
+        for (const char* kv : {"vsync=0", "display=2", "msaa=4"}) {
+            v.settingLine(kv);
+            const std::string s = kv;
+            v.settingsOverride[s.substr(0, s.find('='))] = s.substr(s.find('=') + 1);
+        }
+        check(!v.settings.vsync && v.settings.display == 2 && v.settings.msaa == 4, "the run takes --set's values");
+        check(has("vsync=1") && !has("vsync=0"), "a save keeps the file's vsync=1");
+        check(has("display=0"), "a save keeps the file's display=0 (--borderless for this run)");
+        check(v.settingsText().find("\nmsaa=") == std::string::npos, "msaa=4, not in the file before: left out");
+        v.settings.vsync = true; // (changed in the Options during the run, away from --set's value)
+        check(has("vsync=1"), "the Options' change kept");
+        v.settings.msaa = 2;
+        check(has("msaa=2"), "the Options' msaa=2 kept");
+    }
+    SDL_Quit();
+    std::printf("--set: %d problems\n", problems);
+    return problems ? 1 : 0;
+}
+
 // CR3-U's Quit (a desktop's, CRO-U #16): the Options' Quit Game row - the Sound tab's last, under the keys' focus after Voice
 // - asks "Quit the game?" (No first), Escape answers No and the Options stay; Yes pushes SDL_EVENT_QUIT. The title's Escape
 // asks the same, Escape / Back No, Yes quits. Neither on a phone or tablet
@@ -851,6 +963,60 @@ static std::string copyPlaces() {
                                 ".zip, .rar, .7z or .vpk (unpacked and decrypted when it is found)");
 }
 
+// --help: the player's flags (the r/decomps standards' "a flag for everything"); the developer's exist too, listed by
+// name - docs/ and the source say what each does
+static int printHelp() {
+    std::printf(
+        "CR3-U - Chaos Rings III, from your own copy.\n"
+        "Usage: cr3view [flags]   (with none: the game - its first start asks for your copy)\n"
+        "\n"
+        "Your copy\n"
+        "  --data <copy>, --game <copy>, --game=<copy>\n"
+        "                     play this copy: the Android .apks / .xapk, the iPhone / iPad .ipa or its .app, a Vita folder or\n"
+        "                     archive - else the game folder's (beside the program), or the one the first start set up\n"
+        "  --prepare [--game=<copy>]\n"
+        "                     set the copy up without a window (for launchers), printing 'progress <0..1> <text>' lines.\n"
+        "                     Exit codes: 0 set up (or already), 1 the setup failed, 2 bad arguments, 3 cancelled\n"
+        "  --patch <folder>   a fan translation over the Vita release (else translation/ in the game folder)\n"
+        "  --language ja|en|fan-en|fan-es\n"
+        "                     the game text's language\n"
+        "\n"
+        "Where saves, settings.ini and the log go (portable by default)\n"
+        "  (default)          user/ beside the program; the per-user folder where that can't be written (an AppImage,\n"
+        "                     a macOS .app, a system install). A first portable start copies the per-user install's saves\n"
+        "                     and settings there - the originals stay. Under RecompLauncher: its data folder\n"
+        "  --portable         user/ beside the program, even in an AppImage or a .app\n"
+        "  --per-user         the system's per-user folder (~/.local/share/DuIslingr/CR3-U, %%APPDATA%%\\DuIslingr\\CR3-U ...)\n"
+        "  --user-dir <folder>\n"
+        "                     that folder\n"
+        "\n"
+        "Window and graphics (each for this run; Options > Graphics keeps them)\n"
+        "  --fullscreen, --borderless, --windowed\n"
+        "  --width <px>, --height <px>, --size <w>x<h>\n"
+        "                     the window's size\n"
+        "  --resolution <w>x<h>  the frames' size (1280x720 ... 3840x2160)\n"
+        "  --fps <n>          frames a second at most (0: as the display takes)\n"
+        "  --renderer vulkan|opengl\n"
+        "  --upscaler off|fsr3|fsr4|metalfx   --quality native|quality|balanced|performance|ultra   --sharpness <0..1>\n"
+        "  --hd-textures, --no-hd-textures, --hd-models, --smooth-models 0|2|3, --original-art\n"
+        "  --set <key>=<value>\n"
+        "                     any settings.ini setting for this run (vsync=0, msaa=4, anisotropy=16, sharp_textures=1,\n"
+        "                     clean_text_outline=0, pad_swap=1, field_speed=3 ...); may be given more than once\n"
+        "\n"
+        "Play\n"
+        "  --field-speed <1..5>, --battle-speed <1..5>\n"
+        "                     the field and the battles that many times as fast\n"
+        "  --cheats <list>    Options' Cheats for this run, comma-separated (hp, mp, onehit, exp<N>, firststrike,\n"
+        "                     nobattles, money, fulloutside, gauge, coop, drops, cheer)\n"
+        "  --mute             no sound\n"
+        "  --help, -h         this list\n"
+        "\n"
+        "Developer flags (tests, captures, exports, viewers): --area, --event, --field, --battle, --model, --capture, --time,\n"
+        "--run, --input, --export-textures, --export-models, --selftest-* and others - the README's Building from source\n"
+        "and docs/ describe them; none is needed to play.\n");
+    return 0;
+}
+
 // --prepare [--game=<your copy>]: a launcher's setup step (RecompLauncher's Easy Setup), without a window - the first
 // start's setup, answered from the command line as a test's CRU_SETUP_ANSWERS answers it: the copy put in the game folder
 // (RECOMPLAUNCHER_DATA's under the launcher) as the setup's window would, with `progress <0..1> <text>` lines on stdout.
@@ -860,6 +1026,9 @@ static std::string copyPlaces() {
 // put back where it doesn't. 0: set up; 1: not, the reason the last line
 static int prepareGame(int argc, char** argv) {
     namespace fs = std::filesystem;
+    // (a launcher's cancel - SIGINT, SIGTERM -: exit code 3 at once; what the run left half-copied, and the copy before it
+    // kept aside, the next run clears and puts back)
+    for (const int sig : {SIGINT, SIGTERM}) std::signal(sig, [](int) { std::_Exit(3); });
     std::string game;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
@@ -942,10 +1111,10 @@ static int prepareGame(int argc, char** argv) {
     };
     if ((game.empty() || (marked && game == madeFrom)) && inPlace()) return progress(1, "Already set up"), 0;
     if (game.empty())
-        return failWith("No copy of the game is set up yet: choose yours - the Android .apks, the iPhone / iPad .ipa, or a Vita dump.");
+        return failWith("No copy of the game is set up yet: choose yours - the Android .apks, the iPhone / iPad .ipa, or a Vita dump."), 2;
     // the setup's answers: the button for the copy's kind, the copy, no fan translation asked for, then Quit
     if (game.find_first_of(";|") != std::string::npos)
-        return failWith("wrong-input game The setup can't take a path with ; or | in it: rename the file or its folder.");
+        return failWith("wrong-input game The setup can't take a path with ; or | in it: rename the file or its folder."), 2;
     const fs::path p = fs::u8path(game);
     std::string ext = p.extension().u8string();
     for (char& c : ext) c = char(std::tolower((unsigned char)c));
@@ -965,7 +1134,7 @@ static int prepareGame(int argc, char** argv) {
     } else if (ext == ".ipa") answers = "1;" + game;
     else if (ext == ".apks" || ext == ".xapk" || ext == ".apk") answers = "2;" + game;
     else if (archives && (ext == ".vpk" || ext == ".zip" || ext == ".rar" || ext == ".7z")) answers = "3;2;" + game;
-    else return failWith("wrong-input game Choose the Android .apks (or .xapk), the iPhone / iPad .ipa, or a Vita dump: its folder, or a .vpk, .zip, .rar or .7z.");
+    else return failWith("wrong-input game Choose the Android .apks (or .xapk), the iPhone / iPad .ipa, or a Vita dump: its folder, or a .vpk, .zip, .rar or .7z."), 2;
     answers += ";0;0";
     // (another copy: the one set up before aside - the first of vita/, android/, ios/ is the game -, the player's own untouched)
     if (marked) {
@@ -999,10 +1168,20 @@ static int prepareGame(int argc, char** argv) {
 }
 
 int main(int argc, char** argv) {
+    // (before anything reads the profile folder: --user-dir / --portable / --per-user; --help)
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if (a == "--help" || a == "-h") return printHelp();
+        if (a == "--portable") userModeArg = 1;
+        else if (a == "--per-user") userModeArg = 2;
+        else if (a == "--user-dir" && i + 1 < argc) userDirArg = argv[++i];
+        else if (a.compare(0, 11, "--user-dir=") == 0) userDirArg = a.substr(11);
+    }
     if (argc>1 && std::strcmp(argv[1],"--selftest-vista-pause")==0) return vistaPauseSelfTest();
     if (argc > 1 && std::strcmp(argv[1], "--selftest-quake") == 0) return quakeSelfTest();
     if (argc > 1 && std::strcmp(argv[1], "--selftest-vs-score") == 0) return vsScoreSelfTest();
     if (argc > 1 && std::strcmp(argv[1], "--selftest-fullscreen-key") == 0) return fullscreenKeySelfTest();
+    if (argc > 1 && std::strcmp(argv[1], "--selftest-set") == 0) return setOverrideSelfTest();
     if (argc > 1 && std::strcmp(argv[1], "--selftest-quit") == 0) return quitSelfTest();
     if (argc>1 && std::strcmp(argv[1],"--selftest-save-slots")==0) return saveSlotSafetySelfTest();
     if (argc>1 && std::strcmp(argv[1],"--selftest-new-session")==0) return newSessionSelfTest();
@@ -1064,6 +1243,7 @@ int main(int argc, char** argv) {
     int battleFieldArg = 44; // (CR3's --battle-field: battle_field.mbe's; d1251b, the first battle's, unless given)
     float page = 3.0f;
     int width = 0, height = 0;    // the window (--size; else the resolution's, fitted to the display)
+    std::vector<std::string> setArgs; // --set key=value (settings.ini's, for this run), the window flags' among them
     int resW = 0, resH = 0;       // --resolution: the output frames (else the window's)
     std::string upscaler = "off", quality = "quality";
     float sharpness = 0.3f;
@@ -1088,6 +1268,14 @@ int main(int argc, char** argv) {
         else if (a == "--anim" && next) animName = next, ++i;
         else if (a == "--time" && next) startTime = float(std::atof(next)), ++i;
         else if (a == "--size" && next) std::sscanf(next, "%dx%d", &width, &height), ++i;
+        else if (a == "--width" && next) width = std::max(std::atoi(next), 0), ++i;
+        else if (a == "--height" && next) height = std::max(std::atoi(next), 0), ++i;
+        else if (a == "--set" && next) setArgs.push_back(next), ++i;
+        else if (a.compare(0, 6, "--set=") == 0) setArgs.push_back(a.substr(6));
+        else if (a == "--windowed") setArgs.push_back("display=0");
+        else if (a == "--fullscreen") setArgs.push_back("display=1"), setArgs.push_back("fullscreen_kind=1");
+        else if (a == "--borderless") setArgs.push_back("display=2"), setArgs.push_back("fullscreen_kind=2");
+        else if ((a == "--user-dir") && next) ++i; // (main's first look took it)
         else if (a == "--yaw" && next) yaw = float(std::atof(next)), ++i;
         else if (a == "--pitch" && next) pitch = float(std::atof(next)), ++i;
         else if (a == "--renderer" && next) renderer = next, ++i;
@@ -1379,6 +1567,17 @@ int main(int argc, char** argv) {
         if (capture.empty() && !exportTextures && !exportModels) {
             v.settingsPersist = true;
             v.loadSettings();
+        }
+        for (const std::string& kv : setArgs) { // (--set and the window flags: over settings.ini, for this run)
+            const size_t eq = kv.find('=');
+            if (eq == std::string::npos || eq == 0) {
+                std::fprintf(stderr, "--set %s: key=value (a settings.ini line)\n", kv.c_str());
+                continue;
+            }
+            v.settingLine(kv.c_str());
+            v.settingsOverride[kv.substr(0, eq)] = kv.substr(eq + 1);
+        }
+        if (capture.empty() && !exportTextures && !exportModels) {
             if (!given("--page")) page = 0; // (played: a page waits for a tap, as the game's - --page n turns them by themselves, its voice heard out)
             if (!given("--renderer")) renderer = s.renderer ? "opengl" : "vulkan";
             if (!given("--fps")) fps = s.fps;

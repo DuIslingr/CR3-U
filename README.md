@@ -54,7 +54,7 @@ Vita copy the setup also asks for a fan translation (optional).
 |---|---|
 | Windows 10+ | If SmartScreen warns about an unsigned program, choose *More info*, *Run anyway*. |
 | macOS 11+ | It isn't signed: right-click `cr3view.app` and choose *Open*; on macOS 15 and later, open it once, then choose *Open Anyway* in System Settings > Privacy & Security. |
-| Linux | `chmod +x` the AppImage and run it, or use the `.tar.gz`. |
+| Linux | The `.tar.gz` is the main download: unpack it anywhere you can write and run `cr3view` - it's portable, its saves in `user/` beside it. The AppImage is there too (`chmod +x` it and run it); its saves go to the per-user folder. |
 | Android 7+ | Install the APK and start it. The first start offers the same setup: pick your `.apks` (or APK and asset packs), the `.ipa` or a Vita archive. Folders can't be picked on Android; copy them over USB instead (below). |
 | iPhone / iPad, iOS 15+ | The `CR3-U-ios-unsigned.ipa` isn't signed: sideload it with AltStore, Sideloadly or the like (they sign it with your Apple ID). The first start offers the same setup, with the system's document picker (Files, iCloud Drive, a USB drive ...): pick the `.ipa` (or its unpacked `.app`), your `.apks` (or APK and asset packs), or a Vita folder or archive. Or copy your files into the app's folder in the Files app (below) and choose *Look again*. It runs at the display's rate (120 Hz on ProMotion screens; Options > Graphics > Frame Rate), fills the whole screen (a foldable's inner and cover screens too; built with Xcode 27.1 and the iOS 27.1 SDK, as iOS boxes an app built for an older one) and keeps the menus clear of the notch or punch hole (Options > Graphics > Camera Cutout). With no console, its log is `cr3view.log` in the app's folder. |
 
@@ -136,9 +136,11 @@ building).
 
 ### Saves and settings
 
-Saves and `settings.ini` go to your profile folder, not the game folder:
+The port is portable: saves, `settings.ini` and the log go in `user/` beside the program (Windows' ZIP and the Linux
+`.tar.gz`), so the game's folder holds everything and deleting it takes them too. Where that folder can't be written -
+the AppImage, the macOS app, a system install - they go to the per-user folder instead:
 
-| System | Profile folder |
+| System | Per-user folder |
 |---|---|
 | Linux | `~/.local/share/DuIslingr/CR3-U/` |
 | Windows | `%APPDATA%\DuIslingr\CR3-U\` |
@@ -146,11 +148,17 @@ Saves and `settings.ini` go to your profile folder, not the game folder:
 | iPhone / iPad | inside the app (`Library/Application Support/DuIslingr/CR3-U/`; not shown in the Files app, kept in the device's backups) |
 | Android | the app's internal storage (not reachable over USB; removed when the app is uninstalled) |
 
+The first start of a portable copy copies the saves and `settings.ini` of an earlier install's per-user folder into
+`user/` - copies them: the originals stay where they were. `--portable` uses `user/` even in the AppImage or the app,
+`--per-user` the per-user folder, `--user-dir <folder>` a folder of your own.
+
 Started from [RecompLauncher](https://recomplauncher.com), the port keeps everything - your copy as its setup puts it
 in place, the saves, `settings.ini`, the log - in the game's `recompdata` folder instead, which the launcher backs up
-and moves with the game (the Vulkan cache in its `cache/`). Saves made without the launcher stay in the profile folder.
-Its setup step runs `cr3view --prepare --game=<your copy>`: the first start's setup without a window. `--game <copy>`
-also works like `--data`.
+and moves with the game (the Vulkan cache in its `cache/`). Saves made without the launcher stay where they were.
+Its setup step runs `cr3view --prepare --game=<your copy>`: the first start's setup without a window, its exit code 0
+when the copy is set up (or already was), 1 when the setup failed, 2 for bad arguments, 3 when it was cancelled.
+`--game <copy>` also works like `--data`. `cr3view --help` lists every flag: the window (`--fullscreen`, `--borderless`,
+`--windowed`, `--width`, `--height`), the graphics and `--set <key>=<value>` for any `settings.ini` setting, each for one run.
 
 With Vulkan it also keeps `vulkan-pipelines.bin`, the driver's compiled shaders, so later starts
 and new screens are smoother (safe to delete; a new GPU or driver starts it afresh).
@@ -380,7 +388,7 @@ Its `README.txt` has the details.
 - **Android, updating from an older version:** v0.3.0 and earlier were each signed with a different
   key. Uninstall the old version once first. This deletes the game files and saves you copied in,
   so keep a copy of them. From v0.4.0 on, each release installs over the last.
-- **Reporting a problem:** the log is `cr3view.log` in your profile folder (the previous start's is
+- **Reporting a problem:** the log is `cr3view.log` in `user/` beside the program, or the per-user folder (the previous start's is
   `cr3view.prev.log`; on an iPhone or iPad in the app's folder in Files); please attach it.
 - **Tested on:** Linux (played), Windows (under Wine), Android (the emulator). The macOS and iOS
   builds come from CI and haven't been tried on real hardware, nor the Android one on many phones. Reports are

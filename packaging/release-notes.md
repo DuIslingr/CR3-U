@@ -57,7 +57,8 @@ applies.
 |---|---|
 | `CR3-U-windows-x64.zip` | Windows 10+ x64 |
 | `CR3-U-macos-universal.zip` | macOS 11+ (Apple silicon and Intel) |
-| `CR3-U-x86_64.AppImage` / `CR3-U-linux-x86_64.tar.gz` | Linux x86-64 |
+| `CR3-U-linux-x86_64.tar.gz` | Linux x86-64: portable, the main download |
+| `CR3-U-x86_64.AppImage` | Linux x86-64: one file (saves in the per-user folder) |
 | `CR3-U-android.apk` | Android 7+ (64-bit) |
 | `CR3-U-ios-unsigned.ipa` | iOS 15+ (sideload; not signed) |
 
@@ -69,7 +70,7 @@ applies.
 
 - **Windows:** if SmartScreen warns about an unsigned program, choose *More info*, *Run anyway*.
 - **macOS:** right-click `cr3view.app` and choose *Open* (it isn't signed).
-- **Linux:** `chmod +x` the AppImage, then run it.
+- **Linux:** unpack the `.tar.gz` anywhere you can write and run `cr3view` (or `chmod +x` the AppImage and run it).
 - **Android:** install the APK and start it; the setup asks for your game files. Or copy them over
   USB into `Android/data/local.preservation.chaosrings3/files/`, in an `ios/`, `android/` or `vita/`
   folder. An Android copy needs its asset packs: give the whole `.apks`, not the `base.apk` alone.

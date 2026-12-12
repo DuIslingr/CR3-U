@@ -34,15 +34,30 @@ void Viewer::loadSettings() {
     std::FILE* f = std::fopen(savePath(settingsFile()).c_str(), "rb");
     if (!f) return;
     char line[256];
-    Settings& s = settings;
     while (std::fgets(line, sizeof line, f)) {
+        char key[64];
+        if (std::sscanf(line, " %63[a-z_] =", key) == 1) settingsFileLines[key] = std::string(line, std::strcspn(line, "\r\n"));
+        settingLine(line);
+    }
+    std::fclose(f);
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    // (a phone's or tablet's: no resolution or window choice - the whole screen at its own pixels, always; an
+    // older version's settings.ini set aside)
+    settings.resolution = 0, settings.display = settings.savedDisplay = 0;
+#endif
+}
+
+// one settings.ini line (key=value) into the settings: the file's, or --set's for one run (settingsOverride)
+void Viewer::settingLine(const char* line) {
+    Settings& s = settings;
+    {
         char key[64];
         int v = 0;
         if (std::strncmp(line, "ui_lang=", 8) == 0) { // (the port's own text: a code, or auto)
             uiLang = std::string(line + 8, std::strcspn(line + 8, "\r\n "));
-            continue;
+            return;
         }
-        if (std::sscanf(line, " %63[a-z_] = %d", key, &v) != 2) continue;
+        if (std::sscanf(line, " %63[a-z_] = %d", key, &v) != 2) return;
         const std::string k = key;
         if (k == "display") {
             s.display = s.savedDisplay = std::clamp(v, 0, 2);
@@ -83,12 +98,6 @@ void Viewer::loadSettings() {
         else if (k == "cheat_drops") s.cheats.drops = v != 0;
         else if (k == "cheat_cheer") s.cheats.cheer = v != 0;
     }
-    std::fclose(f);
-#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
-    // (a phone's or tablet's: no resolution or window choice - the whole screen at its own pixels, always; an
-    // older version's settings.ini set aside)
-    s.resolution = 0, s.display = s.savedDisplay = 0;
-#endif
 }
 
 void Viewer::saveSettings() const {
@@ -133,6 +142,22 @@ std::string Viewer::settingsText() const {
     }
     if (!keepData.empty()) text += "data=" + keepData + "\n";
     if (!keepPatch.empty()) text += "patch=" + keepPatch + "\n";
+    if (!settingsOverride.empty()) { // (--set and the window flags: for this run alone - a line still at their value is the file's again)
+        std::string kept;
+        size_t from = 0;
+        while (from < text.size()) {
+            const size_t eol = text.find('\n', from);
+            const std::string line = text.substr(from, eol == std::string::npos ? std::string::npos : eol - from);
+            from = eol == std::string::npos ? text.size() : eol + 1;
+            const size_t eq = line.find('=');
+            const auto o = eq == std::string::npos ? settingsOverride.end() : settingsOverride.find(line.substr(0, eq));
+            if (o != settingsOverride.end() && line.substr(eq + 1) == o->second) {
+                const auto f = settingsFileLines.find(o->first);
+                if (f != settingsFileLines.end()) kept += f->second + "\n"; // (else not in the file before: left out)
+            } else kept += line + "\n";
+        }
+        text = kept;
+    }
     return text;
 }
 
