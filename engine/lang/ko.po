@@ -150,12 +150,12 @@ msgid "OK"
 msgstr "확인"
 
 #: src/viewer/setup.cpp
-msgid "can't be read"
-msgstr "읽을 수 없습니다"
-
-#: src/viewer/setup.cpp
 msgid "not a zip (no central directory) - an .ipa is one"
 msgstr "zip이 아닙니다(중앙 디렉터리 없음). .ipa는 zip 형식입니다"
+
+#: src/viewer/setup.cpp
+msgid "can't be read"
+msgstr "읽을 수 없습니다"
 
 #: src/viewer/setup.cpp
 msgid "its directory is past its end"

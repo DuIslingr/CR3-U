@@ -153,12 +153,12 @@ msgid "OK"
 msgstr "OK"
 
 #: src/viewer/setup.cpp
-msgid "can't be read"
-msgstr "illisible"
-
-#: src/viewer/setup.cpp
 msgid "not a zip (no central directory) - an .ipa is one"
 msgstr "pas un zip (aucun répertoire central), or un .ipa en est un"
+
+#: src/viewer/setup.cpp
+msgid "can't be read"
+msgstr "illisible"
 
 #: src/viewer/setup.cpp
 msgid "its directory is past its end"
