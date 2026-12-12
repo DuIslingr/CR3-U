@@ -333,7 +333,7 @@ auto Viewer::settingRows() -> std::vector<SettingRow> {
 #endif
     rows.push_back({tr("VSync"), onOff(s.vsync), tr("Each frame waits for the display's refresh: no tearing"), true, [&s](int) { s.vsync = !s.vsync; }});
     rows.push_back({tr("Frame Rate"), s.fps ? std::to_string(s.fps) : std::string(tr("Unlimited")),
-                    tr("The most frames drawn a second; the game runs at 20, smoothed between them"),
+                    tr("The most frames drawn a second; the game runs at 30, smoothed between them"),
                     true, [&s, step](int d) { step(s.fps, {30, 60, 120, 144, 165, 240, 0}, d); }});
     {
 #ifdef CR_HAVE_VULKAN // (Android: OpenGL ES only - no choice to offer)

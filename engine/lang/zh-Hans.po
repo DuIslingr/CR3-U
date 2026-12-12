@@ -884,8 +884,8 @@ msgstr "无限制"
 
 #: src/viewer/viewer_gfx.cpp
 msgid ""
-"The most frames drawn a second; the game runs at 20, smoothed between them"
-msgstr "每秒最多绘制的帧数；游戏本身以20运行，其间平滑过渡"
+"The most frames drawn a second; the game runs at 30, smoothed between them"
+msgstr "每秒最多绘制的帧数；游戏本身以30运行，其间平滑过渡"
 
 #: src/viewer/viewer_gfx.cpp
 msgid "{0} (next start)"

@@ -1007,12 +1007,12 @@ static int printHelp() {
         "  --field-speed <1..5>, --battle-speed <1..5>\n"
         "                     the field and the battles that many times as fast\n"
         "  --cheats <list>    Options' Cheats for this run, comma-separated (hp, mp, onehit, exp<N>, firststrike,\n"
-        "                     nobattles, money, fulloutside, gauge, coop, drops, cheer)\n"
+        "                     nobattles, money, full, gauge, coop, drops, cheer)\n"
         "  --mute             no sound\n"
         "  --help, -h         this list\n"
         "\n"
         "Developer flags (tests, captures, exports, viewers): --area, --event, --field, --battle, --model, --capture, --time,\n"
-        "--run, --input, --export-textures, --export-models, --selftest-* and others - the README's Building from source\n"
+        "--run, --input, --export-textures, --export-models, --selftest-* and others - docs/DEVELOPMENT.md\n"
         "and docs/ describe them; none is needed to play.\n");
     return 0;
 }

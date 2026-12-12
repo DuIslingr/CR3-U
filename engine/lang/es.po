@@ -925,9 +925,9 @@ msgstr "Ilimitada"
 
 #: src/viewer/viewer_gfx.cpp
 msgid ""
-"The most frames drawn a second; the game runs at 20, smoothed between them"
+"The most frames drawn a second; the game runs at 30, smoothed between them"
 msgstr ""
-"Los fotogramas máximos por segundo; el juego va a 20, suavizado entre ellos"
+"Los fotogramas máximos por segundo; el juego va a 30, suavizado entre ellos"
 
 #: src/viewer/viewer_gfx.cpp
 msgid "{0} (next start)"

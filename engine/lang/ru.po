@@ -912,9 +912,9 @@ msgstr "Без ограничений"
 
 #: src/viewer/viewer_gfx.cpp
 msgid ""
-"The most frames drawn a second; the game runs at 20, smoothed between them"
+"The most frames drawn a second; the game runs at 30, smoothed between them"
 msgstr ""
-"Наибольшее число кадров в секунду; игра идёт на 20, кадры между ними сглажены"
+"Наибольшее число кадров в секунду; игра идёт на 30, кадры между ними сглажены"
 
 #: src/viewer/viewer_gfx.cpp
 msgid "{0} (next start)"

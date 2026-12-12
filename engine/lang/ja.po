@@ -888,8 +888,8 @@ msgstr "無制限"
 
 #: src/viewer/viewer_gfx.cpp
 msgid ""
-"The most frames drawn a second; the game runs at 20, smoothed between them"
-msgstr "1秒あたりの最大描画フレーム数。ゲーム自体は20で動き、その間を補間"
+"The most frames drawn a second; the game runs at 30, smoothed between them"
+msgstr "1秒あたりの最大描画フレーム数。ゲーム自体は30で動き、その間を補間"
 
 #: src/viewer/viewer_gfx.cpp
 msgid "{0} (next start)"
