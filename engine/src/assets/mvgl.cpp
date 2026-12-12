@@ -82,6 +82,7 @@ bool zipEntries(std::FILE* f, uint64_t base, uint64_t size, std::vector<ZipEntry
         if (le32(&t[end]) == 0x06054b50) break;
     if (end == size_t(-1)) return false;
     const uint32_t count = le16(&t[end + 10]), dirSize = le32(&t[end + 12]), dirOffset = le32(&t[end + 16]);
+    if (dirOffset > size || dirSize > size - dirOffset) return false; // (the directory past the zip's end: before its room is made)
     std::vector<uint8_t> d(dirSize);
     if (!seek64(f, base + dirOffset) || std::fread(d.data(), 1, d.size(), f) != d.size()) return false;
     for (size_t p = 0, k = 0; k < count && p + 46 <= d.size(); ++k) {
@@ -96,6 +97,7 @@ bool zipEntries(std::FILE* f, uint64_t base, uint64_t size, std::vector<ZipEntry
         uint8_t h[30];
         if (!seek64(f, base + local) || std::fread(h, 1, sizeof h, f) != sizeof h || le32(h) != 0x04034b50) continue;
         e.data = base + local + 30 + le16(h + 26) + le16(h + 28);
+        if (e.data > base + size || e.packed > base + size - e.data) continue; // (its data past the zip's end)
         out.push_back(std::move(e));
     }
     return true;
