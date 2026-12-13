@@ -29,6 +29,7 @@ bool readTable(const MvglArchive& a, const char* file, MbeFile& out, std::string
     std::vector<uint8_t> d;
     std::string err;
     if (!a.read(std::string("data\\") + file, d, &err) || !out.parse(d, &err)) {
+        out = MbeFile(); // (one not read is empty: an optional one missing kept what an earlier load read)
         if (error) *error = std::string(file) + ": " + err;
         return false;
     }

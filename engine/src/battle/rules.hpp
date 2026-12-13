@@ -218,7 +218,7 @@ public:
     // up as it acts (an item +0x2d's)
     int itemCount(int item) const { return item > 0 && item < 300 ? items_[item] : 0; }
     void setItemCount(int item, int n) { if (item > 0 && item < 300) items_[item] = static_cast<short>(n); }
-    void addCharge(int n) { charge_ = std::clamp(charge_ + n, 0, 300); } // (Cr3BattleEvent_Charge: at most 300)
+    void addCharge(int n) { charge_ = int(std::clamp<int64_t>(int64_t(charge_) + n, 0, 300)); } // (Cr3BattleEvent_Charge: at most 300; the script's n any int)
     bool scriptSwitch(int n) const { return n >= 42 && n <= 47 && switches_[n - 42]; }
     int scriptCommandActor() const { return commandActor_; }   // +0x235c
     int commandOf(int f) const { return f >= 0 && f < 5 ? current_[f] : 0; } // (+0x54c: the fighter's command this turn)

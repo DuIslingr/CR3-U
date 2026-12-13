@@ -76,9 +76,11 @@ BattleRules::PlayerStats BattleRules::playerStats(const BattleData& data, int id
     if (!c) return st;
     int eq[8];
     for (int e = 0; e < 8; ++e) eq[e] = equip ? equip[e] : c->equip[e];
-    st.maxHp = std::clamp(c->hp + c->hpGrowth * level * 50 / 100, 1, 99999);
-    st.maxMp = std::clamp(c->mp + c->mpGrowth * level * 5 / 100, 0, 9999);
-    for (int n = 0; n < 5; ++n) st.param[n] = std::clamp(c->param[n] + c->paramGrowth[n] * level * 5 / 100, 0, 9999) + (seed ? seed[n] : 0);
+    // (in 64 bits before the caps: the record's HP is a u32 - one near INT_MAX overflowed the sum)
+    st.maxHp = int(std::clamp<int64_t>(int64_t(c->hp) + int64_t(c->hpGrowth) * level * 50 / 100, 1, 99999));
+    st.maxMp = int(std::clamp<int64_t>(int64_t(c->mp) + int64_t(c->mpGrowth) * level * 5 / 100, 0, 9999));
+    for (int n = 0; n < 5; ++n)
+        st.param[n] = int(std::clamp<int64_t>(int64_t(c->param[n]) + int64_t(c->paramGrowth[n]) * level * 5 / 100, 0, 9999)) + (seed ? seed[n] : 0);
     const int past = std::max(level - 20, 0); // (Cr3UpdatePlayerBonusData)
     st.maxHp += std::min(past * 10, 99999), st.maxMp += std::min(past, 9999);
     for (int n = 0; n < 5; ++n) st.param[n] += std::min(past, 9999);
@@ -254,8 +256,8 @@ int BattleRules::outcome() const {
 // BtlUtilStatus::GetCharaParam: raised (state 5 + n) x 1.25, lowered (13 + n) x 0.75 - a use each
 int BattleRules::param(int f, int n) const {
     const Fighter& x = fighters_[size_t(f)];
+    if (n < 0 || n > 4) return 0; // (no such parameter: param[n] was read first, past the five)
     const int v = x.param[n];
-    if (n < 0 || n > 4) return v;
     if (x.hasState(5 + n)) return x.useState(5 + n), v * 125 / 100;
     if (x.hasState(13 + n)) return x.useState(13 + n), v * 75 / 100;
     return v;
@@ -785,19 +787,18 @@ void BattleRules::act(const Order& o, std::vector<Event>& out) {
         }
         if (targets.empty() && c->target == 2 && !revive) targets.push_back(o.actor);
     }
-    // an item's: one gone (short of it, nothing)
-    if (o.item > 0) {
-        const BattleData::Item* it = data_.item(o.item);
-        if (itemCount(o.item) <= 0) return;
-        if (it && it->usedUp) --items_[o.item];
-    }
-    // its MP (ActionCommonCommandStart: the party's, both a pair's - short of it, the action fails)
+    // an item's: one gone (short of it, nothing); its MP (ActionCommonCommandStart: the party's, both
+    // a pair's - short of it, the action fails). Both checked before either is taken: an item whose
+    // command's MP was short was used up all the same
+    if (o.item > 0 && itemCount(o.item) <= 0) return;
+    const int mpPartner = o.actor < 2 && c->mp > 0 && isPairAction(o.actor) ? a.partner : -1;
+    const int mpCost = o.actor < 2 && c->mp > 0 ? useMp(o.actor, mpPartner, c->mp) : 0;
+    if (o.actor < 2 && c->mp > 0 && (a.mp < mpCost || (mpPartner >= 0 && fighters_[size_t(mpPartner)].mp < mpCost))) return fail(0x4c);
+    if (o.item > 0)
+        if (const BattleData::Item* it = data_.item(o.item); it && it->usedUp) --items_[o.item];
     if (o.actor < 2 && c->mp > 0) {
-        const int partner = isPairAction(o.actor) ? a.partner : -1;
-        const int cost = useMp(o.actor, partner, c->mp);
-        if (a.mp < cost || (partner >= 0 && fighters_[size_t(partner)].mp < cost)) return fail(0x4c);
-        a.mp -= cost;
-        if (partner >= 0) fighters_[size_t(partner)].mp -= cost;
+        a.mp -= mpCost;
+        if (mpPartner >= 0) fighters_[size_t(mpPartner)].mp -= mpCost;
     }
     // an awakening's charge (BtlActionCtrl::ActionAwakeStandby: 100 / 200 / 300 by its level, none
     // with the script's switch 42 on - the prologue's)
@@ -817,11 +818,13 @@ void BattleRules::act(const Order& o, std::vector<Event>& out) {
             mirrored = mirrored || tf.hasState(29) || (tf.partner >= 0 && fighters_[size_t(tf.partner)].hasState(29));
         }
         if (mirrored) {
-            for (int t : targets) {
-                const Fighter& tf = fighters_[size_t(t)];
-                if (tf.hasState(29)) tf.useState(29), mirrors_.push_back(t);
-                if (tf.partner >= 0 && fighters_[size_t(tf.partner)].hasState(29)) fighters_[size_t(tf.partner)].useState(29), mirrors_.push_back(tf.partner);
-            }
+            // (each holder once an action: a pair struck is both targets, each the other's partner -
+            // its barrier was used, and listed, twice)
+            auto mirror = [&](int h) {
+                if (h < 0 || std::find(mirrors_.begin(), mirrors_.end(), h) != mirrors_.end() || !fighters_[size_t(h)].hasState(29)) return;
+                fighters_[size_t(h)].useState(29), mirrors_.push_back(h);
+            };
+            for (int t : targets) mirror(t), mirror(fighters_[size_t(t)].partner);
             targets.clear();
             if (c->target == 6) {
                 for (int i = 0; i < 5; ++i)
@@ -960,7 +963,10 @@ void BattleRules::chooseTurn(bool pair, const std::vector<Order>& party) {
         if (turn_ == 0 && advantage_ == 2) continue; // (CheckActionable: the monsters' assault)
         if (canPair && o.actor == 1) continue; // (a pair acts once)
         const BattleData::Command* c = data_.command(o.command);
-        if (c && c->kind == 2) fighters_[size_t(o.actor)].guarding = true;
+        if (c && c->kind == 2) { // (a pair's Defend: both guard - StepNextCheck's state 4 for each)
+            fighters_[size_t(o.actor)].guarding = true;
+            if (canPair) fighters_[size_t(1 - o.actor)].guarding = true;
+        }
         int point = orderPoint(o.actor, canPair ? 1 - o.actor : -1);
         if (c && (c->specials >> 7 & 1)) point += 10000;
         if (c && c->kind == 4) point -= 5000;
@@ -1127,6 +1133,7 @@ std::vector<BattleRules::Event> BattleRules::playTurn(bool pair, const std::vect
     chooseTurn(pair, party);
     while (actionsLeft()) {
         startAction();
+        if (exited()) break; // (Command_Start ended the battle: its command not played, nor Command_End)
         doAction(out);
         endAction();
     }
@@ -1394,7 +1401,7 @@ void BattleRules::calcStatus(int actor, int target, const BattleData::Command& c
 
 void BattleRules::clearStates() {
     for (Fighter& f : fighters_)
-        if (f.alive) f.guarding = false; // (the only state kept yet)
+        if (f.alive) f.guarding = false, f.states.clear(); // (its states too: poison kept hurting after Invoke(0))
 }
 
 } // namespace cr3

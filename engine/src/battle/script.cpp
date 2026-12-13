@@ -21,6 +21,7 @@ bool BattleScript::load(const std::string& name) {
     if (!archive_.read("script\\" + name + ".nut", bytecode, &error_) || !vm_->load(bytecode, name) || !vm_->runMain()) {
         if (error_.empty()) error_ = name + ": " + vm_->error();
         vm_.reset();
+        name_.clear(); // (none loaded: a tutorial asked again loads it, not call() on no VM)
         return false;
     }
     name_ = name;

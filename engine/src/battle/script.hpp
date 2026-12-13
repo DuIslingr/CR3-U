@@ -22,6 +22,9 @@ public:
     // characters fighting (from 0: cr3_common_data +1, +2; -1 none); `monsters` the monsters' ids
     BattleScript(const MvglArchive& archive, GameState& state, BattleRules& rules, int coupling, const int party[2],
                  const int monsters[3]);
+    // (its natives hold `this`: not to be copied or moved)
+    BattleScript(const BattleScript&) = delete;
+    BattleScript& operator=(const BattleScript&) = delete;
     // battle.nut and Battle_Init (BtlMainCtrl::StepBattleIn), started; false: it failed (error())
     bool begin();
     // the script's function, started if it has it (up to its first wait)

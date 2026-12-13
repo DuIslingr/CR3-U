@@ -11,7 +11,7 @@ void CommandInput::begin(const BattleRules& rules, bool eventBattle, std::functi
                          std::function<int(int)> sopiaLevel) {
     rules_ = &rules, eventBattle_ = eventBattle, flag_ = std::move(flag), sopiaLevel_ = std::move(sopiaLevel);
     costs_.clear();
-    menu_ = Menu::First, actor_ = 0, pair_ = false, escape_ = false, pending_ = 0;
+    menu_ = Menu::First, actor_ = 0, pair_ = false, escape_ = false, pending_ = 0, pendingItem_ = 0; // (an item being aimed when the turn restarted: not the next Attack's)
     targets_.clear(), orders_.clear();
 }
 
@@ -37,14 +37,14 @@ std::vector<CommandInput::Shown> CommandInput::buttons() const {
         out.push_back({Defend, r.scriptSwitch(46) && !me.hasState(24)});
         // CheckCommand: with the charge less what this turn has set aside at 100 or more, a pair's
         // Advent when one can be called (CheckCommandAdvent), else Awake when one of the party has
-        // an awakening it can pay for (CheckCommandAwake)
+        // an awakening it can pay for (CheckCommandAwake) - here the one choosing: its menu lists
+        // its own (awakenings()), and the other's alone opened an empty one
         if (r.charge() - reserved() >= 100) {
             if (pair_) {
                 if (!advents().empty()) out.push_back({Advent, true});
             } else {
                 bool awake = false;
-                for (int k = 0; k < 2; ++k)
-                    for (const Awakening& a : awakeningsOf(k)) awake |= a.selectable;
+                for (const Awakening& a : awakenings()) awake |= a.selectable;
                 if (awake) out.push_back({Awake, true});
             }
         }
@@ -75,7 +75,8 @@ std::vector<CommandInput::SopiaCommand> CommandInput::sopiaCommands() const {
                 sc.mp = r.useMp(pair_ ? 0 : actor_, pair_ ? 1 : -1, c->mp);
                 sc.selectable = r.fighter(pair_ ? 0 : actor_).mp >= sc.mp && (!pair_ || r.fighter(1).mp >= sc.mp);
                 const bool partnerDown = !r.fighter(1 - actor_).alive && r.fighter(1 - actor_).present;
-                if ((c->kind == 24 || c->kind == 25) && !pair_ && !partnerDown) sc.selectable = false;
+                // (a revival with no one down - a pair's both stand - had no target: its MP went for nothing)
+                if ((c->kind == 24 || c->kind == 25) && !partnerDown) sc.selectable = false;
                 out.push_back(sc);
             }
         }
@@ -97,7 +98,7 @@ std::vector<CommandInput::ItemEntry> CommandInput::items() const {
         e.item = id, e.command = it->command, e.count = n;
         e.selectable = c != nullptr;
         const bool partnerDown = !r.fighter(1 - actor_).alive && r.fighter(1 - actor_).present;
-        if (c && (c->kind == 24 || c->kind == 25) && !pair_ && !partnerDown) e.selectable = false;
+        if (c && (c->kind == 24 || c->kind == 25) && !partnerDown) e.selectable = false; // (as the sopia's: no one down, none)
         out.push_back(e);
     }
     return out;
