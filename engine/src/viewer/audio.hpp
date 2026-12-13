@@ -84,6 +84,7 @@ private:
     int track_ = 0;
     int64_t bgmPos_ = 0; // (the music's next frame)
     bool bgmPlaying_ = false;
+    bool bgmEnded_ = false; // (its last frames read and queued: playing until they are heard)
     float bgmFade_ = 1, bgmFadeStep_ = 0; // (gain, its change a second)
     void feedBgm();
     std::vector<Voice> slots_; // 0..15 effects, 16..31 voices
