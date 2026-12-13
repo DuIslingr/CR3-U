@@ -4404,6 +4404,7 @@ void Viewer::choosePresents(int id) {
             mp.told.clear();
             if (mp.present >= 0 && mp.screen == 1) { // (0x235 read: the gene to discard)
                 mp.screen = 2, mp.screenSince = 0, mp.genes.clear(), mp.focus = 0, mp.asked = -1;
+                cr3Camp.geneTab = 0, cr3Camp.geneButton = false, cr3Camp.geneSkill = -1; // (its cards - not Gene Swap's Skills tab left up)
                 mp.genes.push_back(-1);
                 for (int g = 0; g < int(game.cr3Genes.size()); ++g)
                     if (!game.cr3Genes[size_t(g)].stocked) mp.genes.push_back(g);
@@ -5716,6 +5717,7 @@ void Viewer::applyVsWildCard(int slot) {
             for (const int f : targets) cr3Rules.fighters[size_t(f)].hp = std::max(cr3Rules.fighters[size_t(f)].maxHp * c / 100, 1);
     }
     for (const int f : targets) cr3HpShown[size_t(f)] = cr3Rules.fighters[size_t(f)].hp;
+    if (wc.effect == 2) cr3GaugeShown = cr3Rules.gauge; // (one chosen at this battle's start comes after battle setup showed the gauge: shown now, not at the next hit)
 }
 
 // a VS battle's start: the lifeline items on the party, the wildcards chosen before that last
