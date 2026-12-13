@@ -65,7 +65,8 @@ struct BoxSwipe {
 inline int scrollCursor(int cursor, int count, int rows) {
     return count > 0 ? std::clamp(cursor + rows, 0, count - 1) : 0;
 }
-inline void orientation(SDL_Window* window, bool locked, bool& flipped, bool capture = false) {
+// (true: applied - Android's: false while its activity or the call isn't there, so the next applySettings() tries again)
+inline bool orientation(SDL_Window* window, bool locked, bool& flipped, bool capture = false) {
     if (capture && window) {
         const auto o = SDL_GetCurrentDisplayOrientation(SDL_GetDisplayForWindow(window));
         if (o == SDL_ORIENTATION_LANDSCAPE || o == SDL_ORIENTATION_LANDSCAPE_FLIPPED)
@@ -73,20 +74,25 @@ inline void orientation(SDL_Window* window, bool locked, bool& flipped, bool cap
     }
     SDL_SetHint(SDL_HINT_ORIENTATIONS, !locked ? "LandscapeLeft LandscapeRight" : flipped ? "LandscapeRight" : "LandscapeLeft");
 #ifdef SDL_PLATFORM_ANDROID
-    if (!window) return;
+    if (!window) return false;
     auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
-    if (!env) return;
+    if (!env) return false;
     auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
-    if (!activity) return;
+    if (!activity) return false;
     auto cls = env->GetObjectClass(activity);
     auto method = cls ? env->GetMethodID(cls, "setOrientationLock", "(ZZ)V") : nullptr;
     if (method) env->CallVoidMethod(activity, method, jboolean(locked), jboolean(flipped));
+    bool applied = method != nullptr;
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         SDL_LogWarn(SDL_LOG_CATEGORY_VIDEO, "Could not apply the orientation lock");
+        applied = false;
     }
     if (cls) env->DeleteLocalRef(cls);
     env->DeleteLocalRef(activity);
+    return applied;
+#else
+    return true;
 #endif
 }
 }

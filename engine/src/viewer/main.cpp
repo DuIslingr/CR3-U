@@ -754,6 +754,23 @@ int fullscreenKeySelfTest() {
 #endif
 }
 
+// A setting the command line set for this run alone (--set, the window, graphics and play flags): its value as settings.ini
+// would write it now (vsync=2 is vsync=1; "" where none is written - a cheat off, the language 0), which settingsText compares
+// with the setting's at a save - the file's own line kept while it is still that
+static void runOnly(Viewer& v, const std::string& key) {
+    std::map<std::string, std::string> keep;
+    keep.swap(v.settingsOverride);
+    const std::string text = "\n" + v.settingsText();
+    v.settingsOverride.swap(keep);
+    const size_t at = text.find("\n" + key + "=");
+    std::string value;
+    if (at != std::string::npos) {
+        const size_t from = at + key.size() + 2;
+        value = text.substr(from, text.find('\n', from) - from);
+    }
+    v.settingsOverride[key] = value;
+}
+
 // --set key=value and the window flags (the r/decomps standards' "a flag for everything"): over settings.ini for one run -
 // saveSettings writes the file's own line back while the setting is still at --set's value, the player's change in the
 // Options kept; a key the file didn't have stays out of it
@@ -781,6 +798,27 @@ int setOverrideSelfTest() {
         check(has("vsync=1"), "the Options' change kept");
         v.settings.msaa = 2;
         check(has("msaa=2"), "the Options' msaa=2 kept");
+    }
+    { // (the value as the file writes it, and a cheat --set turns off)
+        Viewer v;
+        auto check = [&](bool ok, const char* what) {
+            if (!ok) { ++problems; std::printf("--set FAILED: %s\n", what); }
+        };
+        auto has = [&v](const char* line) { return v.settingsText().find(std::string("\n") + line + "\n") != std::string::npos; };
+        v.settingLine("vsync=0"), v.settingsFileLines["vsync"] = "vsync=0";
+        v.settingLine("cheat_hp=1"), v.settingsFileLines["cheat_hp"] = "cheat_hp=1";
+        for (const char* kv : {"vsync=2", "cheat_hp=0"}) {
+            v.settingLine(kv);
+            const std::string s = kv;
+            runOnly(v, s.substr(0, s.find('=')));
+        }
+        check(v.settings.vsync && !v.settings.cheats.hp, "the run takes vsync=2 (on) and cheat_hp=0");
+        check(has("vsync=0") && !has("vsync=1"), "--set vsync=2: a save keeps the file's vsync=0");
+        check(has("cheat_hp=1"), "--set cheat_hp=0: a save keeps the file's cheat_hp=1");
+        v.settings.cheats.hp = true, v.settings.vsync = false; // (both changed in the Options)
+        check(has("cheat_hp=1") && has("vsync=0"), "the Options' changes kept");
+        v.settings.cheats.mp = true;
+        check(has("cheat_mp=1"), "another cheat turned on in the Options: saved");
     }
     SDL_Quit();
     std::printf("--set: %d problems\n", problems);
@@ -963,6 +1001,13 @@ static std::string copyPlaces() {
                                 ".zip, .rar, .7z or .vpk (unpacked and decrypted when it is found)");
 }
 
+// --time, --run, --walk's seconds (tests, captures): a number, a day at most - their loops count up to them a frame at a time
+static float flagSeconds(const char* flag, double seconds) {
+    if (std::isfinite(seconds) && std::abs(seconds) <= 86400.0) return float(seconds);
+    std::fprintf(stderr, "%s: %g seconds? (a day at most) - %s\n", flag, seconds, std::isfinite(seconds) ? "a day taken" : "0 taken");
+    return std::isfinite(seconds) ? float(std::copysign(86400.0, seconds)) : 0.0f;
+}
+
 // --help: the player's flags (the r/decomps standards' "a flag for everything"); the developer's exist too, listed by
 // name - docs/ and the source say what each does
 static int printHelp() {
@@ -1088,13 +1133,24 @@ static int prepareGame(int argc, char** argv) {
             if (fs::exists(old, ec)) fs::remove_all(k, ec), fs::rename(old, k, ec);
         }
     };
+    // (the copy before gone, the new one in place: its .old folders, then its marker last - only once every folder is
+    // gone, so a run that can't remove one - a file the system holds - leaves the marker and its .old both, and the next
+    // run removes them again rather than put a half-removed copy back)
+    const auto dropOld = [&] {
+        bool gone = true;
+        for (const char* kind : {"ios", "android", "vita"}) {
+            const fs::path old = fs::u8path(folder + kind + ".old");
+            std::error_code e;
+            fs::remove_all(old, e);
+            if (e || fs::exists(old, e)) gone = false;
+        }
+        if (gone) fs::remove(markerOld, ec);
+    };
     // (a run cut short there: the new copy marked set up - the marker and its .old both -, the .old folders go; else the
     // copy before is put back, as a failed setup puts it, so a run killed while it sets up never loses the copy that
     // played. The marker is moved aside last and put back first: cr3-prepared.txt.old alone, the folders are all aside)
-    if (fs::exists(fs::u8path(marker), ec) && fs::exists(markerOld, ec)) {
-        for (const char* kind : {"ios", "android", "vita"}) fs::remove_all(fs::u8path(folder + kind + ".old"), ec);
-        fs::remove(markerOld, ec);
-    } else putBack(fs::exists(markerOld, ec));
+    if (fs::exists(fs::u8path(marker), ec) && fs::exists(markerOld, ec)) dropOld();
+    else putBack(fs::exists(markerOld, ec));
     std::string madeFrom;
     const bool marked = [&] {
         size_t n = 0;
@@ -1149,21 +1205,25 @@ static int prepareGame(int argc, char** argv) {
     progress(0.05, "Setting up " + p.filename().u8string());
     const cr3::SetupGame setup = cr3SetupGame();
     cr3::SetupResult got;
-    cr3::runSetup(setup, folder, profileFolder(), got);
+    // (the copy given set up - not another the game folder or the profile folder holds, which inPlace() would find too)
+    const bool setUp = cr3::runSetup(setup, folder, profileFolder(), got);
     for (const std::string& place : places) { // (as a start does: a dump put in place decrypted, an .ipa unpacked)
         cr3::SetupResult dropped;
         if (cr3::installDroppedVita(setup, place, dropped, true)) break;
     }
     for (const std::string& place : places)
         if (cr3::installDroppedIpa(setup, place, true)) break;
-    if (!inPlace()) {
+    if (!setUp || !inPlace()) {
         if (marked) putBack(true); // (the copy set up before back as it was)
         return failWith(told.empty() ? "Your copy couldn't be set up: the log above says why." : told);
     }
     std::string error;
-    if (!crstorage::replaceFile(marker, game, &error)) SDL_Log("%s: %s", marker.c_str(), error.c_str());
-    for (const char* kind : {"ios", "android", "vita"}) fs::remove_all(fs::u8path(folder + kind + ".old"), ec); // (the copy before: gone now)
-    fs::remove(markerOld, ec);
+    if (!crstorage::replaceFile(marker, game, &error)) { // (the marker is the setup's commit: without it the next run would put the copy before back)
+        SDL_Log("%s: %s", marker.c_str(), error.c_str());
+        if (marked) return putBack(true), failWith("The setup can't be recorded in " + folder + " (" + error + "): the copy set up before is back.");
+        return progress(1, "Set up"), 0; // (none before it: the copy reads, and the next run sets it up again)
+    }
+    dropOld(); // (the copy before: gone now)
     return progress(1, "Set up"), 0;
 }
 
@@ -1266,7 +1326,7 @@ int main(int argc, char** argv) {
         else if (a == "--model" && next) model = next, ++i;
         else if (a == "--capture" && next) capture = next, ++i;
         else if (a == "--anim" && next) animName = next, ++i;
-        else if (a == "--time" && next) startTime = float(std::atof(next)), ++i;
+        else if (a == "--time" && next) startTime = flagSeconds("--time", std::atof(next)), ++i;
         else if (a == "--size" && next) std::sscanf(next, "%dx%d", &width, &height), ++i;
         else if (a == "--width" && next) width = std::max(std::atoi(next), 0), ++i;
         else if (a == "--height" && next) height = std::max(std::atoi(next), 0), ++i;
@@ -1283,7 +1343,11 @@ int main(int argc, char** argv) {
         else if (a == "--field" && next) fieldName = next, ++i;
         else if (a == "--at" && next) at = next, ++i;
         else if (a == "--binary" && next) binary = next, ++i;
-        else if (a == "--walk" && next) std::sscanf(next, "%f,%f,%f", &walkX, &walkY, &walkSeconds), ++i;
+        else if (a == "--walk" && next) {
+            std::sscanf(next, "%f,%f,%f", &walkX, &walkY, &walkSeconds), ++i;
+            if (!std::isfinite(walkX) || !std::isfinite(walkY)) walkX = walkY = 0;
+            walkSeconds = flagSeconds("--walk", walkSeconds);
+        }
         else if (a == "--event" && next) eventName = next, ++i;
         else if (a == "--area" && next) areaName = next, ++i;
         else if (a == "--chapter-jump" && next) chapterJumpArg = next, ++i; // (the game's own chapter_jump_<x_y> on a new game, then saved: tests)
@@ -1395,7 +1459,7 @@ int main(int argc, char** argv) {
         else if (a == "--upscaler" && next) upscaler = next, ++i;
         else if (a == "--quality" && next) quality = next, ++i;
         else if (a == "--fps" && next) fps = std::clamp(std::atoi(next), 0, 1000), ++i;
-        else if (a == "--run" && next) runSeconds = float(std::atof(next)), ++i;
+        else if (a == "--run" && next) runSeconds = flagSeconds("--run", std::atof(next)), ++i;
         else if (a == "--movie" && next) movieArg = next, ++i;
         else if (a == "--sharpness" && next) sharpness = std::clamp(float(std::atof(next)), 0.0f, 1.0f), ++i;
     }
@@ -1575,7 +1639,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             v.settingLine(kv.c_str());
-            v.settingsOverride[kv.substr(0, eq)] = kv.substr(eq + 1);
+            runOnly(v, kv.substr(0, eq));
         }
         if (capture.empty() && !exportTextures && !exportModels) {
             if (!given("--page")) page = 0; // (played: a page waits for a tap, as the game's - --page n turns them by themselves, its voice heard out)
@@ -1702,6 +1766,24 @@ int main(int argc, char** argv) {
         else if (c.compare(0, 3, "exp") == 0) h.exp = std::clamp(std::atoi(c.c_str() + 3), 1, 10);
         else return std::fprintf(stderr, "--cheats: %s? (hp, mp, onehit, firststrike, nobattles, money, full, gauge, coop, drops, cheer, expN)\n", c.c_str()), 2;
         at = end + 1;
+    }
+    if (v.settingsPersist) { // (the graphics and play flags, as --set's: for this run alone - settings.ini keeps its own lines unless the Options change them)
+        static const std::pair<const char*, const char*> kFlags[] = {
+            {"--renderer", "renderer"},        {"--fps", "fps"},                   {"--resolution", "resolution"},
+            {"--upscaler", "upscaler"},        {"--quality", "quality"},           {"--sharpness", "sharpness"},
+            {"--hd-textures", "hd_textures"},  {"--no-hd-textures", "hd_textures"}, {"--hd-models", "hd_models"},
+            {"--smooth-models", "smooth_models"}, {"--field-speed", "field_speed"}, {"--battle-speed", "battle_speed"},
+            {"--original-art", "original_card_art"}, {"--release-art", "original_card_art"}};
+        for (const auto& [flag, key] : kFlags)
+            for (int i = 1; i < argc; ++i)
+                if (std::strcmp(argv[i], flag) == 0) {
+                    runOnly(v, key);
+                    break;
+                }
+        if (!cheatsArg.empty())
+            for (const char* key : {"cheat_hp", "cheat_mp", "cheat_one_hit", "cheat_exp", "cheat_first_strike", "cheat_no_battles", "cheat_money",
+                                    "cheat_full_outside", "cheat_gauge", "cheat_coop", "cheat_drops", "cheat_cheer"})
+                runOnly(v, key);
     }
     if (exportModels) { // every figure as glTF (assets/gltf_figure.hpp): its skeleton, meshes, materials, pictures, animations
         std::string dir = exportModelsDir.empty() ? gameFolder + "models/export/" : exportModelsDir;
@@ -1830,6 +1912,11 @@ int main(int argc, char** argv) {
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) return std::fprintf(stderr, "SDL: %s\n", SDL_GetError()), 1;
     // The window: --size, else a capture's the resolution itself, else the resolution's shape
     // fitted to 90% of the display (the frames stay the resolution, scaled into it)
+    if ((!width) != (!height)) { // (--width or --height alone: the other by the resolution's shape)
+        const double shape = resW > 0 && resH > 0 ? double(resH) / double(resW) : 800.0 / 1280.0;
+        if (width) height = std::max(int(std::lround(double(width) * shape)), 1);
+        else width = std::max(int(std::lround(double(height) / shape)), 1);
+    }
     if (!width || !height) {
         width = resW ? resW : 1280, height = resW ? resH : 800;
         SDL_Rect usable{};
@@ -2723,7 +2810,8 @@ int main(int argc, char** argv) {
                     screenFraction(e.motion.x, e.motion.y, fx, fy);
                     v.areaCamMove(fx, fy);
                     if (dragging && v.areaDrag.on && !v.areaDrag.own && !v.areaCam.mouse) v.areaDragMove(fx, fy);
-                } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                } else if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN && e.button.button == SDL_BUTTON_LEFT) { // (the left button - a touch's too -: the
+                    // other buttons tap nothing, and letting one go doesn't end the left's drag)
                     v.pointerCancelled = false;
                     dragging = true;
                     float fx, fy;
@@ -2732,7 +2820,7 @@ int main(int argc, char** argv) {
                     v.pointerDown(fx, fy);
                     v.pointerTouch = false;
                 }
-                else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+                else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP && e.button.button == SDL_BUTTON_LEFT) {
                     if (e.button.which == SDL_TOUCH_MOUSEID && v.areaCam.on && !v.areaCam.own && !v.areaCam.mouse) {
                         v.areaCamEnd(); // (the camera's half let go)
                         dragging = false;
@@ -2848,7 +2936,8 @@ int main(int argc, char** argv) {
             if (const Uint64 period = v.settings.fps > 0 ? Uint64(1000000000) / Uint64(v.settings.fps) : 0) {
                 const Uint64 t = SDL_GetTicksNS();
                 if (t < nextFrame) SDL_DelayPrecise(nextFrame - t);
-                nextFrame = std::max(nextFrame + period, SDL_GetTicksNS() - period); // (no catching up after a stall)
+                const Uint64 after = SDL_GetTicksNS();
+                nextFrame = std::max(nextFrame + period, after > period ? after - period : 0); // (no catching up after a stall)
             }
             const Uint64 now = SDL_GetTicksNS();
             const float dt = frameClock.step();
