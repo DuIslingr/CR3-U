@@ -163,6 +163,28 @@ int main() {
         write(root / "PCSG00497/SAVEDATA0001.bin", std::string(corrupt.begin(), corrupt.end()));
         rejects([&] { prepare(root.u8string(), "cr1"); });
         rejects([&] { JsonParser("{\"x\":\"\\ud800\"}").parse(); });
+        // CR3 saves the converter refuses rather than narrowing or shifting: an item's counts past an int, an item
+        // sheet's _id of no word or two, a map number past an int (4294967305 narrowed to 9), a position not numbers
+        const std::string field = R"("savedata":{"main_parties":[1,2,3,4,5],"field":{"nDungeonNum":9,"nAreaNum":1,)";
+        const std::string place = R"("vPosition":[1,2,3],"qRotation":[0,0,0,1]}},"profile":{"teamLevel":139})";
+        auto cr3Save = [&](const std::string &extra, const std::string &f = "", const std::string &p = "") {
+            const std::string json = "{\"flags\":[5]," + (f.empty() ? field : f) + (p.empty() ? place : p) + extra + "}";
+            return thirdGame(JsonParser(json).parse());
+        };
+        check(cr3Save(R"(,"items":[{"masterId":105,"count":3}],"itemsheets":[{"_id":"sheet1","full":0,"items":[1]}])")
+                      .find("cr3item 105 3") != std::string::npos,
+              "A plain CR3 item and item sheet");
+        rejects([&] { cr3Save(R"(,"items":[{"masterId":105,"count":2147483647},{"masterId":105,"count":1}])"); });
+        rejects([&] { cr3Save(R"(,"itemsheets":[{"_id":"","full":0,"items":[1]}])"); });
+        rejects([&] { cr3Save(R"(,"itemsheets":[{"_id":"a b","full":0,"items":[1]}])"); });
+        rejects([&] { cr3Save("", R"("savedata":{"main_parties":[1,2,3,4,5],"field":{"nDungeonNum":4294967305,"nAreaNum":1,)"); });
+        rejects([&] { cr3Save("", "", R"("vPosition":["1",2,3],"qRotation":[0,0,0,1]}},"profile":{"teamLevel":139})"); });
+        // one node budget for the document: an object holding an array of a million numbers refused
+        std::string big = "{\"flags\":[0";
+        for (int k = 0; k < 1000000; ++k)
+            big += ",0";
+        big += "]}";
+        rejects([&] { JsonParser(big).parse(); });
         rejects([&] { inflate("corrupt"); });
         check(read(root / "PCSG00457/SAVEDATA0031.bin") == third, "Source save changed");
         fs::remove_all(root);

@@ -1,6 +1,8 @@
 // Generated parameter tables and fighters only; no game data is needed.
 #include "battle/cr3rules.hpp"
 #include "assets/mvgl.hpp"
+#include "db/cr3db.hpp"
+#include "script/gamestate.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -193,6 +195,11 @@ int main() {
         row({{0,1114}, {1,1}, {4,3}, {5,10}, {8,0x101}, {9,4}, {32,4}, {33,1}, {34,1}});
         // (Options' Cheats: 1115 as 1100, open to a cooperation - +0xbc bit 7)
         row({{0,1115}, {1,1}, {4,3}, {5,10}, {8,0x101}, {32,0x84}, {33,1}, {34,1}});
+        // (CodeRabbit part 6: 1844 an attack needing 32 or 43 on its target - battle 7's; 953 an everyone attack of select
+        // type 1 - Auto Battle; 1745 a call for help - extraType 17 - of species 1, always coming, on a fallen ally)
+        row({{0,1844}, {1,0}, {4,3}, {5,10}, {8,0x101}, {21,2}, {32,4}, {33,1}}, {{22, {32, 43}}});
+        row({{0,953}, {1,1}, {4,5}, {5,50}, {8,0x101}, {10,uint32_t(-1)}, {32,4}, {33,1}, {35,1}});
+        row({{0,1745}, {1,0}, {4,1}, {8,0x100}, {11,1}, {21,1}, {32,0xc}, {33,40}, {38,17}, {39,1}}, {{12, {256}}, {22, {1}}, {40, {1}}});
         Table formulas{"CommandFomula", "iiii", {
             {{0,21},{2,21},{3,uint32_t(-1)}},
             {{0,1},{2,1}}, {{0,2},{2,1},{3,3}}, {{0,5},{2,5}}, {{0,7},{2,7}},
@@ -250,6 +257,10 @@ int main() {
             {{0,405}, {4,uint32_t(-1)}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {7,7}, {8,26}, {9,30}, {10,6}, {11,256}, {12,60}, {13,88}, {14,114},
              {16,256}, {17,60}, {18,88}, {19,114}},
             {{0,432}, {4,uint32_t(-1)}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {7,4}, {8,27}, {9,1}, {10,10}, {11,256}, {12,117}, {13,1}, {16,256}, {17,117}, {18,1}},
+            // (CodeRabbit part 6: trigger 10 skills whose kind 100 follows with 1102 - 605 never rolling its chance, 606 once a
+            // battle, sure)
+            {{0,605}, {4,uint32_t(-1)}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {7,10}, {8,0}, {10,9}, {11,0}, {12,100}, {13,1102}, {16,0}, {17,100}, {18,1102}},
+            {{0,606}, {4,1}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {7,10}, {8,0}, {10,9}, {11,256}, {12,100}, {13,1102}, {16,256}, {17,100}, {18,1102}},
         }};
         Table statusEffects{"StatusEffect", "iiiiiiiiiiiiiiiiiiiiiii_ipiiiiiiii", {
             {{0,1}, {1,uint32_t(-1)}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {12,256}, {13,256}},
@@ -291,6 +302,10 @@ int main() {
             {{0,109}, {1,26}, {4,1}, {5,1}, {6,1}, {8,8}, {9,22}, {10,1}, {11,7}, {12,256}, {13,256}, {14,97}, {15,1525}},
             // (the release's 22: an endure - kind 53, the least HP 1)
             {{0,22}, {1,17}, {2,uint32_t(-1)}, {4,uint32_t(-1)}, {5,1}, {6,1}, {7,1}, {12,256}, {13,256}, {14,53}, {15,1}},
+            // (CodeRabbit part 6: 32 and 43 plain ones of group 12, as battle 7's; 33 an untargetable one - kind 32)
+            {{0,32}, {1,12}, {2,uint32_t(-1)}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {12,256}, {13,256}},
+            {{0,43}, {1,12}, {2,uint32_t(-1)}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {12,256}, {13,256}},
+            {{0,33}, {1,uint32_t(-1)}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {12,256}, {13,256}, {14,32}, {15,0}},
         }};
         check(t.skill.parse(tables({skills, statusEffects})), "parse synthetic skills and status effects");
         Table elements{"Element", "ifffffff", {
@@ -1544,6 +1559,87 @@ int main() {
                 check(!r.flipChanges.empty() && r.flipChanges.front() == std::array<int, 3>{0, 2, 1}, "the break's trigger 6 changes recorded");
             }
         }
+        // CodeRabbit part 6 (cr3rules): required effects any of the list, costs only with a target, an everyone pick on
+        // auto, trigger 10 follow-ups only for the skills that fired, cheer spent only for an assist that came, a call for
+        // help only with the species' Model row
+        {
+            auto fresh = [&](cr3::Cr3BattleRules& r, uint32_t seed) {
+                check(r.setup(t, battle, 1, seed), "setup part 6 battle");
+                for (size_t k = 0; k < r.fighters.size(); ++k) {
+                    cr3::Cr3Fighter& f = r.fighters[k];
+                    f.player = k < 2, f.hp = f.maxHp = 5000, f.mp = f.maxMp = 100, f.attack = f.defence = 100, f.luck = 10, f.geneLevel = 0;
+                    f.speed = 100 - int(k), f.attackCommand = 1100, f.skills.clear(), f.commands.clear(), f.geneCommands.clear();
+                }
+                r.monstersWait = true;
+            };
+            { // 1844 asks for 32 or 43 (one group, one slot): one of them is enough to hit
+                cr3::Cr3BattleRules r; fresh(r, 71);
+                cr3::Cr3Command c;
+                check(r.command(1844, c) && c.requiredEffects == std::vector<int>{32, 43}, "1844 requires 32 or 43");
+                r.giveEffect(2, 43);
+                check(r.targetable(2, &c) && r.hits(r.fighters[0], r.fighters[2], c), "a target holding 43 alone: 1844 hits");
+                check(!r.hits(r.fighters[0], r.fighters[3], c), "a target holding neither: 1844 misses");
+            }
+            { // two revives on one fallen member: the second has no target left, and spends no MP
+                cr3::Cr3BattleRules r; fresh(r, 72);
+                r.fighters[2].player = true, r.fighters[2].hp = 0;
+                cr3::Cr3Command c;
+                check(r.command(302, c), "command 302");
+                const int cost = r.mpCost(r.fighters[0], c), mp0 = r.fighters[0].mp, mp1 = r.fighters[1].mp;
+                (void)r.turn({{0, 302, 2}, {1, 302, 2}});
+                check(cost > 0 && !r.fighters[2].dead() && (mp0 - r.fighters[0].mp) + (mp1 - r.fighters[1].mp) == cost &&
+                          (r.fighters[0].mp == mp0 || r.fighters[1].mp == mp1),
+                      "two revives on one: the one that revived spends its MP, the one left without a target none");
+            }
+            { // Auto Battle: an everyone attack (target kind 5) is picked with no target - not its first candidate's side
+                cr3::Cr3BattleRules r; fresh(r, 73);
+                for (cr3::Cr3Fighter& f : r.fighters)
+                    if (f.player) f.attackCommand = 953;
+                bool picked = false;
+                for (const auto& p : r.autoChoices(true))
+                    if (p[1] == 953) picked = true, check(p[2] == -1, "Auto Battle: an everyone pick with target -1");
+                check(picked, "Auto Battle: the everyone attack picked");
+            }
+            { // trigger 10: a skill whose chance fails, or whose uses are spent, queues no follow-up command
+                cr3::Cr3BattleRules r; fresh(r, 74);
+                r.fighters[0].skills = {605};
+                bool followed = false;
+                for (const cr3::Cr3Action& a : r.turn({{0, 1100, 2}})) followed |= a.source == 0 && a.command == 1102;
+                check(!followed, "trigger 10: a failed chance - no follow-up");
+                cr3::Cr3BattleRules once; fresh(once, 75);
+                once.fighters[0].skills = {606};
+                int follows = 0;
+                for (int n = 0; n < 3; ++n) {
+                    once.monstersWait = true;
+                    for (const cr3::Cr3Action& a : once.turn({{0, 1100, 2}})) follows += a.source == 0 && a.command == 1102;
+                }
+                check(follows == 1, "trigger 10: a once-a-battle skill's follow-up once");
+            }
+            { // an assist that finds no one it can reach (every player untargetable - kind 32): no assist, the points kept
+                cr3::Cr3BattleRules r; fresh(r, 76);
+                r.cheer = 100;
+                for (int k : {0, 1}) r.giveEffect(k, 13), r.giveEffect(k, 33);
+                cr3::Cr3Command c67;
+                check(r.command(67, c67) && !r.targetable(0, &c67) && r.pickAssist() == 67, "RemovePoison 67 picked, no player targetable");
+                for (int n = 0; n < 40; ++n) {
+                    r.monstersWait = true;
+                    for (const cr3::Cr3Action& a : r.turn({{0, 1100, 2}})) check(!a.assist, "no assist reaches an untargetable party");
+                }
+                check(r.cheer == 100, "an assist that came to no one spends no cheer points");
+            }
+            { // 1745 calls species 1 for the fallen slot, always: monster 1 has a Monster row but no Model row - no one came
+                cr3::Cr3BattleRules r; fresh(r, 77);
+                r.monstersWait = false;
+                r.fighters[3].hp = 0;
+                r.fighters[2].actionsPerTurn = 1;
+                r.scripted[2].push_back({1, 1745});
+                bool aimed = false;
+                for (const cr3::Cr3Action& a : r.turn({{0, -1, -1}, {1, -1, -1}}))
+                    if (a.source == 2 && a.command == 1745)
+                        aimed = true, check(a.reinforced.fighter == 3 && !a.reinforced.success, "a call for help of a species with no Model row fails");
+                check(aimed && r.fighters[3].dead() && r.banked.empty(), "the call for help made; the slot still fallen, nothing banked");
+            }
+        }
         // Round 20 against the release's tables (CR3_DATA): monster 913 mode 2's 2 actions, 865's Augmented Core
         // costing 2, and battle 22's monster 1408 (weights 15 / 10 / 10 / 5 / 5: each U(0,1) x w / sum, the
         // highest - 54.4 / 21.2 / 21.2 / 1.7 / 1.7 %)
@@ -1833,6 +1929,52 @@ int main() {
             } else { // (CR3_DATA given: its tables not loading is a failure, not a pass without them)
                 throw std::runtime_error("CR3_DATA " + std::string(data) + ": " + err);
             }
+        }
+        // CodeRabbit part 6 (the offline DB, cr3db): requests it can't fulfil refused before coins, gold, items or genes
+        // change hands; a VS run settled once; quest prizes all or none
+        {
+            auto bInt = [](int v) { cr3::BsonValue b; b.kind = cr3::BsonValue::Kind::Int; b.i = v; return b; };
+            auto bStr = [](const char* s) { cr3::BsonValue b; b.kind = cr3::BsonValue::Kind::String; b.s = s; return b; };
+            auto bArr = [](std::initializer_list<cr3::BsonValue> list) {
+                cr3::BsonValue b; b.kind = cr3::BsonValue::Kind::Array; b.items = list; return b;
+            };
+            auto bObj = [](std::initializer_list<std::pair<std::string, cr3::BsonValue>> fields) {
+                cr3::BsonValue b; b.kind = cr3::BsonValue::Kind::Object;
+                for (const auto& kv : fields) b.members.push_back(kv);
+                return b;
+            };
+            cr3::Cr3OfflineDb db;
+            db.setTable("constant", bArr({bObj({{"GOLD_MAX", bInt(9999999)}, {"COIN_MAX", bInt(9999)}, {"OBTAIN_GP_VS_END_TOURNAMENT", bInt(1)}})}));
+            db.setTable("shops", bArr({bObj({{"_id", bStr("shop")}, {"goods", bArr({bObj({
+                {"_id", bInt(1)}, {"gold", bInt(100)}, {"items", bArr({bObj({{"item_id", bInt(105)}, {"count", bInt(1)}})})}})})}})}));
+            db.setTable("geneboxes", bArr({bObj({{"_id", bInt(1)}, {"baskets", bArr({bObj({{"prob", bInt(10)}, {"items", bArr({})}})})}})}));
+            db.setTable("mergegifts", bArr({bObj({{"_id", bInt(1)}, {"gene_id", bInt(5)}})}));
+            db.setTable("questprizes", bArr({bObj({{"_id", bInt(1)}, {"items", bArr({
+                bObj({{"category", bStr("gold")}, {"count", bInt(100)}}), bObj({{"category", bStr("genebox")}, {"item_id", bInt(99)}})})}})}));
+            cr3::GameState s;
+            s.cr3Coins = 100, s.cr3Money = 1000;
+            check(db.openLuckyBox(s, "no-such-sheet", 1, 50) == cr3::kDbBad && s.cr3Coins == 100 && s.cr3CoinsSpent == 0,
+                  "a lucky box of an unknown sheet refused, the coins kept");
+            check(db.buyGoods(s, 0, 1, -1) == cr3::kDbBad && db.buyGoods(s, 0, 1, 0) == cr3::kDbBad && s.cr3Money == 1000 && !s.cr3Items.count(105),
+                  "buying none or a negative number of goods refused, the gold untouched");
+            check(db.buyGoods(s, 0, 1, 2) == cr3::kDbOk && s.cr3Money == 800 && s.cr3Items[105] == 2, "buying two goods: their price twice, two items");
+            check(db.openGeneBox(s, 1, 1, 50) == cr3::kDbBad && s.cr3Coins == 100 && s.cr3Genes.empty(),
+                  "a gene box whose basket holds no genes refused, the coins kept");
+            s.cr3Items[700] = 1;
+            check(db.mergeGift(s, 1, {700, 700}) == cr3::kDbBad && s.cr3Items[700] == 1 && s.cr3Genes.empty() && s.cr3Records.fusions == 0,
+                  "a gift fusion listing a gift twice with one held refused: no gene, the gift kept");
+            check(db.earnQuestRewards(s, 1) == cr3::kDbBad && s.cr3Money == 800 && s.cr3Quests.state == 0,
+                  "a quest whose gene box is missing refused: no gold given, the claim left open");
+            // a VS run settled once: a second EndVSTournament adds neither its score nor its missions again
+            db.setTable("vstournaments_cli", bArr({bObj({{"_id", bInt(101)}, {"mode", bInt(0)}, {"count", bInt(1)}, {"prize_gold", bInt(2500)},
+                                                         {"sdate", bArr({bInt(101)})}, {"edate", bArr({bInt(1231)})}})}));
+            const std::time_t midYear = 1751328000; // (July 2025)
+            check(db.getVSTournaments(s, midYear) == cr3::kDbOk && db.beginVSTournament(s, 0, {}, midYear) == cr3::kDbOk, "a VS run begun");
+            db.endVSBattle(s, 5000, 1, false);
+            check(db.endVSTournament(s, midYear) == cr3::kDbOk && s.cr3Vs.weekScore == 5000, "a VS run settled: its score to the week's");
+            const int missions = s.cr3Vs.missionTotal;
+            check(db.endVSTournament(s, midYear) == cr3::kDbBad && s.cr3Vs.weekScore == 5000 && s.cr3Vs.missionTotal == missions,
+                  "a VS run settled again: refused, nothing added");
         }
         std::cout << "battle target side: all checks passed\n";
     } catch (const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

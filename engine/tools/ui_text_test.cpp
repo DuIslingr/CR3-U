@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include <cstdio>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -47,6 +48,10 @@ int main() {
     check(!entries.empty() && entries[0].first == "Menu Language" && entries[0].second == "Zed menu", "plain entry");
     check(entries.size() > 1 && entries[1].first == "Two lines\nhere" && entries[1].second == "Zwei\nzeilen \"quoted\"",
           "continued strings and escapes");
+    // a msgctxt with no blank line before it starts the next entry: the one before kept, the context's left out
+    const auto context = uitext::parsePo("msgid \"Keep\"\nmsgstr \"Kept\"\nmsgctxt \"menu\"\nmsgid \"Other\"\nmsgstr \"Andere\"\n");
+    check(context.size() == 1 && context[0].first == "Keep" && context[0].second == "Kept",
+          "msgctxt right after an entry: that entry kept, the context's entry left out");
 
     // a loose catalog in a lang/ folder
     const auto dir = std::filesystem::temp_directory_path() / "cr_ui_text_test";
@@ -66,6 +71,11 @@ int main() {
     check(uitext::trf("{0} is off here: {1}", {"FSR 4", "no GPU"}) == "no GPU - FSR 4 ist aus", "placeholders reordered");
     check(uitext::trf("Nothing to fill {0} {0}", {"x"}) == "Nothing to fill x x", "a placeholder twice");
     check(uitext::trf("Path {0} then {1}", {"a{1}b", "c"}) == "Path a{1}b then c", "an argument's own braces kept");
+    try { // (a translation's placeholder of more than six digits: text, not a number stoul throws on)
+        check(uitext::trf("{99999999999999999999} {0}", {"x"}) == "{99999999999999999999} x", "an overlong placeholder left as text");
+    } catch (const std::exception&) {
+        check(false, "an overlong placeholder threw");
+    }
     // the font fallback: a translation the font can't draw shows the English
     uitext::setCoverage([](const std::string& s) { return s.find("\xd0") == std::string::npos; }, 1);
     check(std::string(uitext::tr("Glyphs")) == "Glyphs", "not covered: English");
