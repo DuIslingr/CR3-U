@@ -30,8 +30,8 @@ std::string defaultArchive(const std::string& baseDir);
 // a zip's entry (stored, or deflated: with zlib)
 bool readZipEntry(const std::string& zip, const std::string& name, std::vector<uint8_t>& out, std::string* error = nullptr);
 
-// An .apks / .xapk's deflated APK unpacked into unpacked/ beside it (Database::open's), taken as the
-// bundle member it is to be only when its size and its stamp (<copy>.stamp: the bundle's file name, the
+// An .apks / .xapk's deflated APK unpacked into unpacked/ beside it, or a bundle's deflated asset pack into
+// assetpacks/ (Database::open's), taken as the bundle member it is to be only when its size and its stamp (<copy>.stamp: the bundle's file name, the
 // member's CRC-32 from the bundle's central directory, its compressed and uncompressed sizes) match that
 // member - the 2.3 GB copy not read on every start. A copy with no stamp, or another's, is CRC-checked
 // once: stamped if it is that member, refused if not (to be unpacked again). stampUnpackedCopy: the stamp

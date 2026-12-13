@@ -525,7 +525,9 @@ bool Database::open(const std::string& path, std::string* error) {
         }
         // and those any of them holds deflated: unpacked once into assetpacks/ beside it, then read as
         // unpacked ones (sound, voices, the movies and the windows' figures are theirs)
-        // (the ones still to unpack first, so the progress is of them all)
+        // (the ones still to unpack first, so the progress is of them all. A copy there is taken only if it is
+        // this bundle's member - its size and its stamp, or with none or another's its CRC-32 once: unpackedCopyMatches,
+        // as unpacked/'s APKs are -; two bundles side by side share assetpacks/)
         struct Pending {
             std::string bundle;
             ZipEntry entry;
@@ -541,8 +543,7 @@ bool Database::open(const std::string& path, std::string* error) {
             std::fclose(zf);
             for (const ZipEntry& e : packed) {
                 const fs::path to = fs::path(zipPath).parent_path() / "assetpacks" / baseName(e.name);
-                std::error_code fe;
-                if (fs::exists(to, fe) && fs::file_size(to, fe) == e.size) continue; // (unpacked before: walk below finds it)
+                if (unpackedCopyMatches(to.string(), b, e.crc, e.packed, e.size)) continue; // (unpacked before: walk below finds it)
                 pending.push_back({b, e, to}), total += e.size;
             }
         }
@@ -553,7 +554,8 @@ bool Database::open(const std::string& path, std::string* error) {
                 if (unpackProgress_ && total) unpackProgress_(name, double(done + n) / double(total));
             };
             told(0);
-            if (!zf || !inflateTo(zf, p.entry, p.to, told)) unpackFailed_.push_back(name);
+            if (!zf || !inflateTo(zf, p.entry, p.to, told, true)) unpackFailed_.push_back(name);
+            else stampUnpackedCopy(p.to.string(), p.bundle, p.entry.crc, p.entry.packed, p.entry.size); // (if it can't be: CRC-checked next time)
             if (zf) std::fclose(zf);
             done += p.entry.size;
         }

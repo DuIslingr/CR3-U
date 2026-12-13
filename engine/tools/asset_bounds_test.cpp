@@ -362,6 +362,66 @@ int main() {
         // a copy of another size: refused whatever its stamp says
         put(copy, Bytes(apk.begin(), apk.end() - 1));
         check(!cr3::unpackedCopyMatches(copy, bundle, crc, packed.size(), apk.size()), "unpacked APK: a copy of another size refused");
+
+        // an .apks' deflated asset pack unpacked into assetpacks/ beside it: the same stamp - a copy of its size that isn't
+        // this bundle's member (another bundle's, side by side) unpacked again, not taken
+        struct Member {
+            const char* name;
+            uint16_t method;
+            Bytes data;
+            uint32_t crc, size;
+        };
+        const auto zipOf = [](const std::vector<Member>& ms) {
+            Bytes z, central;
+            for (const Member& m : ms) {
+                const uint32_t at = uint32_t(z.size()), nameLen = uint32_t(std::strlen(m.name));
+                z.resize(at + 30, 0);
+                le32(z, at, 0x04034b50), le16(z, at + 8, m.method), le32(z, at + 14, m.crc), le32(z, at + 18, uint32_t(m.data.size()));
+                le32(z, at + 22, m.size), le16(z, at + 26, nameLen);
+                add(z, m.name), add(z, m.data);
+                const size_t c = central.size();
+                central.resize(c + 46, 0);
+                le32(central, c, 0x02014b50), le16(central, c + 10, m.method), le32(central, c + 16, m.crc);
+                le32(central, c + 20, uint32_t(m.data.size())), le32(central, c + 24, m.size), le16(central, c + 28, nameLen);
+                le32(central, c + 42, at);
+                add(central, m.name);
+            }
+            const size_t dirAt = z.size();
+            add(z, central);
+            const size_t endAt = z.size();
+            z.resize(endAt + 22, 0);
+            le32(z, endAt, 0x06054b50), le16(z, endAt + 8, uint32_t(ms.size())), le16(z, endAt + 10, uint32_t(ms.size()));
+            le32(z, endAt + 12, uint32_t(central.size())), le32(z, endAt + 16, uint32_t(dirAt));
+            return z;
+        };
+        const Bytes mainData(64, 0x11); // (the main archive, stored: the .apks is the game's - its open fails past the unpacking)
+        const fs::path packs = root / "packs";
+        fs::create_directories(packs);
+        const std::string apks = (packs / "game.apks").string(), pack = (packs / "assetpacks" / "CRDBbgm.android.mvgl").string();
+        put(apks, zipOf({{"main.1.com.square_enix.chaosrings3.android.mvgl", 0, mainData,
+                          uint32_t(crc32(0L, mainData.data(), uInt(mainData.size()))), uint32_t(mainData.size())},
+                         {"CRDBbgm.android.mvgl", 8, packed, crc, uint32_t(apk.size())}}));
+        const auto openPacks = [&] {
+            cr3::Database db;
+            db.open(apks);
+        };
+        openPacks();
+        check(bytes(pack) == apk && fs::exists(pack + ".stamp"), "asset pack: unpacked whole and stamped");
+        const Bytes packStamp = bytes(pack + ".stamp");
+        // another bundle's copy of its size, its stamp that bundle's: unpacked again
+        put(pack, other);
+        cr3::stampUnpackedCopy(pack, (packs / "another.apks").string(), crc ^ 1, packed.size(), apk.size());
+        openPacks();
+        check(bytes(pack) == apk && bytes(pack + ".stamp") == packStamp, "asset pack: another bundle's copy of its size - unpacked again");
+        // no stamp, the right copy: checked once, stamped, taken
+        fs::remove(pack + ".stamp");
+        openPacks();
+        check(bytes(pack) == apk && bytes(pack + ".stamp") == packStamp, "asset pack: no stamp, the right copy - checked, stamped");
+        // no stamp, a wrong copy of its size: unpacked again
+        put(pack, other);
+        fs::remove(pack + ".stamp");
+        openPacks();
+        check(bytes(pack) == apk && bytes(pack + ".stamp") == packStamp, "asset pack: no stamp, a wrong copy - unpacked again");
     }
 #endif
     std::error_code ec;
