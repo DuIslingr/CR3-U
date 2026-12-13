@@ -3544,6 +3544,13 @@ void Viewer::endCr3Actions() {
         if (playCr3TurnEndActions(cr3Rules.scriptCommands(std::exchange(cr3ScriptCommands, {})))) return;
     }
     if (cr3ForcedEnd == 3) { // (Battle.ForceEnd: over - no victory, no result)
+        // (ended from Battle_Defeat_Base with the party still down - its script waited, so the loss below wasn't
+        // reached: lost all the same - phaseDefeatEventStart set the result 1 before the script - and the field
+        // goes on with EventBattleLose's evt002, not evt000)
+        if (cr3DefeatPlayed && !cr3BattleLost && cr3Rules.outcome() == 2) {
+            cr3BattleLost = true;
+            SDL_Log("battle %d: lost", cr3Battle.coupling);
+        }
         SDL_Log("battle %d: ended by its script", cr3Battle.coupling);
         cr3ForcedEnd = -1;
         return endCr3Battle();
