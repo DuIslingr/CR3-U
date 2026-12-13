@@ -1016,6 +1016,7 @@ static int vitaSharedSelfTest() {
         std::error_code e;
         return fs::exists(fs::symlink_status(fs::u8path(path), e));
     };
+    const auto noSlashPath = [](std::string p) { return p.pop_back(), p; };
     cr3::SetupGame g = cr3SetupGame();
     g.vitaOk = [](const std::string& p) { return fs::exists(fs::u8path(p + "synthetic-release.txt")); };
     g.patchOk = {}, g.untranslated = {}; // (no fan translation asked for)
@@ -1025,10 +1026,11 @@ static int vitaSharedSelfTest() {
     const std::string d = dump + "/app/PCSG00457/";
     for (const char* f : {"CR3/synthetic-release.txt", "CR3.self", "CR1/dump.txt", "sce_sys/param.txt"}) put(d + f);
 #ifdef CR_HAVE_LIBARCHIVE
-    const std::string answers = "3;1;" + dump + ";4"; // (Vita, a folder, the dump, Start)
+    const std::string once = "3;1;" + dump; // (Vita, a folder, the dump - one release is the game: done once it is in)
 #else
-    const std::string answers = "3;" + dump + ";4";
+    const std::string once = "3;" + dump;
 #endif
+    const std::string answers = once + ";" + once; // (read once a run: the second setup's - after a lone .old - too)
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "CRU_SETUP_ANSWERS", answers.c_str(), true);
     cr3::SetupResult out;
     check(cr3::runSetup(g, game, "", out), "the Vita setup from the dump");
@@ -1061,6 +1063,11 @@ static int vitaSharedSelfTest() {
     fs::create_directories(fs::u8path(v + "PCSG00457.part"), ec);
     fs::rename(fs::u8path(t + "CRO"), fs::u8path(v + "PCSG00457.part/CRO"), ec);
     check(cr3::vitaUncarry(g, game) && has(t + "CRO/marker.txt"), "carried parts put back");
+    // a setup cut short between its promote's two renames: a lone PCSG00457.old holding the others - put back, then carried
+    fs::rename(fs::u8path(noSlashPath(t)), fs::u8path(v + "PCSG00457.old"), ec);
+    check(cr3::runSetup(g, game, "", out) && has(t + "CR3/synthetic-release.txt"), "the setup after a lone .old");
+    check(has(t + "CR1/marker.txt") && has(t + "CR2/marker.txt") && has(t + "CRO/marker.txt") && !has(v + "PCSG00457.old"),
+          "a lone .old: the others kept");
     fs::remove_all(root, ec);
     std::printf("vita shared: %d problems\n", problems);
     return problems ? 1 : 0;

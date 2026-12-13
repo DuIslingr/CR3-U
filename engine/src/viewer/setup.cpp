@@ -1494,6 +1494,11 @@ int installVita(const SetupGame& g, const VitaInstall& in, const std::string& r,
         if (in.trilogy && realDir(part) && !putCarriedBack(part, done, tri)) return 0;
         removeTree(part);
     }
+    if (in.trilogy) { // (a lone PCSG00457.old a run cut short left - the other games' parts in it: put back first, or the
+        // carry below would find nothing and the promote would drop that .old with them)
+        const std::string old = noSlash(done) + ".old";
+        if (realDir(old) && !present(done) && !SDL_RenamePath(old.c_str(), noSlash(done).c_str())) return 0;
+    }
     { // (room for it: the decrypted copy - the add-on's too - beside what it is decrypted from)
         const uint64_t need = treeBytes(in.root) + (in.addon.empty() ? 0 : treeBytes(in.addon));
         std::error_code ec;
