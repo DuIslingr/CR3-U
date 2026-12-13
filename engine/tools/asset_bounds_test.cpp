@@ -4,6 +4,7 @@
 #include "assets/image.hpp"
 #include "assets/movie.hpp"
 #include "assets/mvgl.hpp"
+#include "assets/release.hpp"
 #include "assets/skeleton.hpp"
 #include "assets/spark.hpp"
 #include "audio/sounddata.hpp"
@@ -15,8 +16,12 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <iterator>
 #include <string>
 #include <vector>
+#ifdef CR3_HAVE_ZLIB
+#include <zlib.h>
+#endif
 
 namespace {
 
@@ -279,6 +284,86 @@ int main() {
         { std::ofstream(hugePath, std::ios::binary).write(reinterpret_cast<const char*>(huge.data()), std::streamsize(huge.size())); }
         check(!f.open(hugePath, &why), "MDB1: a table past the file's end refused");
     }
+    // an .xapk's deflated base.apk unpacked into unpacked/ beside it: taken again only when its size and its
+    // stamp are that member's. With no stamp or another's, the copy's CRC-32 decides once: stamped if it is
+    // the member, unpacked again if not
+#ifdef CR3_HAVE_ZLIB
+    {
+        Bytes apk(200000);
+        for (size_t k = 0; k < apk.size(); ++k) apk[k] = uint8_t((k * 7 + k / 251) & 0xff);
+        Bytes packed(compressBound(uLong(apk.size())) + 64);
+        z_stream z{};
+        deflateInit2(&z, 6, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
+        z.next_in = apk.data(), z.avail_in = uInt(apk.size()), z.next_out = packed.data(), z.avail_out = uInt(packed.size());
+        deflate(&z, Z_FINISH);
+        packed.resize(z.total_out);
+        deflateEnd(&z);
+        const uint32_t crc = uint32_t(crc32(0L, apk.data(), uInt(apk.size())));
+        const char name[] = "base.apk";
+        const uint32_t nameLen = sizeof name - 1;
+        Bytes zip(30, 0); // (the local header, the member, the central directory, its end)
+        le32(zip, 0, 0x04034b50), le16(zip, 8, 8), le32(zip, 14, crc), le32(zip, 18, uint32_t(packed.size()));
+        le32(zip, 22, uint32_t(apk.size())), le16(zip, 26, nameLen);
+        add(zip, name), add(zip, packed);
+        const size_t dir = zip.size();
+        zip.resize(dir + 46, 0);
+        le32(zip, dir, 0x02014b50), le16(zip, dir + 10, 8), le32(zip, dir + 16, crc), le32(zip, dir + 20, uint32_t(packed.size()));
+        le32(zip, dir + 24, uint32_t(apk.size())), le16(zip, dir + 28, nameLen);
+        add(zip, name);
+        const size_t end = zip.size();
+        zip.resize(end + 22, 0);
+        le32(zip, end, 0x06054b50), le16(zip, end + 8, 1), le16(zip, end + 10, 1);
+        le32(zip, end + 12, uint32_t(end - dir)), le32(zip, end + 16, uint32_t(dir));
+        const fs::path folder = root / "bundle";
+        fs::create_directories(folder);
+        const std::string bundle = (folder / "game.xapk").string(), copy = (folder / "unpacked" / "base.apk").string();
+        { std::ofstream(bundle, std::ios::binary).write(reinterpret_cast<const char*>(zip.data()), std::streamsize(zip.size())); }
+        auto bytes = [](const std::string& p) {
+            std::ifstream in(p, std::ios::binary);
+            return Bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        };
+        auto put = [](const std::string& p, const Bytes& b) {
+            std::ofstream(p, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
+        };
+        auto unpack = [&] { // (Database::open: the copy made or taken; no release in it, so the open itself fails)
+            cr3::Database db;
+            db.open(bundle);
+        };
+        Bytes other = apk;
+        other[1000] ^= 0x5a; // (its size, other bytes)
+        unpack();
+        check(bytes(copy) == apk && fs::exists(copy + ".stamp"), "unpacked APK: unpacked whole and stamped");
+        const Bytes stamp = bytes(copy + ".stamp");
+        check(cr3::unpackedCopyMatches(copy, bundle, crc, packed.size(), apk.size()), "unpacked APK: its stamp taken");
+        check(!cr3::unpackedCopyMatches(copy, bundle, crc ^ 1, packed.size(), apk.size()),
+              "unpacked APK: a stamp of another CRC, a copy not of it, refused");
+        // a mismatched stamp (another bundle's) over a wrong copy: unpacked again
+        put(copy, other);
+        check(cr3::stampUnpackedCopy(copy, (folder / "another.xapk").string(), crc ^ 1, packed.size(), apk.size()),
+              "unpacked APK: a stamp written");
+        check(!cr3::unpackedCopyMatches(copy, bundle, crc, packed.size(), apk.size()), "unpacked APK: another's stamp, a wrong copy refused");
+        unpack();
+        check(bytes(copy) == apk && bytes(copy + ".stamp") == stamp, "unpacked APK: another's stamp - unpacked again, stamped");
+        // a mismatched stamp over the right copy: its CRC-32 checked, stamped, kept
+        cr3::stampUnpackedCopy(copy, (folder / "another.xapk").string(), crc, packed.size(), apk.size());
+        check(cr3::unpackedCopyMatches(copy, bundle, crc, packed.size(), apk.size()) && bytes(copy + ".stamp") == stamp,
+              "unpacked APK: another's stamp over the right copy - checked once, stamped");
+        // no stamp, the right copy: checked once, stamped, taken
+        fs::remove(copy + ".stamp");
+        unpack();
+        check(bytes(copy) == apk && bytes(copy + ".stamp") == stamp, "unpacked APK: no stamp, the right copy - checked, stamped");
+        // no stamp, a wrong copy of its size: refused, unpacked again
+        put(copy, other);
+        fs::remove(copy + ".stamp");
+        check(!cr3::unpackedCopyMatches(copy, bundle, crc, packed.size(), apk.size()) && !fs::exists(copy + ".stamp"),
+              "unpacked APK: no stamp, a wrong copy refused and not stamped");
+        unpack();
+        check(bytes(copy) == apk && bytes(copy + ".stamp") == stamp, "unpacked APK: no stamp, a wrong copy - unpacked again");
+        // a copy of another size: refused whatever its stamp says
+        put(copy, Bytes(apk.begin(), apk.end() - 1));
+        check(!cr3::unpackedCopyMatches(copy, bundle, crc, packed.size(), apk.size()), "unpacked APK: a copy of another size refused");
+    }
+#endif
     std::error_code ec;
     fs::remove_all(root, ec);
 

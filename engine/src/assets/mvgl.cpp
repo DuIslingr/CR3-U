@@ -1,4 +1,5 @@
 #include "assets/mvgl.hpp"
+#include "assets/release.hpp"
 #ifdef CR3_HAVE_ZLIB
 #include <zlib.h>
 #endif
@@ -68,7 +69,7 @@ bool isMainName(const std::string& name) {
 struct ZipEntry {
     std::string name;
     uint64_t data = 0;
-    uint32_t size = 0, packed = 0;
+    uint32_t size = 0, packed = 0, crc = 0;
     uint16_t method = 0;
 };
 
@@ -89,7 +90,7 @@ bool zipEntries(std::FILE* f, uint64_t base, uint64_t size, std::vector<ZipEntry
         if (le32(&d[p]) != 0x02014b50) break;
         ZipEntry e;
         e.method = le16(&d[p + 10]);
-        e.packed = le32(&d[p + 20]), e.size = le32(&d[p + 24]);
+        e.crc = le32(&d[p + 16]), e.packed = le32(&d[p + 20]), e.size = le32(&d[p + 24]);
         const uint16_t nameLen = le16(&d[p + 28]), extraLen = le16(&d[p + 30]), commentLen = le16(&d[p + 32]);
         const uint32_t local = le32(&d[p + 42]);
         e.name.assign(reinterpret_cast<const char*>(&d[p + 46]), std::min<size_t>(nameLen, d.size() - p - 46));
@@ -132,8 +133,10 @@ void packedArchives(std::FILE* f, uint64_t base, uint64_t size, int depth, std::
     }
 }
 
-// one inflated to `to` (by way of to.part: a cut-off unpacking is never taken for a whole one)
-bool inflateTo(std::FILE* f, const ZipEntry& e, const fs::path& to, const std::function<void(uint64_t)>& onWritten = {}) {
+// one inflated to `to` (by way of to.part: a cut-off unpacking is never taken for a whole one; `checkCrc`:
+// nor one whose bytes aren't the member's CRC-32)
+bool inflateTo(std::FILE* f, const ZipEntry& e, const fs::path& to, const std::function<void(uint64_t)>& onWritten = {},
+               bool checkCrc = false) {
 #ifdef CR3_HAVE_ZLIB
     std::error_code ec;
     fs::create_directories(to.parent_path(), ec);
@@ -144,6 +147,7 @@ bool inflateTo(std::FILE* f, const ZipEntry& e, const fs::path& to, const std::f
     bool ok = inflateInit2(&s, -MAX_WBITS) == Z_OK && seek64(f, e.data);
     std::vector<uint8_t> in(1 << 20), buf(1 << 20);
     uint64_t left = e.packed, written = 0;
+    uLong crc = crc32(0L, Z_NULL, 0);
     int r = Z_OK;
     while (ok && r != Z_STREAM_END) {
         if (s.avail_in == 0 && left > 0) {
@@ -157,16 +161,17 @@ bool inflateTo(std::FILE* f, const ZipEntry& e, const fs::path& to, const std::f
         const size_t got = buf.size() - s.avail_out;
         ok = ok && got <= e.size - written; // (more than its declared size: not written, never taken)
         ok = ok && std::fwrite(buf.data(), 1, got, o) == got;
+        if (checkCrc && got) crc = crc32(crc, buf.data(), uInt(got));
         written += got;
         if (onWritten && got) onWritten(written);
     }
     inflateEnd(&s);
-    ok = std::fclose(o) == 0 && ok && written == e.size;
+    ok = std::fclose(o) == 0 && ok && written == e.size && (!checkCrc || uint32_t(crc) == e.crc);
     if (ok) fs::rename(part, to, ec), ok = !ec;
     if (!ok) fs::remove(part, ec);
     return ok;
 #else
-    (void)f, (void)e, (void)to, (void)onWritten;
+    (void)f, (void)e, (void)to, (void)onWritten, (void)checkCrc;
     return false;
 #endif
 }
@@ -426,28 +431,31 @@ bool Database::open(const std::string& path, std::string* error) {
             std::vector<ZipEntry> es;
             if (zipEntries(zf, 0, fileSize(zf), es)) {
                 const auto target = [&](const ZipEntry& e) { return fs::path(f).parent_path() / "unpacked" / baseName(e.name); };
-                const auto have = [&](const ZipEntry& e) {
-                    std::error_code fe;
-                    return fs::exists(target(e), fe) && fs::file_size(target(e), fe) == e.size;
-                };
+                // (a copy there is taken only if it is this member: its size and its stamp - or, with none or
+                // another's, its CRC-32 once -; unpackedCopyMatches, release.cpp's reads' too)
+                std::vector<char> have(es.size(), 0);
                 uint64_t total = 0, done = 0; // (the progress: of the APKs still to unpack)
-                for (const ZipEntry& e : es)
-                    if (e.method == 8 && endsWith(e.name, ".apk") && !have(e)) total += e.size;
-                for (const ZipEntry& e : es) {
+                for (size_t k = 0; k < es.size(); ++k)
+                    if (es[k].method == 8 && endsWith(es[k].name, ".apk") &&
+                        !(have[k] = unpackedCopyMatches(target(es[k]).string(), f, es[k].crc, es[k].packed, es[k].size)))
+                        total += es[k].size;
+                for (size_t k = 0; k < es.size(); ++k) {
+                    const ZipEntry& e = es[k];
                     if (e.method != 8 || !endsWith(e.name, ".apk")) continue;
                     const fs::path to = target(e);
-                    if (!have(e)) {
+                    if (!have[k]) {
                         const std::string name = baseName(e.name);
                         auto told = [&](uint64_t n) {
                             if (unpackProgress_ && total) unpackProgress_(name, double(done + n) / double(total));
                         };
                         told(0);
-                        const bool ok = inflateTo(zf, e, to, told);
+                        const bool ok = inflateTo(zf, e, to, told, true);
                         done += e.size;
                         if (!ok) {
                             unpackFailed_.push_back(name);
                             continue;
                         }
+                        stampUnpackedCopy(to.string(), f, e.crc, e.packed, e.size); // (if it can't be: CRC-checked next time)
                     }
                     if (std::find(files.begin(), files.end(), to.string()) == files.end()) unpacked.push_back(to.string());
                 }

@@ -154,7 +154,7 @@ uint64_t sizeOf(std::FILE* f) {
 struct ZipItem {
     std::string name;
     uint16_t method = 0;
-    uint32_t packed = 0, unpacked = 0;
+    uint32_t packed = 0, unpacked = 0, crc = 0;
     uint64_t data = 0; // (in the host file)
 };
 // the entries of a zip at `base` (`size` long) in its host file - an .apks' APKs are zips stored in it
@@ -175,7 +175,7 @@ bool zipItems(std::FILE* f, uint64_t base, uint64_t size, std::vector<ZipItem>& 
         if (le32(&d[p]) != 0x02014b50) break;
         ZipItem e;
         e.method = le16(&d[p + 10]);
-        e.packed = le32(&d[p + 20]), e.unpacked = le32(&d[p + 24]);
+        e.crc = le32(&d[p + 16]), e.packed = le32(&d[p + 20]), e.unpacked = le32(&d[p + 24]);
         const uint16_t nameLen = le16(&d[p + 28]), extraLen = le16(&d[p + 30]), commentLen = le16(&d[p + 32]);
         const uint32_t local = le32(&d[p + 42]);
         e.name.assign(reinterpret_cast<const char*>(&d[p + 46]), std::min<size_t>(nameLen, d.size() - p - 46));
@@ -242,7 +242,7 @@ bool readFromAndroidApk(const std::string& apk, const std::string& name, std::ve
 
 // `name` from the game's own APK inside an .apks / .xapk (stored there, as they are): the APK with
 // the game's library, its entry read in place. One packed in it (deflated: APKPure's .xapk) is read
-// from its copy Database::open unpacked into unpacked/ beside the bundle, if that's whole
+// from its copy Database::open unpacked into unpacked/ beside the bundle, if that's whole and that member's
 bool readFromBundle(const std::string& bundle, const std::string& name, std::vector<uint8_t>& out) {
     std::FILE* f = std::fopen(bundle.c_str(), "rb");
     if (!f) return false;
@@ -254,8 +254,7 @@ bool readFromBundle(const std::string& bundle, const std::string& name, std::vec
             if (a.method != 0 || a.packed != a.unpacked) {
                 const size_t slash = a.name.find_last_of("/\\");
                 const std::string copy = folderOf(bundle) + "/unpacked/" + (slash == std::string::npos ? a.name : a.name.substr(slash + 1));
-                std::error_code ec;
-                if (a.method == 8 && fs::is_regular_file(copy, ec) && fs::file_size(copy, ec) == a.unpacked && readFromAndroidApk(copy, name, out)) {
+                if (a.method == 8 && unpackedCopyMatches(copy, bundle, a.crc, a.packed, a.unpacked) && readFromAndroidApk(copy, name, out)) {
                     ok = true;
                     break;
                 }
@@ -276,6 +275,55 @@ bool readFromBundle(const std::string& bundle, const std::string& name, std::vec
     return ok;
 }
 } // namespace
+
+namespace {
+std::string stampText(const std::string& bundle, uint32_t crc, uint64_t packed, uint64_t size) {
+    char line[64];
+    std::snprintf(line, sizeof line, "%08x %llu %llu\n", unsigned(crc), static_cast<unsigned long long>(packed),
+                  static_cast<unsigned long long>(size));
+    return std::string("CR3-U unpacked 1\n") + line + fs::u8path(bundle).filename().u8string() + "\n";
+}
+} // namespace
+
+bool stampUnpackedCopy(const std::string& copy, const std::string& bundle, uint32_t crc, uint64_t packed, uint64_t size) {
+    const std::string stamp = copy + ".stamp", part = stamp + ".part", text = stampText(bundle, crc, packed, size);
+    std::FILE* o = std::fopen(part.c_str(), "wb");
+    if (!o) return false;
+    bool ok = std::fwrite(text.data(), 1, text.size(), o) == text.size();
+    ok = std::fclose(o) == 0 && ok;
+    std::error_code ec;
+    if (ok) fs::rename(part, stamp, ec), ok = !ec;
+    if (!ok) fs::remove(part, ec);
+    return ok;
+}
+
+bool unpackedCopyMatches(const std::string& copy, const std::string& bundle, uint32_t crc, uint64_t packed, uint64_t size) {
+    std::error_code ec;
+    if (!fs::is_regular_file(copy, ec) || fs::file_size(copy, ec) != size || ec) return false;
+    const std::string want = stampText(bundle, crc, packed, size);
+    if (std::FILE* s = std::fopen((copy + ".stamp").c_str(), "rb")) {
+        char buf[1024];
+        const size_t n = std::fread(buf, 1, sizeof buf, s);
+        std::fclose(s);
+        if (std::string(buf, n) == want) return true;
+    }
+#ifdef CR3_HAVE_ZLIB
+    // (no stamp, or another's - an older start's copy, another bundle's of that name -: the copy's own bytes, once)
+    std::FILE* f = std::fopen(copy.c_str(), "rb");
+    if (!f) return false;
+    std::vector<uint8_t> buf(1 << 20);
+    uLong c = crc32(0L, Z_NULL, 0);
+    uint64_t total = 0;
+    for (size_t n; (n = std::fread(buf.data(), 1, buf.size(), f)) > 0; total += n) c = crc32(c, buf.data(), uInt(n));
+    const bool read = !std::ferror(f);
+    std::fclose(f);
+    if (!read || total != size || uint32_t(c) != crc) return false;
+    stampUnpackedCopy(copy, bundle, crc, packed, size); // (if it can't be written: checked again next time)
+    return true;
+#else
+    return false;
+#endif
+}
 
 bool androidFile(const std::string& archivePath, const std::string& name, std::vector<uint8_t>& out, std::string* from) {
     // (the folder given - android/, as a start finds it -, else the given file's)
