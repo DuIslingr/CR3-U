@@ -2755,10 +2755,14 @@ bool Viewer::loadArea(std::string name, const std::string& player) { // (a copy:
     // (a script's map name may be upper case - q058_d07_00109's "D0712f": the map table's own is lower)
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
     std::string err;
-    if (!area.load(archive, name, &err)) {
+    // (loaded aside: Cr3Area::load starts from an empty one, so a failed load leaves the area that's up whole - its
+    // figures, walker and save stay consistent and the field plays on)
+    cr3::Cr3Area next;
+    if (!next.load(archive, name, &err)) {
         SDL_Log("area %s: %s", name.c_str(), err.c_str());
         return false;
     }
+    area = std::move(next);
     for (ViewFigure& f : areaFigures) unload(f);
     areaFigures.clear();
     for (AreaNpc& npc : areaNpcs) unload(npc.body), unload(npc.head), unload(npc.alt);
