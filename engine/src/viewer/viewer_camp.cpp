@@ -2902,21 +2902,37 @@ void Viewer::openCampEquip() {
     SDL_Log("camp: equipment (%d)", campEquip.chara);
 }
 
-// the item worn (SetEquipPartsUID): one only others wear taken, each given the old one
+// the party member who'd give up a candidate (none when a free copy is held): GetEquipCharacterID
+int Viewer::campEquipHolder(int full) {
+    const Cr3CampEquip& ce = campEquip;
+    if (full <= 0) return 0;
+    int wearers = 0, other = 0;
+    for (const int ch : cr3PartyMembers())
+        if (ch != ce.chara && cr3WornItem(ch, ce.slot) == full) ++wearers, other = ch;
+    const auto held = game.cr3Items.find(full);
+    return other > 0 && (held == game.cr3Items.end() ? 0 : held->second) <= wearers ? other : 0;
+}
+
+// a candidate the character may take (InterfaceMain::SetVariousEquipment 0x8be66c's enabled flag): one only another
+// member wears only in exchange - the character wears something in the slot and that member may wear it
+// (Mb*Info::IsEquipment(old, wearer)); otherwise it's shown greyed and not taken
+bool Viewer::campEquipOpen(int full) {
+    const int other = campEquipHolder(full);
+    if (other == 0) return true;
+    const int old = cr3WornItem(campEquip.chara, campEquip.slot);
+    return old > 0 && cr3CanWear(other, old);
+}
+
+// the item worn (SetEquipPartsUID): one only another member wears taken in exchange for the old one
+// (CampEquip2Menu::Update 0xa1da3c: SetEquipPartsDirect(wearer, slot, old) - campEquipOpen allowed it)
 void Viewer::campEquipWear(int full) {
     Cr3CampEquip& ce = campEquip;
     std::map<int, int>& worn = cr3Worn(ce.slot);
     const int old = cr3WornItem(ce.chara, ce.slot);
     if (full == old) return;
     if (full > 0) {
-        int wearers = 0, other = 0;
-        for (const int ch : cr3PartyMembers())
-            if (ch != ce.chara && cr3WornItem(ch, ce.slot) == full) ++wearers, other = ch;
-        const auto held = game.cr3Items.find(full);
-        if (other > 0 && (held == game.cr3Items.end() ? 0 : held->second) <= wearers) {
-            if (old > 0) worn[other] = old % 100000;
-            else worn.erase(other);
-        }
+        if (!campEquipOpen(full)) return (void)SDL_Log("camp: %d can't take %d (its wearer can't wear %d)", ce.chara, full, old);
+        if (const int other = campEquipHolder(full)) worn[other] = old % 100000;
         worn[ce.chara] = full % 100000;
     } else
         worn[ce.chara] = 0; // (none: as Unequip leaves it)
@@ -3185,19 +3201,20 @@ void Viewer::drawCampEquip(int w, int h, const Mat4& view) {
             drawCr3ListEnds(lx, ly, n, focus, view);
             for (int k = std::max(top, 0); k < n && k <= focus + 2; ++k) {
                 const int id = ce.step == 0 ? cr3WornItem(ce.chara, k) : ce.rows[size_t(k)];
+                const float alpha = ce.step == 1 && !campEquipOpen(id) ? 0.5f : 1.0f;
                 Cr3FocusRow focusRow(*this, k == focus);
-                UiFig& panel = cr3UiPut("comlistpanel", "", 0, cr3ListRowX(lx, k, focus), cr3ListRowY(ly, k, top, focus), view);
+                UiFig& panel = cr3UiPut("comlistpanel", "", 0, cr3ListRowX(lx, k, focus), cr3ListRowY(ly, k, top, focus), view, alpha);
                 if (k == focus && cr3UiCall(panel, "call_comListCursor", cx, cy)) cr3UiPut("comlistcursor", "", 0, cx, cy, view);
                 cr3::MbeFile::Row r;
                 if (id > 0 && cr3ItemRow(id, r) && cr3UiCall(panel, "call_comListIcon_fr00", cx, cy))
-                    cr3UiPut("comlisticon_fr00", "", cr3UiIcon(uiFig("comlisticon_fr00"), r.i(3)), cx, cy, view);
+                    cr3UiPut("comlisticon_fr00", "", cr3UiIcon(uiFig("comlisticon_fr00"), r.i(3)), cx, cy, view, alpha);
                 if (ce.step == 1 && id > 0)
                     for (const int ch : cr3PartyMembers())
                         if (cr3WornItem(ch, ce.slot) == id && cr3UiCall(panel, "call_camEquChr_fr00", cx, cy)) {
                             cr3UiPut("camequchr_fr00", "", float(ch - 1) / 30, cx, cy, view);
                             break;
                         }
-                cr3UiLabel(panel, "typeM_L01", id > 0 ? cr3ItemText(id, false) : std::string("-"), w, h, 0.3f);
+                cr3UiLabel(panel, "typeM_L01", id > 0 ? cr3ItemText(id, false) : std::string("-"), w, h, alpha < 1 ? 0.6f : 0.3f);
                 float ax, ay, bx, by;
                 if (cr3UiCall(panel, "tapAreaS01", ax, ay) && cr3UiCall(panel, "tapAreaE01", bx, by)) cr3CampTaps.push_back({ax, ay, bx, by, 300 + k});
             }
@@ -3282,6 +3299,7 @@ void Viewer::chooseCampEquip(int id) {
         audio.playSe("com_002", false);
         return;
     }
+    if (!campEquipOpen(ce.rows[size_t(k)])) return (void)SDL_Log("camp: candidate %d greyed", ce.rows[size_t(k)]);
     audio.playSe("com_003", false);
     campEquipWear(ce.rows[size_t(k)]);
     ce.step = 0;

@@ -3729,6 +3729,8 @@ struct Viewer {
     bool cr3CanWear(int ch, int full);
     void campEquipRows();
     void openCampEquip();
+    int campEquipHolder(int full);
+    bool campEquipOpen(int full);
     void campEquipWear(int full);
     bool cr3EquipStats(int ch, int slot, int full, cr3::Cr3Fighter& f);
     std::string cr3GeneNameOf(int ch);
