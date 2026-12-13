@@ -113,6 +113,8 @@ std::string findVitaGame(const std::string& picked, const SetupGame& game);
 // /Applications). So only this game's part of vita/ is moved or removed - vita/<id>/, and in PCSG00457/ its folder,
 // <dir>.self and <dir>.elf (the whole PCSG00457/ where no other game's are in it) -; the other games' stay where they are.
 // A link - vita/ itself, PCSG00457/ - is moved or removed as a link, never entered.
+// In the trilogy's shared folder each takes vita/PCSG00457.lock first, only where it has something there to move: another
+// port's setup or recovery holding it now, nothing is touched (vitaAside, vitaRestore, vitaDropOld: false; vitaClear: logged).
 //   vitaAside    that part into vita.old/ (false: not all of it could go)
 //   vitaClear    this game's part of vita/ - a new setup's - removed (vita/ too, if that empties it)
 //   vitaRestore  vita.old/ back into vita/: its parts take this game's place, what vita/ lacks goes back, the rest stays
@@ -123,12 +125,12 @@ std::string findVitaGame(const std::string& picked, const SetupGame& game);
 //                games' parts a trilogy setup carried into vita/PCSG00457.part/ (a run cut short) put back into
 //                PCSG00457/ before that is swept (false: not all, or its PCSG00457.carried there but unreadable, or
 //                another port's setup or recovery holding vita/PCSG00457.lock now - the .part is then kept; no list:
-//                nothing was carried)
+//                nothing was carried). `sharedLockHeld`: the caller holds vita/PCSG00457.lock already (--prepare's sweep)
 bool vitaAside(const SetupGame& game, const std::string& folder);
 void vitaClear(const SetupGame& game, const std::string& folder);
 bool vitaRestore(const SetupGame& game, const std::string& folder);
 bool vitaDropOld(const SetupGame& game, const std::string& folder);
-bool vitaUncarry(const SetupGame& game, const std::string& folder);
+bool vitaUncarry(const SetupGame& game, const std::string& folder, bool sharedLockHeld = false);
 
 // A lock the system lets go of when the run ends, however it ends (`held`: got; `busy`: not, another run holds it - not
 // when the file can't be made). A game folder's cr3-prepare.lock: one setup there at a time (`temporary`: deleted when let

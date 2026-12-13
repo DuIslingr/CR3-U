@@ -1770,6 +1770,22 @@ bool mergeBack(const std::filesystem::path& from, const std::filesystem::path& t
     return all;
 }
 
+// whether vita/ (`v`) holds the trilogy's shared folder, or a setup's staging for it (any port's .part, a promote's .old
+// between its two renames): --prepare's moves there take the four ports' lock first
+bool trilogyThere(const SetupGame& g, const std::string& v) {
+    return *g.trilogyDir && (present(v + "PCSG00457") || present(v + "PCSG00457.old") || present(v + "PCSG00457.part"));
+}
+
+// vita/PCSG00457.lock (`v`: vita/) taken into `lock` for --prepare's moves in the shared folder. False: another port's
+// setup or recovery holds it now - its folders mid-move, nothing to touch (a lock file that can't be made - vita/ not
+// writable - is no other run's: gone on without it, what can't be written failing as it did before the lock)
+bool sharedFree(const std::string& v, std::unique_ptr<FileLock>& lock, const char* what) {
+    lock = std::make_unique<FileLock>(v + "PCSG00457.lock");
+    if (!lock->busy) return true;
+    SDL_Log("setup: %sPCSG00457.lock held by another port's setup now - %s left as it is", v.c_str(), what);
+    return false;
+}
+
 } // namespace
 
 bool vitaAside(const SetupGame& g, const std::string& folder) {
@@ -1777,6 +1793,8 @@ bool vitaAside(const SetupGame& g, const std::string& folder) {
     const std::string v = withSlash(folder) + "vita/", old = withSlash(folder) + "vita.old/";
     std::error_code ec;
     if (!present(v)) return true;
+    std::unique_ptr<FileLock> shared; // (the trilogy's folder shared: another port's setup in it now - nothing moved)
+    if (trilogyThere(g, v) && !sharedFree(v, shared, "this game's part of it, not set aside")) return false;
     if (!realDir(v)) return fs::rename(fsPath(noSlash(v)), fsPath(noSlash(old)), ec), !ec; // (a link: aside as one)
     for (const std::string& p : ownVitaParts(g, v)) {
         if (!present(v + p)) continue;
@@ -1792,6 +1810,8 @@ void vitaClear(const SetupGame& g, const std::string& folder) {
     const std::string v = withSlash(folder) + "vita/";
     std::error_code ec;
     if (!present(v)) return;
+    std::unique_ptr<FileLock> shared; // (the trilogy's folder shared: another port's setup in it now - nothing removed)
+    if (trilogyThere(g, v) && !sharedFree(v, shared, "this game's part of it, not cleared")) return;
     if (!realDir(v)) return removeTree(v); // (a link: removed as one)
     for (const std::string& p : ownVitaParts(g, v)) removeTree(v + p);
     fs::remove(fsPath(noSlash(v)), ec); // (empty now: gone too - one with anything else in it stays)
@@ -1802,6 +1822,11 @@ bool vitaRestore(const SetupGame& g, const std::string& folder) {
     const std::string v = withSlash(folder) + "vita/", old = withSlash(folder) + "vita.old/";
     std::error_code ec;
     if (!present(old)) return true;
+    // (the trilogy's folder shared: another port's setup in it now - nothing put back, vita.old/ kept for the next run.
+    // No vita/ - no lock file can be made there -: none of it to wait for)
+    std::unique_ptr<FileLock> shared;
+    if (*g.trilogyDir && isDir(v) && (trilogyThere(g, v) || present(old + "PCSG00457")) && !sharedFree(v, shared, "vita.old/ kept, not put back"))
+        return false;
     if (!realDir(old) || !realDir(v)) { // (a link aside, or no folder - a link - where it goes back: the folder back as it was)
         removeTree(v);
         fs::rename(fsPath(noSlash(old)), fsPath(noSlash(v)), ec);
@@ -1830,7 +1855,12 @@ bool vitaDropOld(const SetupGame& g, const std::string& folder) {
         bool others = false, back = true; // (back: each of them back - else vita.old stays, for the next run to put back)
         if (realDir(ot))
             for (const std::string& e : otherTrilogyEntries(g.trilogyDir)) others = others || present(ot + e);
-        if (others && !present(vt) && (realDir(v) || (!present(v) && SDL_CreateDirectory(v.c_str())))) {
+        // (their parts go back into the shared folder: another port's setup in it now - nothing moved, vita.old/ kept for
+        // the next run. vita/ made first, for the lock's file)
+        std::unique_ptr<FileLock> shared;
+        if (others && !present(v)) SDL_CreateDirectory(v.c_str());
+        if (others && !sharedFree(v, shared, "vita.old/ kept, its other games' parts not put back")) return false;
+        if (others && !present(vt) && realDir(v)) {
             for (const std::string& e : trilogyEntries(g.trilogyDir)) removeTree(ot + e); // (the trilogy's folder back without this game's)
             fs::rename(fsPath(noSlash(ot)), fsPath(noSlash(vt)), ec);
             back = !ec;
@@ -1871,15 +1901,17 @@ FileLock::~FileLock() {
 #endif
 }
 
-bool vitaUncarry(const SetupGame& g, const std::string& folder) {
+bool vitaUncarry(const SetupGame& g, const std::string& folder, bool sharedLockHeld) {
     if (!*g.trilogyDir) return true;
     const std::string v = withSlash(folder) + "vita/", part = v + "PCSG00457.part/", done = v + "PCSG00457/";
     const std::string old = noSlash(done) + ".old";
     if (!present(old) && !present(part) && !present(carriedList(done))) return true; // (nothing a run left: no lock file made)
     // (the trilogy's folder is shared: another port's setup or recovery in it now - its .part, its promote's .old, its
     // list no leftovers - kept)
-    const FileLock shared(v + "PCSG00457.lock");
-    if (!shared.held) return SDL_Log("setup: %sPCSG00457.lock can't be taken - %s left as it is", v.c_str(), part.c_str()), false;
+    // (`sharedLockHeld`: this run's caller holds it - a second take here, on a file of its own, would find it busy)
+    std::unique_ptr<FileLock> shared;
+    if (!sharedLockHeld && !(shared = std::make_unique<FileLock>(v + "PCSG00457.lock"))->held)
+        return SDL_Log("setup: %sPCSG00457.lock can't be taken - %s left as it is", v.c_str(), part.c_str()), false;
     // (a lone PCSG00457.old - a run cut short between its promote's two renames, the other games' parts in it: back in
     // its place first, as installVita's start puts it, or --prepare's copy aside would be put back beside it and the next
     // promote would drop that .old with them)

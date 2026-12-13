@@ -1086,6 +1086,13 @@ static int vitaSharedSelfTest() {
     put(game + "android/synthetic.apks");
     SDL_unsetenv_unsafe("CR3_DATA");
     check(cr3::defaultArchive(std::vector<std::string>{game}) == game + "android", "the other games' trilogy folder isn't CR3's copy");
+    // (what any port's trilogy setup leaves beside the shared folder - its lock, a carry list, a staged copy, a promote's
+    // .old - isn't CR3's copy either)
+    put(v + "PCSG00457.carried", "CR1\n"), put(v + "PCSG00457.part/CR1/staged.txt"), put(v + "PCSG00457.old/CR1/staged.txt");
+    check(has(v + "PCSG00457.lock") && cr3::defaultArchive(std::vector<std::string>{game}) == game + "android",
+          "the shared lock, a carry list, a .part or a .old beside it isn't CR3's copy either");
+    fs::remove(fs::u8path(v + "PCSG00457.carried"), ec), fs::remove_all(fs::u8path(v + "PCSG00457.part"), ec);
+    fs::remove_all(fs::u8path(v + "PCSG00457.old"), ec);
     // an older run's whole vita/ aside: the other games' parts in it back, CR3's dropped
     put(game + "vita.old/PCSG00457/CR2/marker.txt"), put(game + "vita.old/PCSG00457/CR3/old.txt");
     check(cr3::vitaDropOld(g, game) && has(t + "CR2/marker.txt") && !has(t + "CR3"), "an older whole vita.old: the others back");
@@ -1179,8 +1186,31 @@ static int vitaSharedSelfTest() {
               "a running setup's .part left to it");
         check(!cr3::runSetup(g, game, "", out) && has(v + "PCSG00457.part/CR1/marker.txt") && has(t + "CR3/kept.txt"),
               "no setup while another port's runs");
+        // --prepare's moves in the shared folder wait for it too: nothing set aside, cleared, put back or dropped
+        check(!cr3::vitaAside(g, game) && has(t + "CR3/kept.txt") && !has(game + "vita.old"), "no copy aside while another port's setup runs");
+        cr3::vitaClear(g, game);
+        check(has(t + "CR3/kept.txt"), "no clear while another port's setup runs");
+        put(game + "vita.old/PCSG00457/CR3/aside.txt"), put(game + "vita.old/PCSG00457/CR2.elf");
+        check(!cr3::vitaRestore(g, game) && has(t + "CR3/kept.txt") && !has(t + "CR3/aside.txt") && !has(t + "CR2.elf") &&
+                  has(game + "vita.old/PCSG00457/CR3/aside.txt") && has(game + "vita.old/PCSG00457/CR2.elf"),
+              "no put back while another port's setup runs: vita.old kept");
+        check(!cr3::vitaDropOld(g, game) && !has(t + "CR2.elf") && has(game + "vita.old/PCSG00457/CR3/aside.txt") &&
+                  has(game + "vita.old/PCSG00457/CR2.elf"),
+              "no drop while another port's setup runs: vita.old kept");
+        check(has(v + "PCSG00457.part/CR1/marker.txt") && has(v + "PCSG00457.carried"), "the running setup's .part still left to it");
+        fs::remove_all(fs::u8path(game + "vita.old"), ec);
     }
     check(cr3::vitaUncarry(g, game) && has(t + "CR1/marker.txt") && !has(v + "PCSG00457.carried"), "once it is done, recovered");
+    // --prepare's sweep holding the shared lock itself: vitaUncarry told so recovers under it (a second take, on a file of
+    // its own, finds it busy - flock's locks are the open file's, one process or two)
+    fs::create_directories(fs::u8path(v + "PCSG00457.part"), ec);
+    fs::rename(fs::u8path(t + "CR1"), fs::u8path(v + "PCSG00457.part/CR1"), ec);
+    put(v + "PCSG00457.carried", "CR1\n");
+    {
+        const cr3::FileLock sweep(v + "PCSG00457.lock");
+        check(sweep.held && cr3::vitaUncarry(g, game, true) && has(t + "CR1/marker.txt") && !has(v + "PCSG00457.carried"),
+              "the lock held by the caller: recovered under it");
+    }
     check(has(v + "PCSG00457.lock"), "the shared lock file kept");
     {
         const cr3::FileLock none((root / "no-such-folder" / "x.lock").u8string());
@@ -1319,14 +1349,33 @@ static int prepareGame(int argc, char** argv) {
     { // (what a run cut short left: half-copied <name>.part folders and files, an archive's vita/.unpack/, the picks' .picked/ -
       // the trilogy's other games' parts a Vita setup carried into its PCSG00457.part/ put back first, kept with it if they can't be)
         std::vector<fs::path> left{fs::u8path(folder + ".picked")};
-        const bool uncarried = cr3::vitaUncarry(setup, folder);
-        for (const char* kind : {"ios", "android", "vita", "translation"})
+        const auto isPart = [](const std::string& n) { return n.size() > 5 && n.compare(n.size() - 5, 5, ".part") == 0; };
+        // (the trilogy's shared vita/PCSG00457/: vita/'s part of the sweep under the four ports' lock, taken only where it
+        // has something there to sweep - another port's setup there now, between its renames, has a .part, an .addon.part,
+        // a PCSG00457.old and a list that are no leftovers: vita/ left to it, the rest swept. vitaUncarry told it is held
+        // - a second take, on a file of its own, would find it busy -; let go before the setup, whose installVita takes it)
+        std::unique_ptr<cr3::FileLock> shared;
+        bool vitaFree = true;
+        if (*setup.trilogyDir) {
+            bool staged = false;
+            for (const fs::directory_entry& e : fs::directory_iterator(fs::u8path(folder + "vita"), ec)) {
+                const std::string n = e.path().filename().u8string();
+                staged = staged || isPart(n) || n == ".unpack" || n == "PCSG00457.old" || n == "PCSG00457.carried";
+            }
+            if (staged) shared = std::make_unique<cr3::FileLock>(folder + "vita/PCSG00457.lock"), vitaFree = !shared->busy;
+        }
+        const bool uncarried = !vitaFree || cr3::vitaUncarry(setup, folder, shared && shared->held);
+        for (const char* kind : {"ios", "android", "vita", "translation"}) {
+            if (!vitaFree && std::string(kind) == "vita") continue;
             for (const fs::directory_entry& e : fs::directory_iterator(fs::u8path(folder + kind), ec)) {
                 const std::string n = e.path().filename().u8string();
                 if (!uncarried && std::string(kind) == "vita" && n == "PCSG00457.part") continue;
-                if (n == ".unpack" || (n.size() > 5 && n.compare(n.size() - 5, 5, ".part") == 0)) left.push_back(e.path());
+                if (n == ".unpack" || isPart(n)) left.push_back(e.path());
             }
+        }
         for (const fs::path& p : left) fs::remove_all(p, ec);
+        shared.reset();
+        if (!vitaFree) SDL_Log("setup: %svita/PCSG00457.lock held by another port's setup now - vita/ not swept", folder.c_str());
         // (not put back - a lone PCSG00457.old, or a part carried into the .part -: stopped here, before the copy set up
         // before is put back beside them - the next run tries again)
         if (!uncarried)
