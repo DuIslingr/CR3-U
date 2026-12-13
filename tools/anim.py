@@ -267,7 +267,10 @@ def main(argv):
             base = None
             for cut in range(len(name) - 5, 0, -1):
                 if name[:cut] + '.skel' in files:
-                    base, _ = base_pose(a.decoded(*files[name[:cut] + '.skel']))
+                    try:  # (a damaged skeleton: reported, the animation checked against the unit pose below)
+                        base, _ = base_pose(a.decoded(*files[name[:cut] + '.skel']))
+                    except (ValueError, IndexError, TypeError, struct.error) as e:
+                        print(f'{name[:cut]}.skel unreadable: {e}')
                     break
             if base is None or len(base) != an.joints:
                 base = [([0, 0, 0, 1], [0, 0, 0], [1, 1, 1]) for _ in range(an.joints)]

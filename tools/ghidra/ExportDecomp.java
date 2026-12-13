@@ -24,19 +24,22 @@ public class ExportDecomp extends GhidraScript {
         File out = new File(args.length > 0 ? args[0] : ".");
         out.mkdirs();
 
-        DecompInterface ifc = new DecompInterface();
-        DecompileOptions opts = new DecompileOptions();
-        ifc.setOptions(opts);
-        ifc.toggleCCode(true);
-        ifc.toggleSyntaxTree(false);
-        ifc.setSimplificationStyle("decompile");
-        if (!ifc.openProgram(currentProgram)) throw new Exception("decompiler: " + ifc.getLastMessage());
-
         int total = currentProgram.getFunctionManager().getFunctionCount(), done = 0, failed = 0;
         // (written beside as .part and put in place only once whole: PrintWriter keeps a full disk to itself)
         File cPart = new File(out, "decomp.c.part"), tPart = new File(out, "functions.tsv.part");
-        PrintWriter c = new PrintWriter(cPart, "UTF-8"), t = new PrintWriter(tPart, "UTF-8");
+        // (the decompiler and both writers made inside the try: one that can't be opened still closes
+        // the other and disposes the decompiler)
+        DecompInterface ifc = new DecompInterface();
+        PrintWriter c = null, t = null;
         try {
+            DecompileOptions opts = new DecompileOptions();
+            ifc.setOptions(opts);
+            ifc.toggleCCode(true);
+            ifc.toggleSyntaxTree(false);
+            ifc.setSimplificationStyle("decompile");
+            if (!ifc.openProgram(currentProgram)) throw new Exception("decompiler: " + ifc.getLastMessage());
+            c = new PrintWriter(cPart, "UTF-8");
+            t = new PrintWriter(tPart, "UTF-8");
             c.printf(Locale.ROOT, "// %s: Ghidra %s decompilation, %d functions%n%n", currentProgram.getName(),
                      getGhidraVersion(), total);
             t.println("entry\tsize\tname\tthunk\tcalls");
@@ -62,9 +65,9 @@ public class ExportDecomp extends GhidraScript {
                 if (++done % 500 == 0) println(String.format("decompiled %d / %d", done, total));
             }
         } finally {
+            if (c != null) c.close();
+            if (t != null) t.close();
             ifc.dispose();
-            c.close();
-            t.close();
         }
         if (c.checkError() || t.checkError()) throw new IOException("ExportDecomp: writing " + out + " failed");
         if (monitor.isCancelled()) throw new IOException("ExportDecomp: cancelled, " + out + " left as it was");

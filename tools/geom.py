@@ -29,7 +29,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mvgl  # noqa: E402
 
-GL = {0x1400: ('b', 1), 0x1401: ('B', 1), 0x1402: ('h', 2), 0x1403: ('H', 2), 0x1406: ('f', 4)}
+GL = {0x1400: ('b', 1), 0x1401: ('B', 1), 0x1402: ('h', 2), 0x1403: ('H', 2), 0x1406: ('f', 4), 0x140b: ('e', 2)}  # (0x140b: half float)
 INDEX = {0x1401: 'B', 0x1403: 'H', 0x1405: 'I'}  # (the index type: GL_UNSIGNED_BYTE / SHORT / INT)
 
 

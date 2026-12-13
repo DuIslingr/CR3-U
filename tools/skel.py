@@ -109,12 +109,12 @@ def main(argv):
     for n in names:
         if n + '.geom' not in files:
             continue
-        sk = a.decoded(*files[n + '.skel'])
-        g = a.decoded(*files[n + '.geom'])
-        try:
+        try:  # (a damaged entry, its decoding too: reported, the rest go on)
+            sk = a.decoded(*files[n + '.skel'])
+            g = a.decoded(*files[n + '.geom'])
             joints, pose, links = parse(sk)
             W = world(joints, pose, links)
-        except (ValueError, struct.error) as e:
+        except (ValueError, IndexError, struct.error) as e:
             print(f'{n}: {e}')
             bad += 1
             continue

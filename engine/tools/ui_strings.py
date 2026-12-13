@@ -24,30 +24,32 @@ ESCAPES = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "'": "'", "0":
 
 
 def c_unescape(s):
-    out, i = [], 0
+    """a literal's bytes, as C makes them: its text and \\u in UTF-8, \\x and octal escapes as single bytes
+    (a character split over escapes, "\\303\\251", whole only once they're joined - collect's)"""
+    out, i = bytearray(), 0
     while i < len(s):
         c = s[i]
         if c != "\\":
-            out.append(c)
+            out += c.encode("utf-8")
             i += 1
             continue
         n = s[i + 1]
         if n in "uU":
             k = 4 if n == "u" else 8
-            out.append(chr(int(s[i + 2:i + 2 + k], 16)))
+            out += chr(int(s[i + 2:i + 2 + k], 16)).encode("utf-8")
             i += 2 + k
         elif n == "x":
             m = re.match(r"[0-9a-fA-F]+", s[i + 2:])
-            out.append(chr(int(m.group(0), 16)))
+            out.append(int(m.group(0), 16) & 0xFF)
             i += 2 + len(m.group(0))
-        elif n in "01234567":  # (C's octal: one to three digits - "\101" is "A", not "101")
+        elif n in "01234567":  # (C's octal: one to three digits - "\\101" is "A", not "101")
             m = re.match(r"[0-7]{1,3}", s[i + 1:])
-            out.append(chr(int(m.group(0), 8)))
+            out.append(int(m.group(0), 8) & 0xFF)
             i += 1 + len(m.group(0))
         else:
-            out.append(ESCAPES.get(n, n))
+            out += ESCAPES.get(n, n).encode("utf-8")
             i += 2
-    return "".join(out)
+    return bytes(out)
 
 
 def po_quote(s):
@@ -103,7 +105,7 @@ def collect():
             with open(path, encoding="utf-8") as fh:
                 text = strip_comments(fh.read())
             for m in CALL.finditer(text):
-                msgid = "".join(c_unescape(x) for x in LITERAL.findall(m.group(2)))
+                msgid = b"".join(c_unescape(x) for x in LITERAL.findall(m.group(2))).decode("utf-8", "replace")
                 if not msgid.strip():
                     continue
                 # (the file alone, as xgettext --add-location=file: an edit that moves lines leaves the catalogs as they are)
@@ -119,13 +121,14 @@ def parse_po(text):
     entries, header = [], ""
     cur = {"c": [], "id": None, "str": None, "fuzzy": False, "f": None}
 
-    def flush():
+    def flush():  # (the id and str kept as bytes until here: a character's escapes may span lines)
         nonlocal header
         if cur["id"] is not None:
-            if cur["id"] == "":
-                header = cur["str"] or ""
+            msgid, msgstr = (b.decode("utf-8", "replace") for b in (cur["id"], cur["str"] or b""))
+            if msgid == "":
+                header = msgstr
             else:
-                entries.append((cur["c"], cur["id"], cur["str"] or "", cur["fuzzy"]))
+                entries.append((cur["c"], msgid, msgstr, cur["fuzzy"]))
         cur.update({"c": [], "id": None, "str": None, "fuzzy": False, "f": None})
 
     for raw in text.split("\n"):
@@ -155,7 +158,7 @@ def parse_po(text):
         m = re.match(r'"(.*)"$', line)
         if m and cur["f"]:
             key = "id" if cur["f"] == "id" else "str"
-            cur[key] = (cur[key] or "") + c_unescape(m.group(1))
+            cur[key] = (cur[key] or b"") + c_unescape(m.group(1))
     flush()
     return entries, header
 

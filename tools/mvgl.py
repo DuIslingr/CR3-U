@@ -158,8 +158,14 @@ def main(argv):
             if pat and not fnmatch.fnmatch(n, pat):
                 continue
             p = os.path.join(out, n.replace('\\', '/'))
-            # (the names come from the archive: nothing written outside the out dir, through a link either)
-            if os.path.isabs(n.replace('\\', '/')) or os.path.commonpath([root, os.path.realpath(p)]) != root:
+            # (the names come from the archive: nothing written outside the out dir, through a link either -
+            # a Windows drive-relative name, D:x, on another drive than the out dir's: commonpath's
+            # ValueError, outside too)
+            try:
+                outside = os.path.isabs(n.replace('\\', '/')) or os.path.commonpath([root, os.path.realpath(p)]) != root
+            except ValueError:
+                outside = True
+            if outside:
                 print('outside the out dir, skipped:', n)
                 bad += 1
                 continue
