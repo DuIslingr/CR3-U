@@ -9,6 +9,8 @@
 #include <map>
 #include <set>
 
+#include <SDL3/SDL.h>
+
 #include "cgltf/cgltf.h"
 #include "stb/stb_image.h"
 #include "stb/stb_image_write.h"
@@ -46,6 +48,13 @@ struct M4 {
         return m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
     }
     bool invertible() const { return std::fabs(det3()) > 1e-12f; }
+    // a normal by the inverse transpose (a non-uniform scale or shear bends it otherwise); a singular
+    // one's as a vector (normalised after either way)
+    void normal(const float* p, float* o) const {
+        if (!invertible()) return vector(p, o);
+        const M4 i = inverse();
+        for (int r = 0; r < 3; ++r) o[r] = i.m[r * 4] * p[0] + i.m[r * 4 + 1] * p[1] + i.m[r * 4 + 2] * p[2];
+    }
     M4 inverse() const { // (affine)
         const float a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], h = m[6], i = m[10];
         const float A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
@@ -240,6 +249,48 @@ int materialOf(const cgltf_material* m) {
     int i = -1;
     if (m && m->name && std::sscanf(m->name, "cr_mat_%d", &i) == 1) return i;
     return -1;
+}
+
+// What in a replacement's data can't be read safely ("" none): a buffer view past its buffer, an
+// accessor past its view (overflow-checked: cgltf's own check isn't), a sparse accessor (its reads
+// give zeros), a node its own ancestor (cgltf_node_transform_world would never end)
+const char* unreadable(const cgltf_data* data) {
+    for (cgltf_size i = 0; i < data->buffer_views_count; ++i) {
+        const cgltf_buffer_view& v = data->buffer_views[i];
+        if (v.buffer && (v.offset > v.buffer->size || v.size > v.buffer->size - v.offset)) return "a buffer view past its buffer";
+    }
+    for (cgltf_size i = 0; i < data->accessors_count; ++i) {
+        const cgltf_accessor& a = data->accessors[i];
+        if (a.is_sparse) return "sparse accessors (not read here)";
+        if (!a.buffer_view || a.count == 0) continue;
+        // (an element's bytes, as cgltf reads it: a matrix's columns 4-byte aligned)
+        const cgltf_size part = a.component_type == cgltf_component_type_r_8 || a.component_type == cgltf_component_type_r_8u ? 1
+                              : a.component_type == cgltf_component_type_r_16 || a.component_type == cgltf_component_type_r_16u ? 2 : 4;
+        const cgltf_size element = a.type == cgltf_type_mat2 && part == 1 ? 8 : a.type == cgltf_type_mat3 && part < 4 ? 12 * part : cgltf_num_components(a.type) * part;
+        const cgltf_size room = a.buffer_view->size;
+        if (a.offset > room || element > room - a.offset) return "an accessor past its buffer view";
+        if (a.count > 1 && a.stride && (a.count - 1) > (room - a.offset - element) / a.stride) return "an accessor past its buffer view";
+    }
+    for (cgltf_size i = 0; i < data->nodes_count; ++i) {
+        cgltf_size up = 0;
+        for (const cgltf_node* n = data->nodes[i].parent; n; n = n->parent)
+            if (++up > data->nodes_count) return "nodes that are their own parents";
+    }
+    return nullptr;
+}
+
+// a whole file: written beside it under a name of its own, put over the old one only once written
+// and closed (a full disk at the close a failure; a failed export leaves the old one)
+bool replaceWith(const std::string& path, const std::vector<uint8_t>& bytes) {
+    static unsigned serial = 0;
+    const std::string stage = path + "." + std::to_string(SDL_GetTicksNS()) + "-" + std::to_string(serial++) + ".part";
+    std::FILE* f = std::fopen(stage.c_str(), "wb");
+    if (!f) return false;
+    bool ok = std::fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    ok = std::fclose(f) == 0 && ok;
+    ok = ok && SDL_RenamePath(stage.c_str(), path.c_str()); // (over the old one: Windows' too)
+    if (!ok) std::remove(stage.c_str());
+    return ok;
 }
 
 bool imageBytes(const cgltf_image* img, const std::string& dir, std::vector<uint8_t>& out) {
@@ -450,9 +501,12 @@ bool exportFigureGlb(const FigureExport& in, const std::string& path, std::strin
                     }
                     const float* v = kind == 0 ? t.t : kind == 1 ? t.r : t.s;
                     const float* rv = kind == 0 ? rest[j].t : kind == 1 ? rest[j].r : rest[j].s;
+                    // (a rotation and its negative are one: compared with the whole quaternion's sign
+                    // turned to the rest's - not each component's, which takes +90 for -90 degrees)
+                    const float sign = kind == 1 && v[0] * rv[0] + v[1] * rv[1] + v[2] * rv[2] + v[3] * rv[3] < 0 ? -1.0f : 1.0f;
                     for (int c = 0; c < comps; ++c) {
                         out[size_t(f) * size_t(comps) + size_t(c)] = v[c];
-                        if (std::fabs(v[c] - rv[c]) > 1e-4f && !(kind == 1 && std::fabs(std::fabs(v[c]) - std::fabs(rv[c])) < 1e-4f)) moves = true;
+                        if (std::fabs(sign * v[c] - rv[c]) > 1e-4f) moves = true;
                     }
                 }
                 if (!moves) continue;
@@ -490,10 +544,9 @@ bool exportFigureGlb(const FigureExport& in, const std::string& path, std::strin
     glb.insert(glb.end(), json.begin(), json.end());
     u32(uint32_t(w.bin.size())), u32(0x004E4942);
     glb.insert(glb.end(), w.bin.begin(), w.bin.end());
-    std::FILE* f = std::fopen(path.c_str(), "wb");
-    const bool written = f && std::fwrite(glb.data(), 1, glb.size(), f) == glb.size();
-    if (f) std::fclose(f);
-    if (!written) return fail(error, "can't write " + path);
+    // (staged beside it and put over the old one only once written and closed: a full disk at the
+    // close is a failure, and an export that fails leaves the old one)
+    if (!replaceWith(path, glb)) return fail(error, "can't write " + path);
     st.bytes = glb.size();
     if (stats) *stats = st;
     return true;
@@ -512,6 +565,7 @@ bool applyFigureReplacement(Geom& geom, const Skeleton& skeleton, const std::str
         ~Free() { cgltf_free(d); }
     } freeIt{data};
     if (cgltf_load_buffers(&opt, data, path.c_str()) != cgltf_result_success) return fail(error, "its buffers can't be read");
+    if (const char* bad = unreadable(data)) return fail(error, bad);
     const std::string dir = path.substr(0, path.find_last_of("/\\") + 1);
 
     GltfStats st;
@@ -623,6 +677,10 @@ bool applyFigureReplacement(Geom& geom, const Skeleton& skeleton, const std::str
             // the material: the one it names (or the figure's first), a copy for pictures of its own
             int mat = materialOf(prim.material);
             if (mat < 0 || size_t(mat) >= geom.materials.size()) mat = geom.meshes.empty() ? 0 : int(geom.meshes[0].material);
+            if (size_t(mat) >= geom.materials.size()) { // (the figure's first mesh's not one of its materials either: its first)
+                if (geom.materials.empty()) return fail(error, "the figure has no material to give it");
+                mat = 0;
+            }
             uint32_t material = uint32_t(mat);
             if (prim.material && size_t(mat) < geom.materials.size()) {
                 std::string colourName, normalName;
@@ -659,11 +717,26 @@ bool applyFigureReplacement(Geom& geom, const Skeleton& skeleton, const std::str
                     float wv[4] = {0, 0, 0, 0}, sum = 0;
                     cgltf_accessor_read_uint(joints, v, jv, 4);
                     cgltf_accessor_read_float(weights, v, wv, 4);
+                    // (the rest the figure's skinning must reach - its joints' skinning of each
+                    // influence's own place, weighted - and that skinning blended: where the
+                    // influences' corrections differ, one place blended from them misses it)
+                    M4 blend;
+                    std::memset(blend.m, 0, sizeof blend.m);
+                    float target[3] = {0, 0, 0};
+                    const M4* firstCorrection = nullptr;
+                    bool mixed = false;
                     for (int k = 0; k < 4; ++k) {
                         if (wv[k] <= 0 || jv[k] >= jointMatrix.size()) continue;
                         float q[3];
                         jointMatrix[jv[k]].point(p, q);
                         for (int c = 0; c < 3; ++c) op[c] += wv[k] * q[c];
+                        const M4& figureSkin = skin[size_t(jointNode[jv[k]])];
+                        float r[3];
+                        figureSkin.point(q, r);
+                        for (int c = 0; c < 3; ++c) target[c] += wv[k] * r[c];
+                        for (int e = 0; e < 16; ++e) blend.m[e] += wv[k] * figureSkin.m[e];
+                        if (!firstCorrection) firstCorrection = &jointMatrix[jv[k]];
+                        else mixed = mixed || std::memcmp(firstCorrection->m, jointMatrix[jv[k]].m, sizeof blend.m) != 0;
                         jointMatrix[jv[k]].vector(nn, q);
                         for (int c = 0; c < 3; ++c) on[c] += wv[k] * q[c];
                         jointMatrix[jv[k]].vector(tt, q);
@@ -678,6 +751,11 @@ bool applyFigureReplacement(Geom& geom, const Skeleton& skeleton, const std::str
                     if (sum > 1e-6f) {
                         for (float& c : op) c /= sum;
                         for (int e = 0; e < count; ++e) inf[v][size_t(e)].second /= sum;
+                        if (mixed) { // (one correction for all: the blend above is exact - kept as it was)
+                            for (float& e : blend.m) e /= sum;
+                            for (float& c : target) c /= sum;
+                            if (blend.invertible()) blend.inverse().point(target, op);
+                        }
                     } else {
                         count = 0;
                     }
@@ -685,14 +763,14 @@ bool applyFigureReplacement(Geom& geom, const Skeleton& skeleton, const std::str
                 if (count == 0) { // without a skin: on the node's joint (rigid), else where it stands
                     float q[3];
                     world.point(p, q);
-                    world.vector(nn, on);
+                    world.normal(nn, on); // (a normal by the inverse transpose, a tangent as a vector)
                     world.vector(tt, ot);
                     std::memcpy(op, q, sizeof q);
                     if (carrier >= 0) {
                         const M4& back = undo[size_t(carrier)] ? skinInverse[size_t(carrier)] : M4();
                         back.point(q, op);
                         float t1[3];
-                        back.vector(on, t1), std::memcpy(on, t1, sizeof t1);
+                        back.normal(on, t1), std::memcpy(on, t1, sizeof t1);
                         back.vector(ot, t1), std::memcpy(ot, t1, sizeof t1);
                         inf[v][0] = {carrier, 1.0f}, count = 1;
                     }
@@ -716,6 +794,14 @@ bool applyFigureReplacement(Geom& geom, const Skeleton& skeleton, const std::str
                 for (size_t k = 0; k < nv; ++k) idx.push_back(uint32_t(k));
             idx.resize(idx.size() / 3 * 3);
             if (idx.empty()) continue;
+            // (baked through a mirroring transform - a negative scale -, unskinned: its faces turned
+            // inside out unless their corners' order is too, as glTF's rule for such a node has it)
+            if (!useSkin) {
+                float det = world.det3();
+                if (carrier >= 0 && undo[size_t(carrier)]) det *= skinInverse[size_t(carrier)].det3();
+                if (det < 0)
+                    for (size_t t = 0; t < idx.size(); t += 3) std::swap(idx[t + 1], idx[t + 2]);
+            }
             // normals from the faces when it has none; tangents (for a normal map) from the UVs
             if (nrm.empty()) {
                 nrm.assign(nv * 3, 0.0f);

@@ -93,6 +93,12 @@ bool smoothMesh(GeomMesh& m, int level, float creaseDegrees, SmoothStats* stats)
             around[a].push_back(uint32_t(f));
             edgeFaces[edgeKey(a, b)].push_back(uint32_t(f));
         }
+    { // (cornerNormal walks a point's faces once for each of them: a point shared by thousands -
+      // a fan, a bad index list's one vertex - makes that work its count squared. Past this, left)
+        uint64_t work = 0;
+        for (const std::vector<uint32_t>& fs : around) work += uint64_t(fs.size()) * fs.size();
+        if (work > (uint64_t(1) << 24)) return false;
+    }
     { // (flat - a menu's panel, a decal, a floor tile -: nothing to round)
         bool flat = true;
         const V3* first = nullptr;
