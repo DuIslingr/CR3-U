@@ -126,12 +126,12 @@ def size_ratio(a, b):
     return min(A[a]['ninstr'], B[b]['ninstr']) / max(A[a]['ninstr'], B[b]['ninstr'], 1)
 
 
-def anchor(keyf, why, min_sim=0.0):
+def anchor(keyf, why, min_sim=0.0, skip=()):
     ka, kb = unique_keys(A, keyf), unique_keys(B, keyf)
     n = 0
     for k, a in ka.items():
         b = kb.get(k)
-        if not b or a in a2b or b in b2a:
+        if not b or a in a2b or b in b2a or b in skip:
             continue
         if '--cross' in sys.argv:
             ok = size_ratio(a, b) >= 0.4
@@ -147,18 +147,23 @@ def shared_names(f):
 
 
 ext = lambda f: tuple(f['ext'])
+strings_key = lambda f: tuple(sorted(set(f['strings']))) or None
 report = []
 report.append(('name', anchor(shared_names, 'name')))
 check = '--check' in sys.argv
 cross = '--cross' in sys.argv
 held = {}
+early_strings = 0
 if check:
+    # (the string anchors too before the withdrawal, so both kinds are held out; the string pass
+    # below doesn't take a held one straight back)
+    early_strings = anchor(strings_key, 'strings', 0.3)
     for i, (b, a) in enumerate(sorted(b2a.items())):
         if i % 2 == 0 and how[b] in ('name', 'strings'):
             held[b] = a
             del a2b[a], b2a[b], how[b]
 report.append(('instructions', anchor(lambda f: f['mn'] if f['ninstr'] >= 12 else None, 'instructions')))
-report.append(('strings', anchor(lambda f: tuple(sorted(set(f['strings']))) or None, 'strings', 0.3)))
+report.append(('strings', early_strings + anchor(strings_key, 'strings', 0.3, skip=held)))
 report.append(('imports', anchor((lambda f: ext(f) if len(ext(f)) >= 3 else None) if cross else
                                  (lambda f: (ext(f), f['blocks']) if len(ext(f)) >= 2 else None), 'imports', 0.4)))
 report.append(('constants', anchor(lambda f: tuple(sorted(set(f['consts']))) if len(set(f['consts'])) >= 2 else None,
@@ -367,13 +372,13 @@ with open(sys.argv[3], 'w', encoding='utf-8') as out:
         a = b2a[b]
         if generic(A[a]['names'][0]):  # matched (it helped the neighbours) but nameless there too
             continue
-        mangled = next((n for n in A[a]['names'] if n.startswith('__Z')), '')
+        mangled = next((n for n in A[a]['names'] if n.startswith(('_Z', '__Z'))), '')  # (ELF's, Mach-O's)
         out.write(f"{b}\t{a}\t{A[a]['names'][0]}\t{mangled}\t{how[b]}\t{score(a, b):.2f}\n")
 
 print(f'named: {len(A)} functions; stripped: {len(B)} functions')
 for k, v in report:
     print(f'  {k:14s} {v}')
-print(f'matched {len(b2a)} ({100 * len(b2a) / len(B):.1f}% of the stripped build); propagation rounds {rounds}')
+print(f'matched {len(b2a)} ({100 * len(b2a) / max(len(B), 1):.1f}% of the stripped build); propagation rounds {rounds}')
 print(f'call edges between matched functions that agree: {agree}/{total} ({100 * agree / max(total, 1):.1f}%)')
 if check:
     right = sum(b2a.get(b) == a for b, a in held.items())

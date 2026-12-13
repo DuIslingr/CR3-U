@@ -5,12 +5,17 @@
 //@category ChaosRings
 
 import java.io.File;
+import java.io.IOException;
 import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
+import ghidra.program.model.lang.Register;
 import ghidra.program.model.block.BasicBlockModel;
 import ghidra.program.model.block.CodeBlockIterator;
 import ghidra.program.model.listing.Data;
@@ -44,7 +49,15 @@ public class ExportFeatures extends GhidraScript {
         if (d == null) d = getDataContaining(a);
         if (d == null) return null;
         Object v = d.getValue();
-        if (v instanceof String) return (String) v;
+        if (v instanceof String) {
+            String s = (String) v;
+            long off = a.subtract(d.getMinAddress());
+            if (off == 0) return s;
+            // a reference into the string (a shared tail): what is read from a - by byte, so a
+            // one-byte-a-character string only
+            boolean bytewise = d.getLength() <= s.length() + 1 && s.chars().allMatch(ch -> ch < 0x80);
+            return bytewise && off < s.length() ? s.substring((int) off) : null;
+        }
         if (depth > 0 && d.isPointer() && v instanceof Address) return stringAt((Address) v, depth - 1);
         if (depth > 0 && d.isStructure()) { // CFString: {isa, flags, char*, length}
             for (int i = 0; i < d.getNumComponents(); ++i) {
@@ -71,7 +84,10 @@ public class ExportFeatures extends GhidraScript {
         Memory mem = currentProgram.getMemory();
         BasicBlockModel bbm = new BasicBlockModel(currentProgram);
         int n = 0;
-        try (PrintWriter w = new PrintWriter(out, "UTF-8")) {
+        // (written beside as .part and put in place only once whole: PrintWriter keeps a full disk to itself)
+        File part = new File(out.getPath() + ".part");
+        PrintWriter w = new PrintWriter(part, "UTF-8");
+        try {
             FunctionIterator it = currentProgram.getFunctionManager().getFunctions(true);
             while (it.hasNext() && !monitor.isCancelled()) {
                 Function f = it.next();
@@ -144,6 +160,12 @@ public class ExportFeatures extends GhidraScript {
                             }
                         }
                     }
+                    // (anything else writing a register drops the movw pending on it: a later movt isn't its pair)
+                    for (Object o : ins.getResultObjects())
+                        if (o instanceof Register) {
+                            movwAt.remove(((Register) o).getName());
+                            movwLo.remove(((Register) o).getName());
+                        }
                     for (int op = 0; op < ins.getNumOperands(); ++op)
                         for (Object o : ins.getOpObjects(op))
                             if (o instanceof Scalar) {
@@ -156,13 +178,18 @@ public class ExportFeatures extends GhidraScript {
                 int blocks = 0;
                 CodeBlockIterator bi = bbm.getCodeBlocksContaining(f.getBody(), monitor);
                 while (bi.hasNext()) { bi.next(); ++blocks; }
-                w.printf("{\"entry\":\"%s\",\"names\":%s,\"thunk\":%b,\"external\":%b,\"size\":%d,\"ninstr\":%d,"
+                w.printf(Locale.ROOT, "{\"entry\":\"%s\",\"names\":%s,\"thunk\":%b,\"external\":%b,\"size\":%d,\"ninstr\":%d,"
                          + "\"blocks\":%d,\"mn\":%s,\"calls\":%s,\"strings\":%s,\"consts\":[%s]}%n",
                          f.getEntryPoint(), list(names), f.isThunk(), isImport(f), f.getBody().getNumAddresses(),
                          ninstr, blocks, json(mn.toString().trim()), list(calls), list(strings), String.join(",", consts));
                 ++n;
             }
+        } finally {
+            w.close();
         }
+        if (w.checkError()) throw new IOException("ExportFeatures: writing " + out + " failed");
+        if (monitor.isCancelled()) throw new IOException("ExportFeatures: cancelled, " + out + " left as it was");
+        Files.move(part.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING);
         println("ExportFeatures: " + n + " functions -> " + out);
     }
 }
