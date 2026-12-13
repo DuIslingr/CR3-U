@@ -7,9 +7,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <map>
 #include <set>
@@ -899,18 +901,66 @@ inline void write(const fs::path &p, const std::string &s) {
     if (f.fail())
         throw Error("Cannot write imported saves.");
 }
-inline std::string install(const Plan &plan, const std::string &destination) {
+// An import under way (tools/import_vita_save.py's name and record - "backup", "outputs" -): put in place
+// whole before the first save is replaced, removed once every one is. The native installer's also names
+// its stage ("stage") and each staged file's size and CRC-32 ("files"): a start that finds it finishes
+// the import from there (resume). Its folders are named as they lie beside it, in the profile folder
+inline constexpr const char kPending[] = ".vita-import-pending.json";
+inline uint32_t crc32Of(const std::string &s) {
+    uLong c = ::crc32(0L, Z_NULL, 0);
+    for (size_t at = 0; at < s.size(); at += 1u << 20) {
+        const size_t n = std::min<size_t>(s.size() - at, 1u << 20);
+        c = ::crc32(c, reinterpret_cast<const Bytef *>(s.data() + at), uInt(n));
+    }
+    return uint32_t(c);
+}
+inline std::string jsonString(const std::string &s) {
+    std::string o = "\"";
+    for (const char ch : s) {
+        const auto c = uint8_t(ch);
+        if (c == '"' || c == '\\')
+            o += '\\', o += ch;
+        else if (c < 0x20) {
+            char u[8];
+            std::snprintf(u, sizeof u, "\\u%04x", unsigned(c));
+            o += u;
+        } else
+            o += ch;
+    }
+    return o + '"';
+}
+inline std::string pendingRecord(const std::string &stage, const std::string &backup,
+                                 const std::map<std::string, std::string> &files) {
+    std::string outputs, sums;
+    for (const auto &[name, data] : files) {
+        outputs += (outputs.empty() ? "\n    " : ",\n    ") + jsonString(name);
+        sums += (sums.empty() ? "\n    " : ",\n    ") + jsonString(name) + ": {\"size\": " + std::to_string(data.size()) +
+                ", \"crc32\": " + std::to_string(crc32Of(data)) + "}";
+    }
+    return "{\n  \"backup\": " + (backup.empty() ? std::string("null") : jsonString(backup)) + ",\n  \"outputs\": [" +
+           outputs + "\n  ],\n  \"stage\": " + jsonString(stage) + ",\n  \"files\": {" + sums + "\n  }\n}\n";
+}
+// (one name in the profile folder: no folder above or below it)
+inline bool plainName(const std::string &name, const char *prefix = "") {
+    return !name.empty() && name != "." && name != ".." && name.compare(0, std::strlen(prefix), prefix) == 0 &&
+           name.find_first_of("/\\:") == std::string::npos && fs::u8path(name).filename().u8string() == name;
+}
+// `placed`: told after each file is put in place (how many so far) - a test's stop there
+inline std::string install(const Plan &plan, const std::string &destination,
+                           const std::function<void(size_t)> &placed = {}) {
     if (plan.files.empty())
         throw Error("No saves prepared.");
     const fs::path dest = fs::u8path(destination);
     fs::create_directories(dest);
-    const fs::path stage = dest / (".vita-import-" + unique()), backup = dest / ("vita-backup-" + unique());
+    const fs::path stage = dest / (".vita-import-" + unique()), backup = dest / ("vita-backup-" + unique()),
+                   pending = dest / kPending;
     fs::create_directory(stage);
     std::set<std::string> existing;
     std::vector<std::string> written;
+    bool marked = false;
     try {
         for (const auto &[name, data] : plan.files) {
-            if (fs::path(name).filename().u8string() != name)
+            if (!plainName(name) || name == kPending)
                 throw Error("Invalid output filename.");
             write(stage / fs::u8path(name), data);
             if (fs::exists(dest / fs::u8path(name)))
@@ -921,6 +971,13 @@ inline std::string install(const Plan &plan, const std::string &destination) {
             for (const auto &name : existing)
                 fs::copy_file(dest / fs::u8path(name), backup / fs::u8path(name));
         }
+        // (the marker, every file staged and backed up: written whole in the stage, then put in place - over
+        // one an earlier import left that its start couldn't finish: that one's backup and stage stay)
+        write(stage / kPending, pendingRecord(stage.filename().u8string(),
+                                              existing.empty() ? std::string() : backup.filename().u8string(),
+                                              plan.files));
+        fs::rename(stage / kPending, pending);
+        marked = true;
         for (const auto &[name, data] : plan.files) {
             (void)data;
             written.push_back(name);
@@ -928,8 +985,14 @@ inline std::string install(const Plan &plan, const std::string &destination) {
             if (existing.count(name))
                 fs::remove(target);
             fs::rename(stage / fs::u8path(name), target);
+            if (placed)
+                placed(written.size());
         }
-        fs::remove_all(stage);
+        // (every file in place: the import done whatever of this fails - a marker left is finished at the
+        // next start, its files all found in place)
+        std::error_code ignored;
+        fs::remove(pending, ignored);
+        fs::remove_all(stage, ignored);
         return existing.empty() ? std::string() : backup.u8string();
     } catch (...) {
         bool restored = true;
@@ -944,10 +1007,93 @@ inline std::string install(const Plan &plan, const std::string &destination) {
                 restored = false;
             }
         std::error_code ignored;
-        fs::remove_all(stage, ignored);
+        if (restored) { // (not all put back: the marker and the stage stay for the next start, the backup kept)
+            if (marked)
+                fs::remove(pending, ignored);
+            fs::remove_all(stage, ignored);
+        }
         if (!restored)
             throw Error("Import failed. Restore your previous saves from " + backup.u8string());
         throw;
     }
+}
+// What a start did with an import the app was stopped in (install's marker)
+struct Resumed {
+    enum Outcome { None, Finished, Failed } outcome = None;
+    std::string detail; // (Failed: why. Nothing unchecked was put in place; the marker, the stage and the backup stay)
+};
+// At the start, before the profile is read: an import cut short (its marker in `destination`) finished
+// from its stage - every staged file checked against the marker's size and CRC-32 first, those already
+// in place too, then the rest put in place and the marker and the stage removed. The backup is never
+// touched. One that can't be finished (the desktop tool's - no stage named -, a staged file missing or
+// not the one recorded) is left as it is
+inline Resumed resume(const std::string &destination) {
+    const fs::path dest = fs::u8path(destination), pending = dest / kPending;
+    std::error_code ec;
+    const fs::file_status marker = fs::symlink_status(pending, ec);
+    if (marker.type() == fs::file_type::not_found)
+        return {};
+    std::string backupName;
+    auto failed = [&](const std::string &why) {
+        if (backupName.empty())
+            return Resumed{Resumed::Failed, why};
+        return Resumed{Resumed::Failed, why + "; the previous saves are in " + (dest / fs::u8path(backupName)).u8string()};
+    };
+    if (ec || !fs::is_regular_file(marker))
+        return failed(pending.u8string() + " is not a file");
+    Json record;
+    try {
+        const Bytes text = read(pending);
+        record = JsonParser(std::string(text.begin(), text.end())).parse();
+    } catch (const std::exception &e) {
+        return failed(pending.u8string() + ": " + e.what());
+    }
+    if (record["backup"].kind == Json::String && plainName(record["backup"].s(), "vita-backup-"))
+        backupName = record["backup"].s();
+    const Json &files = record["files"];
+    if (record["stage"].kind != Json::String || !plainName(record["stage"].s(), ".vita-import-") ||
+        files.kind != Json::Object || files.object.empty())
+        return failed(pending.u8string() + " names no stage to finish from");
+    const fs::path stage = dest / fs::u8path(record["stage"].s());
+    std::vector<std::string> staged;
+    for (const auto &[name, want] : files.object) {
+        const int64_t size = want["size"].n(-1), sum = want["crc32"].n(-1);
+        if (!plainName(name) || name == kPending || size < 0 || sum < 0 || sum > int64_t(UINT32_MAX))
+            return failed(pending.u8string() + ": an invalid file record");
+        auto whole = [&](const fs::path &p) { // (a plain file, the size and the CRC-32 recorded)
+            std::error_code e;
+            if (!fs::is_regular_file(fs::symlink_status(p, e)) || e || fs::file_size(p, e) != uint64_t(size) || e)
+                return false;
+            try {
+                const Bytes b = read(p);
+                return b.size() == uint64_t(size) && crc32Of(std::string(b.begin(), b.end())) == uint32_t(sum);
+            } catch (const std::exception &) {
+                return false;
+            }
+        };
+        const fs::path from = stage / fs::u8path(name);
+        std::error_code e;
+        const bool inStage = fs::symlink_status(from, e).type() != fs::file_type::not_found;
+        if (inStage ? !whole(from) : !whole(dest / fs::u8path(name))) // (gone from the stage: put in place before)
+            return failed(name + ": the staged copy is missing or not the one recorded");
+        if (inStage)
+            staged.push_back(name);
+    }
+    for (const auto &name : staged) {
+        const fs::path target = dest / fs::u8path(name);
+        std::error_code e;
+        if (fs::symlink_status(target, e).type() != fs::file_type::not_found) // (none there: an error code too)
+            fs::remove(target, e);
+        else
+            e.clear();
+        if (!e)
+            fs::rename(stage / fs::u8path(name), target, e);
+        if (e) // (those put in place so far are the import's own, checked: the next start goes on)
+            return failed(name + ": " + e.message());
+    }
+    fs::remove(pending, ec);
+    fs::remove_all(stage, ec);
+    return {Resumed::Finished, std::to_string(files.object.size()) + " file(s), " + std::to_string(staged.size()) +
+                                   " put in place now, from " + stage.u8string()};
 }
 } // namespace vitaimport

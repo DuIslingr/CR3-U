@@ -1,5 +1,6 @@
 // Synthetic exports only. These tests need no game assets or display server.
 #include "platform/vita_import_ui.hpp"
+#include <cstdlib>
 #include <iostream>
 #ifdef CR_HAVE_LIBARCHIVE
 #include <archive.h>
@@ -133,7 +134,39 @@ int leftovers(const fs::path &d) {
     return n;
 }
 #endif
-int main() {
+// An import the app is stopped in: a child run of this test puts `stopAfter` of these in place, then
+// ends at once - no rollback, no cleanup -, as a process killed there would
+Plan interruptedPlan() {
+    Plan p;
+    p.slots = 3;
+    p.files = {{"save1.txt", "new 1"}, {"save2.txt", "new 2"}, {"save3.txt", "new 3"}, {"vita-slot1.json", "{\"new\":1}"}};
+    return p;
+}
+int interruptedChild(const std::string &dest, int stopAfter) {
+    install(interruptedPlan(), dest, [&](size_t placed) {
+        if (int(placed) == stopAfter)
+            std::_Exit(7);
+    });
+    return 0;
+}
+void installStopped(const char *self, const fs::path &dest, int stopAfter) {
+    std::string command = "\"" + std::string(self) + "\" --interrupted-install \"" + dest.u8string() + "\" " +
+                          std::to_string(stopAfter);
+#ifdef _WIN32
+    command = "\"" + command + "\""; // (cmd /c: the outer quotes its own)
+#endif
+    (void)std::system(command.c_str());
+}
+fs::path only(const fs::path &d, const std::string &prefix) {
+    fs::path found;
+    for (const auto &f : fs::directory_iterator(d))
+        if (f.is_directory() && f.path().filename().u8string().rfind(prefix, 0) == 0)
+            found = f.path();
+    return found;
+}
+int main(int argc, char **argv) {
+    if (argc == 4 && std::string(argv[1]) == "--interrupted-install")
+        return interruptedChild(argv[2], std::atoi(argv[3]));
     const fs::path root = fs::temp_directory_path() / ("vita-import-test-" + unique());
     try {
         fs::create_directories(root);
@@ -230,6 +263,59 @@ int main() {
         bad.files = {{"../outside", "invalid"}};
         rejects([&] { install(bad, dest.u8string()); });
         check(!fs::exists(root / "outside"), "Output path escaped profile");
+        // An import stopped after some files are in place (the app killed there): the next start finishes it
+        // from the stage, the previous saves kept in the backup. A staged file not the one the marker records
+        // is never put in place - nor anything else of it -, and the marker stays
+        for (int stopAfter : {1, 2, 4}) {
+            const fs::path cut = root / ("interrupted-" + std::to_string(stopAfter));
+            fs::create_directory(cut);
+            for (const char *name : {"save1.txt", "save2.txt", "save3.txt"})
+                write(cut / name, std::string("old ") + name);
+            installStopped(argv[0], cut, stopAfter);
+            check(fs::exists(cut / kPending), "An interrupted import left no marker");
+            const fs::path backup = only(cut, "vita-backup-"), stage = only(cut, ".vita-import-");
+            check(!backup.empty() && !stage.empty(), "An interrupted import's backup and stage");
+            check(content(cut / "save1.txt") == "new 1" && (stopAfter == 4 || content(cut / "save3.txt") == "old save3.txt"),
+                  "The interruption came after the files asked for");
+            const Resumed r = resume(cut.u8string());
+            check(r.outcome == Resumed::Finished, "The next start didn't finish an interrupted import");
+            for (const auto &[name, data] : interruptedPlan().files)
+                check(content(cut / name) == data, "A finished import's file not the imported one");
+            check(!fs::exists(cut / kPending) && !fs::exists(stage), "A finished import's marker or stage left");
+            for (const char *name : {"save1.txt", "save2.txt", "save3.txt"})
+                check(content(backup / name) == std::string("old ") + name, "A finished import's backup changed");
+            check(resume(cut.u8string()).outcome == Resumed::None, "A finished import resumed again");
+        }
+        {
+            const fs::path cut = root / "interrupted-bad-stage";
+            fs::create_directory(cut);
+            for (const char *name : {"save1.txt", "save2.txt", "save3.txt"})
+                write(cut / name, std::string("old ") + name);
+            installStopped(argv[0], cut, 1);
+            const fs::path backup = only(cut, "vita-backup-"), stage = only(cut, ".vita-import-");
+            check(!stage.empty(), "An interrupted import's stage");
+            write(stage / "save3.txt", "new"); // (cut short: a stage written partly)
+            check(resume(cut.u8string()).outcome == Resumed::Failed, "A partly staged file was taken");
+            check(content(cut / "save2.txt") == "old save2.txt" && content(cut / "save3.txt") == "old save3.txt" &&
+                      !fs::exists(cut / "vita-slot1.json"),
+                  "An unfinishable import put files in place");
+            check(fs::exists(cut / kPending) && content(backup / "save2.txt") == "old save2.txt",
+                  "An unfinishable import's marker or backup removed");
+            write(stage / "save3.txt", "old 3"); // (its size, other bytes)
+            check(resume(cut.u8string()).outcome == Resumed::Failed && content(cut / "save2.txt") == "old save2.txt",
+                  "A staged file of other bytes was taken");
+            fs::remove(stage / "save3.txt");
+            check(resume(cut.u8string()).outcome == Resumed::Failed, "A missing staged file was passed over");
+            // (the desktop tool's marker: no stage named - left alone)
+            const fs::path tool = root / "interrupted-tool";
+            fs::create_directory(tool);
+            write(tool / "save1.txt", "old");
+            write(tool / kPending, "{\"backup\": null, \"outputs\": [\"save1.txt\"]}\n");
+            check(resume(tool.u8string()).outcome == Resumed::Failed && fs::exists(tool / kPending) &&
+                      content(tool / "save1.txt") == "old",
+                  "The desktop tool's marker was acted on");
+        }
+        std::cout << "interrupted import: finished at the next start, refused from a bad stage passed\n";
         Bytes corrupt = read(root / "PCSG00497/SAVEDATA0001.bin");
         corrupt[100] ^= 1;
         write(root / "PCSG00497/SAVEDATA0001.bin", std::string(corrupt.begin(), corrupt.end()));

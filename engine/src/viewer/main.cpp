@@ -1682,6 +1682,13 @@ int main(int argc, char** argv) {
         }
     }
 #endif
+    { // an import of Vita saves the app was stopped in (Options' Import, Android's picker): finished from its
+      // stage before any save is read - or, if it can't be, left as it is (its backup holds the previous saves)
+        const vitaimport::Resumed r = vitaimport::resume(std::filesystem::path(Viewer::savePath()).parent_path().u8string());
+        if (r.outcome == vitaimport::Resumed::Finished) SDL_Log("vita import: an interrupted import finished: %s", r.detail.c_str());
+        else if (r.outcome == vitaimport::Resumed::Failed)
+            SDL_Log("vita import: an interrupted import can't be finished, nothing changed and its marker kept: %s", r.detail.c_str());
+    }
     if (resW || resH) {
         if (resW < 320 || resH < 180 || resW > kMaxResW || resH > kMaxResH)
             return std::fprintf(stderr, "--resolution: 320x180 up to %dx%d\n", kMaxResW, kMaxResH), 2;
