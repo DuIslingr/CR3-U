@@ -369,7 +369,7 @@ int Cr3OfflineDb::earnItemPrize(GameState& s, int item, int count, bool toPresen
     if (item <= 0 || count <= 0) return kDbBad;
     // (CrxGameData::AddItem: 99 of one at most - none added past that; SendPresent the lot)
     int& held = s.cr3Items[item];
-    if (count <= 99 - held) { // (not held + count: a table's count near INT_MAX overflowed it)
+    if (int64_t(count) <= 99 - int64_t(held)) { // (not held + count: a table's count near INT_MAX overflowed it; 64-bit: a save's holding near INT_MIN too)
         held += count;
         return kDbOk;
     }
@@ -796,7 +796,7 @@ int Cr3OfflineDb::getDailyItem(GameState& s, int id) {
             if (masterId <= 0 || count <= 0) return finish(kDbBad);
             int& held = s.cr3Items[masterId];
             if (held >= 99) return finish(kDbFull);
-            held = count < 99 - held ? held + count : 99; // (not held + count: it could overflow)
+            held = int64_t(count) < 99 - int64_t(held) ? held + count : 99; // (not held + count: it could overflow; 64-bit: a save's holding near INT_MIN too)
             s.setFlag(flag, true);
             return finish(kDbOk);
         }

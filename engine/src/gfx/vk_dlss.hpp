@@ -41,6 +41,9 @@ public:
     std::string problem() const { return problem_; }
     // Records the upscale (creating DLSS for these sizes / this ratio first when needed)
     bool evaluate(VkCommandBuffer cmd, const DlssInputs& in);
+    // These sizes are the ones DLSS last couldn't start at: evaluate gives the plain scaling for them
+    // (the frame not jittered then)
+    bool failedAt(int renderW, int renderH, int outW, int outH) const;
 
 private:
     VkDevice device_ = VK_NULL_HANDLE;

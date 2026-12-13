@@ -79,7 +79,9 @@ void CharacterController::stepForwardAndStrafe(const Vec3& walkMove) {
     for (int iter = 10; fraction > 0.01f && iter-- > 0;) {
         CollisionWorld::Hit hit;
         const Vec3 sweepDirNegative = sub(current_, target_); // (hits facing the move only)
-        if (world_.sweep(current_, target_, radius, sweepDirNegative, 0.0f, hit)) {
+        // (a first contact at the move's very end, fraction 1, no hit here: the whole move made - as
+        // Bullet's sweep, which reports only fractions under 1, never stopping short of it)
+        if (world_.sweep(current_, target_, radius, sweepDirNegative, 0.0f, hit) && hit.fraction < 1.0f) {
             fraction -= hit.fraction;
             updateTargetPositionBasedOnCollision(hit.normal);
             const Vec3 d = sub(target_, current_);

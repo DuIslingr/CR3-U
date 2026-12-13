@@ -64,7 +64,7 @@ struct GameState {
         int kills = 0, maxDamage = 0, vsMatches = 0, genesObtained = 0, merges = 0, fusions = 0;
     } cr3Records;
     int cr3GeneUid = 0; // (the last gene uid given)
-    int geneUid(Cr3Gene& g) { return g.uid > 0 ? g.uid : (g.uid = ++cr3GeneUid); }
+    int geneUid(Cr3Gene& g); // (its uid; one given it - the counter's next - if it has none)
     // a character's gene (its index in cr3Genes; -1 none) and a gene's wearer (0 none)
     int wornGene(int ch) {
         const auto it = cr3GeneOf.find(ch);

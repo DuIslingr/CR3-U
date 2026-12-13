@@ -241,7 +241,7 @@ void Fsr4::shutdown() {
 bool Fsr4::evaluate(VkCommandBuffer cmd, const Fsr4Inputs& in) {
     if (!problem_.empty() || !fn_) return false;
     if (!context_ || ctxRenderW_ != in.renderW || ctxRenderH_ != in.renderH || ctxOutW_ != in.outW || ctxOutH_ != in.outH) {
-        if (failedW_ == in.renderW && failedH_ == in.renderH && failedOutW_ == in.outW && failedOutH_ == in.outH) return false; // (tried: not each frame)
+        if (failedAt(in.renderW, in.renderH, in.outW, in.outH)) return false; // (tried: not each frame)
         if (context_) {
             vkDeviceWaitIdle(device_);
             destroyContext();

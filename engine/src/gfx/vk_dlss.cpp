@@ -198,6 +198,11 @@ void Dlss::shutdown() {
     device_ = VK_NULL_HANDLE;
 }
 
+bool Dlss::failedAt(int renderW, int renderH, int outW, int outH) const {
+    const int q = int(quality(float(outW) / float(std::max(renderW, 1))));
+    return failedW_ == renderW && failedH_ == renderH && failedOutW_ == outW && failedOutH_ == outH && failedQuality_ == q;
+}
+
 bool Dlss::evaluate(VkCommandBuffer cmd, const DlssInputs& in) {
     if (!problem_.empty() || !params_) return false;
     NVSDK_NGX_Parameter* params = static_cast<NVSDK_NGX_Parameter*>(params_);
@@ -206,8 +211,7 @@ bool Dlss::evaluate(VkCommandBuffer cmd, const DlssInputs& in) {
     if (!feature_ || featureW_ != in.renderW || featureH_ != in.renderH || featureOutW_ != in.outW ||
         featureOutH_ != in.outH || featureQuality_ != q) {
         // (a size it couldn't start at: that frame and the next at it go without, another size tried again)
-        if (failedW_ == in.renderW && failedH_ == in.renderH && failedOutW_ == in.outW && failedOutH_ == in.outH && failedQuality_ == q)
-            return false;
+        if (failedAt(in.renderW, in.renderH, in.outW, in.outH)) return false;
         if (feature_) {
             vkDeviceWaitIdle(device_);
             NVSDK_NGX_VULKAN_ReleaseFeature(static_cast<NVSDK_NGX_Handle*>(feature_));
@@ -281,6 +285,7 @@ void Dlss::deviceRequirements(VkInstance, VkPhysicalDevice gpu, std::vector<cons
 bool Dlss::init(VkInstance, VkPhysicalDevice, VkDevice) { return false; }
 void Dlss::shutdown() {}
 bool Dlss::evaluate(VkCommandBuffer, const DlssInputs&) { return false; }
+bool Dlss::failedAt(int, int, int, int) const { return false; }
 
 #endif
 

@@ -558,6 +558,21 @@ void bindGameState(ScriptVM& vm, GameState& state) {
 
 namespace cr3 {
 
+int GameState::geneUid(Cr3Gene& g) {
+    if (g.uid > 0) return g.uid;
+    if (cr3GeneUid < INT_MAX) return g.uid = ++cr3GeneUid;
+    // (the counter at its end - a damaged save's uid of INT_MAX: the lowest one nothing holds, no
+    // gene, present or wearer's, never ++ past INT_MAX)
+    std::set<int> used;
+    for (const Cr3Gene& h : cr3Genes) used.insert(h.uid);
+    for (const Cr3Present& p : cr3Presents)
+        if (p.gene) used.insert(p.geneData.uid);
+    for (const auto& [ch, uid] : cr3GeneOf) used.insert(uid);
+    int uid = 1;
+    while (used.count(uid)) ++uid;
+    return g.uid = uid;
+}
+
 bool GameState::makeNewGamePlus(GameState& out, std::string* error) const {
     if (!canNewGamePlus()) {
         if (error) *error = "Complete the main story before starting New Game Plus.";

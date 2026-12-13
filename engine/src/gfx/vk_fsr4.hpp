@@ -58,6 +58,11 @@ public:
     std::string version() const { return version_; } // "4.1.2" (what AMD's SDK picked)
     // Records the upscale (its context made for these sizes first when needed)
     bool evaluate(VkCommandBuffer cmd, const Fsr4Inputs& in);
+    // These sizes are the ones a context last couldn't be made at: evaluate gives the plain scaling
+    // for them (the frame not jittered then)
+    bool failedAt(int renderW, int renderH, int outW, int outH) const {
+        return failedW_ == renderW && failedH_ == renderH && failedOutW_ == outW && failedOutH_ == outH;
+    }
 
 private:
     bool createContext(int renderW, int renderH, int outW, int outH);
