@@ -620,10 +620,15 @@ bool Cr3BattleRules::hits(const Cr3Fighter& s, const Cr3Fighter& t, const Cr3Com
     // 122 - Lock On's, while enabled - always hits; else speed table + monster +13, + attacker
     // skill kind 81 (0x009aff20), - target status kind 82 (0x009b1c08), - target skill kind 82 (0x009affd0),
     // x attacker status kind 48 multipliers)
-    for (int req : c.requiredEffects) {
-        const bool has = (req == 1 && t.dead()) || std::any_of(t.effects.begin(), t.effects.end(), [req](const auto& e) { return e.first == req; });
-        if (!has) return false;
-    }
+    // (its loop misses only when the last listed is not held and is in another group - StatusEffect col 1 - than
+    // the last one held: one of a group is enough. The releases' lists of more than one - 1756, 1760, 1844: 32 or
+    // 43 - are one group, 12, whose slot holds one of them, so every one of them was required here and never
+    // held: these commands always missed. One of them is enough, as targetable()'s HasProhibitedTarget.)
+    if (!c.requiredEffects.empty() &&
+        std::none_of(c.requiredEffects.begin(), c.requiredEffects.end(), [&t](int req) {
+            return (req == 1 && t.dead()) || std::any_of(t.effects.begin(), t.effects.end(), [req](const auto& e) { return e.first == req; });
+        }))
+        return false;
     if (hasKind(t, 123)) return false;
     if ((c.flags & 4) || hasKind(s, 122)) return true;
     const float ratio = float(speedOf(s)) / float(speedOf(t));
@@ -1559,25 +1564,6 @@ std::vector<Cr3Action> Cr3BattleRules::resolveOrder(std::vector<std::array<int, 
         coopNow_ = coopScale_[std::min(a.partners.size() + 1, coopScale_.size() - 1)];
         const int actualHpCost = hpCost(s, c);
         int mpReleased = 0;
-        if (s.unlimitedMp) {
-            a.mpCost = 0;
-        } else if (c.damage == 22) { // (calculateMpRelease: spends all remaining MP)
-            mpReleased = s.mp;
-            if (cheatMp && s.player) a.mpCost = 0; // (Options' Infinite MP: the release's power, none spent)
-            else a.mpCost = s.mp, s.mp = 0;
-        } else {
-            a.mpCost = std::min(mpCost(s, c), s.mp);
-            s.mp -= a.mpCost;
-        }
-        s.hp = std::max(s.hp - actualHpCost, 1);
-        if (s.player) partyMp += a.mpCost;
-        for (int pi : a.partners) {
-            Cr3Fighter& p = fighters[size_t(pi)];
-            const int m = c.damage == 22 ? (cheatMp && p.player ? 0 : p.mp) : std::min(mpCost(p, c), p.mp);
-            p.mp -= m;
-            p.hp = std::max(p.hp - hpCost(p, c), 1);
-            if (p.player) partyMp += m;
-        }
         const bool ally = c.ally();
         bool anyCrit = false, anyDown = false;
         std::vector<int> targets;
@@ -1628,6 +1614,27 @@ std::vector<Cr3Action> Cr3BattleRules::resolveOrder(std::vector<std::array<int, 
         if (targets.empty()) {
             if (outcome() != 0) break;
             continue;
+        }
+        // (its costs - BtlCommandManager::playCommand 0x7dc940: ConsumeCostToCalculation only where HaveTarget, else
+        // ResetCost -: none for one left without a target, a second revival on the one already back)
+        if (s.unlimitedMp) {
+            a.mpCost = 0;
+        } else if (c.damage == 22) { // (calculateMpRelease: spends all remaining MP)
+            mpReleased = s.mp;
+            if (cheatMp && s.player) a.mpCost = 0; // (Options' Infinite MP: the release's power, none spent)
+            else a.mpCost = s.mp, s.mp = 0;
+        } else {
+            a.mpCost = std::min(mpCost(s, c), s.mp);
+            s.mp -= a.mpCost;
+        }
+        s.hp = std::max(s.hp - actualHpCost, 1);
+        if (s.player) partyMp += a.mpCost;
+        for (int pi : a.partners) {
+            Cr3Fighter& p = fighters[size_t(pi)];
+            const int m = c.damage == 22 ? (cheatMp && p.player ? 0 : p.mp) : std::min(mpCost(p, c), p.mp);
+            p.mp -= m;
+            p.hp = std::max(p.hp - hpCost(p, c), 1);
+            if (p.player) partyMp += m;
         }
         std::vector<int> downed; // (its targets downed: their commands wait - delayCommandByDown)
         for (int chosen : targets) {
@@ -1849,7 +1856,11 @@ std::vector<Cr3Action> Cr3BattleRules::resolveOrder(std::vector<std::array<int, 
                 a.reinforced.fighter = ti;
                 a.reinforced.success = int(random() * 256.0f) < c.effectChance;
                 const int species = c.extraConstants.empty() ? s.id : c.extraConstants[0];
-                if (Cr3Fighter nf; a.reinforced.success && monsterFighter(species, t.level, nf)) {
+                // (its Monster row's Model row too - Cr3Battle::replaceMonster's -: without it the slot can't be shown,
+                // a fighter no one sees. CR3-U: "no one came" then, the fallen left as it was)
+                MbeFile::Row mr, mm;
+                const bool shown = tables_ && tables_->monster.find("Monster", species, "ii", mr) && tables_->model.find("Model", mr.i(1), "i", mm);
+                if (Cr3Fighter nf; a.reinforced.success && shown && monsterFighter(species, t.level, nf)) {
                     banked.push_back(t);
                     nf.unit = t.unit;
                     t = nf;
@@ -1982,8 +1993,9 @@ std::vector<Cr3Action> Cr3BattleRules::resolveOrder(std::vector<std::array<int, 
         a.target = a.targets[0].target, a.hits = a.targets[0].hits, a.hpAfter = a.targets[0].hpAfter, a.killed = a.targets[0].killed;
         // (the command's end - playCommand's order: its trigger 10, every unit's trigger 11, the actor's end timing 9, every
         // unit's end timing 10; the break points - AddBreakPointToCalculation - after them there, before them here)
+        std::vector<int> fired10; // (the trigger 10 skills that fired: their commands below)
         if (ownCommand) {
-            (void)triggerSkills(src, 10, c.elementC4, false, cmd); // (its commands: the trigger 10 skills' below)
+            (void)triggerSkills(src, 10, c.elementC4, false, cmd, 0, -1, nullptr, &fired10);
             queueEffectCommands(src, triggerEffects(src, 10, c.elementC4), -1);
         }
         afterAnyCommand(c.elementC4, src);
@@ -2032,8 +2044,10 @@ std::vector<Cr3Action> Cr3BattleRules::resolveOrder(std::vector<std::array<int, 
         // command: its skills whose condition holds - 19 that command the constant, or none -, the
         // effects of its side's advantage: kind 97 interrupts with its command, 126 too (with no
         // target: AddNoTargetInterruptCommand), 100 follows - the final battle's 473: 128, then 129)
+        // (only the skills the trigger above fired - their uses left, their chance rolled: a one-use skill's command
+        // once, none after a failed roll)
         if (tables_ && !s.dead() && !fromSkill)
-            for (int id : s.skills) {
+            for (int id : fired10) {
                 MbeFile::Row r;
                 if (!tables_->skill.find("Skill", id, kSkill, r) || r.i(7) != 10) continue;
                 if (r.i(8) != 0 && !(r.i(8) == 19 && r.i(9) == cmd)) continue;
@@ -2356,9 +2370,13 @@ std::vector<std::array<int, 3>> Cr3BattleRules::autoChoices(bool player) {
             gate);
     }
     // (BtlCommandManager::Add each pick; an actor left without one guards)
+    // (an everyone command's candidate holds the first unit of its list - turn() would take it as the side the menu's
+    // change-side button chose, and hit that side alone: every side, as the monsters' picks above)
     for (int a : actors) {
         const auto it = picks.find(a);
-        out.push_back(it == picks.end() ? std::array<int, 3>{a, -1, -1} : std::array<int, 3>{a, it->second.command, it->second.target});
+        Cr3Command c;
+        const bool everyone = it != picks.end() && command(it->second.command, c) && c.target == 5;
+        out.push_back(it == picks.end() ? std::array<int, 3>{a, -1, -1} : std::array<int, 3>{a, it->second.command, everyone ? -1 : it->second.target});
     }
     for (int a : direct) {
         const int cmd = attackCommandOf(a);
@@ -2457,7 +2475,7 @@ bool Cr3BattleRules::conditionHolds(const Cr3Fighter& f, int cond, int c, int at
 }
 
 std::vector<std::pair<int, int>> Cr3BattleRules::triggerSkills(int fi, int trigger, int attackKind, bool downed, int cmd, int total, int other,
-                                                               const Cr3TriggerHit* hit) {
+                                                               const Cr3TriggerHit* hit, std::vector<int>* fired) {
     std::vector<std::pair<int, int>> added;
     if (!tables_ || fi < 0 || size_t(fi) >= fighters.size() || trigger < 0) return added;
     const std::vector<int> skills = fighters[size_t(fi)].skills; // (a copy: a given effect may not touch it, but be safe)
@@ -2479,6 +2497,7 @@ std::vector<std::pair<int, int>> Cr3BattleRules::triggerSkills(int fi, int trigg
             for (int& u : uses)
                 if (u > 0) --u;
             f.skillsOn.insert(id);
+            if (fired) fired->push_back(id);
             for (const auto& [kind, value] : skillEffects(id, adv))
                 if ((kind >= 97 && kind <= 101) || kind == 126) added.emplace_back(kind, value);
         }
@@ -2645,12 +2664,15 @@ std::vector<Cr3Action> Cr3BattleRules::assistAfterTurn() {
     int target = -1, cost = 0;
     const int cmd = pickAssist(&target, &cost);
     if (cmd < 0) return {};
-    cheer = std::max(cheer - cost, 0); // (the points spent; CrxGameActivities::UseAssist: a log alone)
     // (calculateAssist 0x7dbbf4 -> calculateCommands: the turn's last chunk's finisher - addLastAttack - before it)
     std::vector<std::array<int, 4>> order{std::array<int, 4>{-1, cmd, target, 5}};
     std::vector<Cr3Action> out = resolveOrder(std::move(order), 0);
+    bool assisted = false;
     for (Cr3Action& a : out)
-        if (a.source < 0 && a.command == cmd) a.assist = true;
+        if (a.source < 0 && a.command == cmd) a.assist = assisted = true;
+    // (the points spent - CrxGameActivities::UseAssist: a log alone. The game spends them before calculateCommands,
+    // even on a pick that hits no one - a low player no command can target: CR3-U only for an assist that came)
+    if (assisted) cheer = std::max(cheer - cost, 0);
     return out;
 }
 
