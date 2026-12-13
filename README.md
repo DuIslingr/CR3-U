@@ -55,8 +55,8 @@ engine behind *Chaos Rings II* (Media.Vision's MVGL, with compiled Squirrel scri
 | The story | The title, the prologue and the first chapter play through to the first real dungeon: towns and dungeons, random encounters, battles, the camp, the gene lab, shops, quests, saving, movies and every voice. Much of the later story hasn't been tested yet. |
 | Still missing | The battles' particle effects, some spells' staging and a few menus' rarer screens. |
 | Online features | Work offline, as the Vita's own rules for them do. CR3-U never contacts Square Enix's servers. |
-| Downloads | [The latest release](https://github.com/DuIslingr/CR3-U/releases/latest) (v0.7.4) has builds for every system above, and the game is listed on RecompLauncher. |
-| New, lightly tested | The portable `user/` folder and RecompLauncher support (since v0.7.4). |
+| Downloads | [The latest release](https://github.com/DuIslingr/CR3-U/releases/latest) (v0.7.5) has builds for every system above, and the game is listed on RecompLauncher. |
+| New, lightly tested | The portable `user/` folder and RecompLauncher support (since v0.7.5). |
 
 Details, part by part: [docs/STATUS.md](docs/STATUS.md). Reports from every system are welcome in
 [Issues](https://github.com/DuIslingr/CR3-U/issues).

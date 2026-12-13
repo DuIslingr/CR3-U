@@ -1,55 +1,43 @@
-# CR3-U v0.7.4
+# CR3-U v0.7.5
 
-Fixes from players' reports, SDL 3.5 on every platform, Steam Deck fixes and a cleaner text outline.
-Since [v0.7.3](https://github.com/DuIslingr/CR3-U/releases/tag/v0.7.3); everything in its notes still
-applies.
+RecompLauncher support, a portable install by default, a command-line flag for every setting, and
+safer setup. Since [v0.7.4](https://github.com/DuIslingr/CR3-U/releases/tag/v0.7.4); everything in its
+notes still applies.
 
 ## New
 
-- **Text Outline** (Options > Graphics): *Fixed* draws the text's black outline once, antialiased, with
-  no darker spots where the original's eight offset copies overlap; *Original* keeps those copies.
-  Fixed is the default.
-- **Quit on desktop:** a *Quit Game* row at the bottom of Options' Sound tab and a Quit button on the
-  title screen, both asking first. Escape on the title now asks instead of quitting at once.
-- **F11 / Alt+Enter** switches fullscreen for this session only; the Display mode chosen in Options is
-  what the next start uses.
+- **RecompLauncher:** CR3-U is listed on [RecompLauncher](https://recomplauncher.com/game/cr3-u).
+  Its Easy Setup prepares your copy of the game, and its settings page has the port's settings.
+  Started from it, the port keeps your copy, saves, settings and log in the launcher's data folder.
+  Every download carries `recomplauncher.json` at its top, as does the AppImage.
+- **Portable by default:** saves, `settings.ini` and the log go in `user/` beside the program (Windows'
+  ZIP and the Linux `.tar.gz`), so the game's folder holds everything. The AppImage, the macOS app, a
+  folder you can't write to, and phones use the per-user folder as before. The first portable start
+  copies an earlier install's saves and settings from the per-user folder and leaves the originals
+  where they were. `--portable`, `--per-user` and `--user-dir <folder>` choose where they go.
+- **Command line:** `--help` (or `-h`) lists the flags. New flags: `--fullscreen`, `--borderless`,
+  `--windowed`, `--width` and `--height`, and `--set <key>=<value>` for any `settings.ini` setting.
+  A `--set` value lasts for that run only and isn't saved into your settings.
+- **`--prepare`** (for launchers) sets up a copy of the game with no window. It exits with 0 when set
+  up, 1 when it failed, 2 for bad arguments and 3 when cancelled. A copy set up earlier is kept until
+  the new one reads, and is put back if the setup fails or is cut short.
 
 ## Fixed
 
-- **Fast-forward in story scenes:** the fast-forward button now stays up for the whole scene, between
-  lines too, instead of only while a line was being typed. Hold it to rush the text and the scene.
-  Before, it showed with each new line and was gone before it could be used.
-- **Round buttons:** the round button at the end of Yes / No and other menu buttons (the title's file
-  question, the camp, shops, battle) now takes taps; before, only the text beside it did.
-- **The opening's ship:** a black patch no longer cuts into the sky above the ship.
-- **Battle sounds:** choosing a command, skill, item or target plays the menu's confirm sound, not an
-  effect's blast.
-- **The camp:** the player no longer walks on behind the camp or the field's other menus.
-- **Looping motions:** a scene's looping motion that runs past the end of its animation now holds
-  the last pose until the loop starts again, as in the original, instead of jumping to the first.
-- **The Black Jacket:** once the hero wears it, his sister notices and the stairs let him down; before,
-  the house's upper floor couldn't be left.
-- **Menus' art with Sharp filtering:** only the 3D world is sharpened now; the menus, windows and HD
-  interface art stay smooth.
-- **Steam Deck (Gaming Mode):** the window is named *Chaos Rings III*; the first start's setup fills the
-  screen and can be answered with the gamepad; no "Triangle: Pause" line over scenes.
-- **Desktop:** the window no longer flashes at the wrong size when it opens; the port's own button
-  labels shrink to fit longer translations.
-- **Controllers:** SDL 3.5 on every platform (it was Windows only), for pads 3.4 doesn't find (the
-  Flydigi Vader 4 Pro among them).
-- **Building for Android** no longer fails with `-lliblzma` after CMake re-runs
-  ([#8](https://github.com/DuIslingr/CR3-U/issues/8)).
-- **Phones:** the log (`cr3view.log`) now records the keyboard, the screen's size and the app going to
-  the background and back, to help with reports like
-  [#9](https://github.com/DuIslingr/CR3-U/issues/9).
+- **A broken or fake `.ipa`, `.apks` or archive** no longer crashes the setup.
+- **The setup's cleanup** never follows a symbolic link out of the game's folder. Before, it could
+  delete the files the link pointed to.
+- **`--prepare` with an iOS folder** finds the `.app` inside it. On Linux and macOS it searched
+  without end.
+- **The Frame Rate setting's help** now says the game runs at 30 a second, not 20.
+- **`--help`** lists every cheat.
+- **The README** is shorter and easier to follow. The feature list is in `docs/FEATURES.md`, and the
+  build and test notes are in `docs/DEVELOPMENT.md`.
 
 ### Thanks
 
-- [metastigma](https://github.com/metastigma) for the Text Outline and the smooth menus under Sharp,
-  from their fork.
-- [alextosaga-png](https://github.com/alextosaga-png) for the Android build report
-  ([#8](https://github.com/DuIslingr/CR3-U/issues/8)), and the players who reported the camp, the
-  jacket, the battle sound, the round buttons, the ship and the fast-forward button.
+- [Xarishark](https://github.com/Xarishark) for RecompLauncher support
+  ([#13](https://github.com/DuIslingr/CR3-U/pull/13)).
 
 ## Downloads
 
@@ -70,7 +58,8 @@ applies.
 
 - **Windows:** if SmartScreen warns about an unsigned program, choose *More info*, *Run anyway*.
 - **macOS:** right-click `cr3view.app` and choose *Open* (it isn't signed).
-- **Linux:** unpack the `.tar.gz` anywhere you can write and run `cr3view` (or `chmod +x` the AppImage and run it).
+- **Linux:** unpack the `.tar.gz` anywhere you can write and run `cr3view`; your saves go in `user/` beside
+  it. Or `chmod +x` the AppImage and run it.
 - **Android:** install the APK and start it; the setup asks for your game files. Or copy them over
   USB into `Android/data/local.preservation.chaosrings3/files/`, in an `ios/`, `android/` or `vita/`
   folder. An Android copy needs its asset packs: give the whole `.apks`, not the `base.apk` alone.
@@ -87,7 +76,7 @@ The README's "What you need" section lists which releases of the game work and w
 - **Android, updating:** installs over v0.4.0 and later.
 - **No game data is included.** You need your own copy; the port reads it at run time. The Vita
   decryption uses console keys the Vita scene published years ago (`THIRD_PARTY.md`).
-- **Tested on:** Linux (played), Windows (under Wine), Android (the emulator), iOS on an iPhone Duo
+- **Tested on:** Linux (played), Windows (under Wine), Android (the emulator and a Pixel 9), iOS on an iPhone Duo
   (the companion ports' builds). The macOS build is made by CI but hasn't been run on real hardware.
   Reports are welcome.
 - **DLSS** isn't in these builds (NVIDIA's library can't ship with GPL code); you can build it
