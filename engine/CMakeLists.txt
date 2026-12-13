@@ -429,6 +429,7 @@ set(VIEWER_SOURCES
     src/viewer/viewer_camp.cpp
     src/viewer/audio.cpp
     src/viewer/setup.cpp
+    src/platform/vita_import_archive.cpp
     src/gfx/gl.cpp
     src/gfx/gl_device.cpp
     src/gfx/vk_device.cpp)
@@ -570,7 +571,11 @@ endif()
 # In-process save importer tests, with synthetic exports and no game assets.
 if(NOT ANDROID AND NOT IOS)
     enable_testing()
-    add_executable(vita-import-tests tools/vita_import_test.cpp)
+    add_executable(vita-import-tests tools/vita_import_test.cpp src/platform/vita_import_archive.cpp)
+    if(LibArchive_FOUND) # (an export's archive: Android's import, here its unpacking checked)
+        target_link_libraries(vita-import-tests PRIVATE LibArchive::LibArchive)
+        target_compile_definitions(vita-import-tests PRIVATE CR_HAVE_LIBARCHIVE=1)
+    endif()
     add_executable(battle-target-tests tools/battle_target_test.cpp)
     target_link_libraries(battle-target-tests PRIVATE cr3core SDL3::SDL3)
     add_test(NAME battle-target-side COMMAND battle-target-tests)

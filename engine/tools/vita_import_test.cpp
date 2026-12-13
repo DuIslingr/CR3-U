@@ -1,6 +1,10 @@
 // Synthetic exports only. These tests need no game assets or display server.
 #include "platform/vita_import_ui.hpp"
 #include <iostream>
+#ifdef CR_HAVE_LIBARCHIVE
+#include <archive.h>
+#include <archive_entry.h>
+#endif
 
 using namespace vitaimport;
 void check(bool good, const char *message) {
@@ -61,6 +65,45 @@ Bytes encoded(const std::string &json, bool compressed) {
     out.insert(out.end(), body.begin(), body.end());
     return out;
 }
+#ifdef CR_HAVE_LIBARCHIVE
+// an export's archive as a phone's user would pack it: zip or 7z, its entries' names as given (a link's
+// data its target)
+struct Packed {
+    std::string name, data;
+    bool link = false;
+};
+void pack(const fs::path &p, const std::vector<Packed> &entries, bool sevenZip = false) {
+    archive *a = archive_write_new();
+    check(a && (sevenZip ? archive_write_set_format_7zip(a) : archive_write_set_format_zip(a)) == ARCHIVE_OK, "archive format");
+    check(archive_write_open_filename(a, p.u8string().c_str()) == ARCHIVE_OK, "archive open");
+    for (const auto &en : entries) {
+        archive_entry *e = archive_entry_new();
+        archive_entry_set_pathname(e, en.name.c_str());
+        archive_entry_set_perm(e, 0644);
+        if (en.link) {
+            archive_entry_set_filetype(e, AE_IFLNK);
+            archive_entry_set_symlink(e, en.data.c_str());
+            archive_entry_set_size(e, 0);
+        } else {
+            archive_entry_set_filetype(e, AE_IFREG);
+            archive_entry_set_size(e, la_int64_t(en.data.size()));
+        }
+        check(archive_write_header(a, e) == ARCHIVE_OK, "archive entry");
+        if (!en.link && !en.data.empty())
+            check(archive_write_data(a, en.data.data(), en.data.size()) == la_ssize_t(en.data.size()), "archive data");
+        archive_entry_free(e);
+    }
+    check(archive_write_close(a) == ARCHIVE_OK, "archive close");
+    archive_write_free(a);
+}
+// an archive import's folders left under the profile's
+int leftovers(const fs::path &d) {
+    int n = 0;
+    for (const auto &f : fs::directory_iterator(d))
+        n += f.path().filename().u8string().rfind(".vita-import-archive-", 0) == 0;
+    return n;
+}
+#endif
 int main() {
     const fs::path root = fs::temp_directory_path() / ("vita-import-test-" + unique());
     try {
@@ -187,6 +230,60 @@ int main() {
         rejects([&] { JsonParser(big).parse(); });
         rejects([&] { inflate("corrupt"); });
         check(read(root / "PCSG00457/SAVEDATA0031.bin") == third, "Source save changed");
+#ifdef CR_HAVE_LIBARCHIVE
+        { // Android's import: the export's folder packed as an archive
+            const std::string save(third.begin(), third.end());
+            const fs::path zipped = root / "export.zip", sevened = root / "export.7z", unpacked = root / "unpacked";
+            pack(zipped, {{"../x/SAVEDATA0031.bin", "escaped"},
+                          {"/abs/SAVEDATA0033.bin", "absolute"},
+                          {"PCSG00457/notes.txt", "not a save"},
+                          {"PCSG00457/SAVEDATA0031.bin.bak", "not a save"},
+                          {"PCSG00457/SAVEDATA0032.bin", "/etc/passwd", true},
+                          {"PCSG00457/SAVEDATA0031.bin", save}});
+            fs::create_directory(unpacked);
+            const auto names = unpackSaves(zipped.u8string(), unpacked.u8string());
+            check(names == std::vector<std::string>{"SAVEDATA0031.bin"}, "Only the archive's saves unpacked");
+            int files = 0;
+            for (const auto &f : fs::directory_iterator(unpacked))
+                files += f.path().filename() == "SAVEDATA0031.bin" ? 1 : 100;
+            check(files == 1 && read(unpacked / "SAVEDATA0031.bin") == third, "Unpacked save flat and whole");
+            check(!fs::exists(root / "x") && !fs::exists(root / "SAVEDATA0031.bin"), "Archive entry escaped its folder");
+            pack(sevened, {{"SAVEDATA0031.bin", save}}, true);
+            fs::remove_all(unpacked);
+            fs::create_directory(unpacked);
+            check(unpackSaves(sevened.u8string(), unpacked.u8string()).size() == 1 && read(unpacked / "SAVEDATA0031.bin") == third,
+                  "A 7z export's save");
+
+            const fs::path profile = root / "archive-profile";
+            fs::create_directories(profile / ".vita-import-archive-stale");
+            const Plan fromArchive = prepareArchive(zipped.u8string(), profile.u8string(), "cr3");
+            check(fromArchive.slots == 1 && fromArchive.files.at("save1.txt").find("area d0502") != std::string::npos,
+                  "Archive import prepared");
+            check(leftovers(profile) == 0, "Archive import folder left behind");
+            Session ui;
+            ui.game = "cr3";
+            ui.scratch = profile.u8string();
+            ui.prepareArchivePick(sevened.u8string());
+            check(ui.state == Session::Confirm && ui.plan.slots == 1, "Archive import confirmation");
+            ui.cancel();
+            const fs::path none = root / "none.zip", broken = root / "broken.zip", twice = root / "twice.zip", large = root / "large.zip";
+            pack(none, {{"PCSG00457/notes.txt", "not a save"}});
+            ui.prepareArchivePick(none.u8string());
+            check(ui.state == Session::Result && ui.message.find("No gameplay saves") != std::string::npos, "Archive without saves");
+            write(broken, "not an archive");
+            ui.prepareArchivePick(broken.u8string());
+            check(ui.state == Session::Result && ui.message.find("The archive can't be read") != std::string::npos, "Broken archive");
+            ui.prepareArchivePick((root / "missing.zip").u8string());
+            check(ui.state == Session::Result && !ui.succeeded, "Missing archive");
+            check(leftovers(profile) == 0, "Failed archive import folder left behind");
+            pack(twice, {{"a/SAVEDATA0031.bin", save}, {"b/SAVEDATA0031.bin", save}});
+            rejects([&] { prepareArchive(twice.u8string(), profile.u8string(), "cr3"); });
+            pack(large, {{"SAVEDATA0031.bin", std::string(9u << 20, '\0')}});
+            rejects([&] { prepareArchive(large.u8string(), profile.u8string(), "cr3"); });
+            check(leftovers(profile) == 0, "Refused archive import folder left behind");
+            std::cout << "archive: saves only, flat, 7z, prepared, folder removed, refusals passed\n";
+        }
+#endif
         fs::remove_all(root);
         std::cout << "Native Vita import checks passed\n";
         return 0;

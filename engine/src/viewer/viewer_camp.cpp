@@ -5101,7 +5101,7 @@ void Viewer::chooseCampOptions(int id) {
         return;
     }
     if (id == 1300) {
-        if (campOptions.from == 1) saveImport.begin("cr3", SDL_GetKeyboardFocus());
+        if (campOptions.from == 1) saveImport.begin("cr3", SDL_GetKeyboardFocus(), std::filesystem::path(savePath()).parent_path().u8string());
         return;
     }
 

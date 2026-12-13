@@ -422,7 +422,8 @@ The full steps, limits and the add-on manifest: [docs/HD_ASSETS.md](docs/HD_ASSE
   upgrades, equipment, items, money, collections, names and records. Story flags, quests, VS progress and recruitment
   start over. The original save is kept.
 - **Vita saves:** on the title, open **Options > Other > Vita Saves > Import** and pick the folder of your decrypted Vita
-  saves. Existing saves are backed up first. Details: [docs/VITA_SAVES.md](docs/VITA_SAVES.md).
+  saves. On Android, which can't pick folders, pick a `.zip`, `.7z` or `.rar` of that folder instead. Existing saves are
+  backed up first. Details: [docs/VITA_SAVES.md](docs/VITA_SAVES.md).
 
 ## Where things are stored
 
