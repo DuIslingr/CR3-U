@@ -4712,9 +4712,15 @@ void Viewer::vsEnter() {
 
 void Viewer::vsAutoSave(const char* from) {
     vsAutoSaveAt = uiClock;
-    // (the sync the offline game's save, as the field's DBSystem::Sync is: written at the field's next idle
-    // moment - the Sp Shop's purchases, the lab's and the camp's changes not left to a later sync)
+    // (the sync the offline game's save, as the field's DBSystem::Sync is - the Sp Shop's purchases, the lab's and the
+    // camp's changes not left to a later sync)
     cr3SavePending = cr3SavePending || cr3Playing;
+    // (SyncProperty: the offline save written now - the VS top is no field idle, and the player may quit from here. This
+    // is only reached on the way back to the VS top, never mid-tournament, so the field's own save is the one written. A
+    // failed write stays pending with its 5 s retry, and the field's idle moment after VS takes it over)
+    if (cr3SavePending && areaMode && !eventMode && !battleMode && !cr3BattleMode && !cr3BattleRequest.active &&
+        !(areaEvents && areaEvents->running()) && uiClock >= cr3SaveRetryAt)
+        writeCr3Save();
     SDL_Log("vs: back from %s - SyncProperty, the autosave icon for 2 s", from);
 }
 
