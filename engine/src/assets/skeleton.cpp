@@ -17,8 +17,12 @@ bool fail(std::string* error, const char* what) {
 
 uint16_t rd16(const std::vector<uint8_t>& d, size_t at) { uint16_t v = 0; if (at + 2 <= d.size()) std::memcpy(&v, &d[at], 2); return v; }
 int32_t rd32(const std::vector<uint8_t>& d, size_t at) { int32_t v = 0; if (at + 4 <= d.size()) std::memcpy(&v, &d[at], 4); return v; }
-// a self-relative offset (0: none)
-size_t relative(const std::vector<uint8_t>& d, size_t at) { const int32_t o = rd32(d, at); return o ? size_t(int64_t(at) + o) : 0; }
+// a self-relative offset (0: none - one before the file's start or past its end too, not wrapped round)
+size_t relative(const std::vector<uint8_t>& d, size_t at) {
+    const int32_t o = rd32(d, at);
+    const int64_t to = int64_t(at) + o;
+    return o && to > 0 && uint64_t(to) <= d.size() ? size_t(to) : 0;
+}
 
 // 6 bytes: the smallest three of a unit quaternion, 15 bits each, the dropped one's index in the low 2
 void quat48(const uint8_t* b, float* q) {
@@ -226,14 +230,14 @@ bool Animation::parseHeader(const std::vector<uint8_t>& d, bool wide, std::strin
         return fail(error, "animation frame sets outside the file");
     for (unsigned k = 0; k < sets; ++k) {
         Set s;
-        s.at = size_t(rd32(d, dma + 8 * k + 4));
+        s.at = size_t(uint32_t(rd32(d, dma + 8 * k + 4))); // (unsigned: a "negative" one not sign-extended past 2^63)
         s.start = rd16(d, info + 4 * k);
         s.count = rd16(d, info + 4 * k + 2);
         sets_.push_back(s);
     }
     for (size_t k = 0; k < sets_.size(); ++k) {
         const Layout L = layout(k);
-        if (sets_[k].at + 16 > d.size() || L.next > d.size() + 16) return fail(error, "animation frame set outside the file");
+        if (sets_[k].at > d.size() || d.size() - sets_[k].at < 16 || L.next > d.size() + 16) return fail(error, "animation frame set outside the file");
     }
     return true;
 }
@@ -259,7 +263,10 @@ Animation::Layout Animation::layout(size_t k) const {
 
 void Animation::evaluate(float frame, std::vector<JointTransform>& pose, std::vector<float>* user) const {
     if (pose.size() < size_t(joints_)) pose.resize(size_t(joints_));
-    auto vec3 = [&](size_t at, float* o) { if (at + 12 <= d_.size()) std::memcpy(o, &d_[at], 12); };
+    auto vec3 = [&](size_t at, float* o) { return at + 12 <= d_.size() && (std::memcpy(o, &d_[at], 12), true); };
+    // (a table's joint the pose has no room for - the tables' u16s past the header's joint count: left
+    // out, never written past the pose; its keys still counted, the channels after it read in order)
+    const auto joint = [&](uint16_t j) { return j < pose.size() ? &pose[j] : nullptr; };
     auto f32 = [&](size_t at, float& o) { if (at + 4 <= d_.size()) std::memcpy(&o, &d_[at], 4); };
     auto userAt = [&](uint16_t c) -> float* {
         if (!user) return nullptr;
@@ -269,9 +276,11 @@ void Animation::evaluate(float frame, std::vector<JointTransform>& pose, std::ve
     for (size_t i = 0; i < tables_[3].size(); ++i)
         if (float* o = userAt(tables_[3][i])) f32(constU_ + 4 * i, *o);
     for (size_t i = 0; i < tables_[0].size(); ++i)
-        if (constR_ + 6 * i + 6 <= d_.size()) quat48(&d_[constR_ + 6 * i], pose[tables_[0][i]].rotation);
-    for (size_t i = 0; i < tables_[1].size(); ++i) vec3(constT_ + 12 * i, pose[tables_[1][i]].translation);
-    for (size_t i = 0; i < tables_[2].size(); ++i) vec3(constS_ + 12 * i, pose[tables_[2][i]].scale);
+        if (JointTransform* j = joint(tables_[0][i]); j && constR_ + 6 * i + 6 <= d_.size()) quat48(&d_[constR_ + 6 * i], j->rotation);
+    for (size_t i = 0; i < tables_[1].size(); ++i)
+        if (JointTransform* j = joint(tables_[1][i])) vec3(constT_ + 12 * i, j->translation);
+    for (size_t i = 0; i < tables_[2].size(); ++i)
+        if (JointTransform* j = joint(tables_[2][i])) vec3(constS_ + 12 * i, j->scale);
     if (sets_.empty() || !(counts_[4] || counts_[5] || counts_[6] || (user && counts_[7]))) return;
     frame = std::clamp(frame, 0.0f, float(std::max(frames_ - 1, 0)));
     size_t k = 0;
@@ -309,7 +318,11 @@ void Animation::evaluate(float frame, std::vector<JointTransform>& pose, std::ve
         size_t a, b;
         const float t = bracket(ch, L.initR + 6 * c, kR, 6, N.initR + 6 * c, keys, a, b);
         float q0[4], q1[4];
-        if (a + 6 > d_.size() || b + 6 > d_.size()) continue;
+        JointTransform* to = joint(tables_[4][c]);
+        if (!to || a + 6 > d_.size() || b + 6 > d_.size()) {
+            kR += 6 * size_t(keys);
+            continue;
+        }
         quat48(&d_[a], q0);
         quat48(&d_[b], q1);
         float dot = q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3];
@@ -323,7 +336,7 @@ void Animation::evaluate(float frame, std::vector<JointTransform>& pose, std::ve
             w0 = std::sin((1 - t) * th) / s;
             w1 = std::sin(t * th) / s;
         }
-        float* out = pose[tables_[4][c]].rotation;
+        float* out = to->rotation;
         for (int e = 0; e < 4; ++e) out[e] = w0 * q0[e] + w1 * q1[e];
         kR += 6 * size_t(keys);
     }
@@ -333,10 +346,11 @@ void Animation::evaluate(float frame, std::vector<JointTransform>& pose, std::ve
             size_t a, b;
             const float t = bracket(ch, init + 12 * c, key, 12, nextInit + 12 * c, keys, a, b);
             float v0[3], v1[3];
-            vec3(a, v0);
-            vec3(b, v1);
-            float* out = scale ? pose[tables_[table][c]].scale : pose[tables_[table][c]].translation;
-            for (int e = 0; e < 3; ++e) out[e] = v0[e] + t * (v1[e] - v0[e]);
+            JointTransform* to = joint(tables_[table][c]);
+            if (to && vec3(a, v0) && vec3(b, v1)) { // (both keys in the file: else the pose's left as it was)
+                float* out = scale ? to->scale : to->translation;
+                for (int e = 0; e < 3; ++e) out[e] = v0[e] + t * (v1[e] - v0[e]);
+            }
             key += 12 * size_t(keys);
         }
     };
