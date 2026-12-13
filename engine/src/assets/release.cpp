@@ -78,15 +78,16 @@ std::string resolveArchive(const std::string& path) { return path; } // (Databas
 // alone, or a dot file, are none; nor the Prequel Trilogy's PCSG00457/ without CR3 in it - the other
 // ports' copies, CR1-U's, CRO-U's, CR2-U's, where the game folder is shared: an AppImage's, /Applications - nor what a
 // trilogy setup leaves beside it: PCSG00457.lock, the four ports' setup lock, never removed; a carry's PCSG00457.carried
-// list; a staged PCSG00457.part, a promote's PCSG00457.old - any port's, none a copy)
+// list; a staged PCSG00457.part - any port's, none a copy; a promote's PCSG00457.old as PCSG00457)
 static bool holdsCopy(const std::string& dir) {
     std::error_code ec;
     for (const fs::directory_entry& e : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
         std::string n = e.path().filename().string();
         std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return char(std::tolower(c)); });
         std::error_code fe;
-        if (n == "pcsg00457" && e.is_directory(fe) && !fs::exists(e.path() / "CR3", fe) && !fs::exists(e.path() / "CR3.self", fe)) continue;
-        if (n == "pcsg00457.lock" || n == "pcsg00457.carried" || n == "pcsg00457.part" || n == "pcsg00457.old") continue;
+        // (a promote's PCSG00457.old - cut short, PCSG00457 itself gone - read as PCSG00457: a copy where CR3's in it, put back by the next setup)
+        if ((n == "pcsg00457" || n == "pcsg00457.old") && e.is_directory(fe) && !fs::exists(e.path() / "CR3", fe) && !fs::exists(e.path() / "CR3.self", fe)) continue;
+        if (n == "pcsg00457.lock" || n == "pcsg00457.carried" || n == "pcsg00457.part") continue;
         if (n != "readme.txt" && !n.empty() && n[0] != '.') return true;
     }
     return false;

@@ -1093,6 +1093,12 @@ static int vitaSharedSelfTest() {
           "the shared lock, a carry list, a .part or a .old beside it isn't CR3's copy either");
     fs::remove(fs::u8path(v + "PCSG00457.carried"), ec), fs::remove_all(fs::u8path(v + "PCSG00457.part"), ec);
     fs::remove_all(fs::u8path(v + "PCSG00457.old"), ec);
+    // (a promote's .old holding CR3's - PCSG00457 itself gone -: CR3's copy, as PCSG00457 would be)
+    fs::rename(fs::u8path(noSlashPath(t)), fs::u8path(v + "PCSG00457.old"), ec);
+    put(v + "PCSG00457.old/CR3/staged.txt");
+    check(cr3::defaultArchive(std::vector<std::string>{game}) == game + "vita", "a lone .old holding CR3's is CR3's copy");
+    fs::remove_all(fs::u8path(v + "PCSG00457.old/CR3"), ec);
+    fs::rename(fs::u8path(v + "PCSG00457.old"), fs::u8path(noSlashPath(t)), ec);
     // an older run's whole vita/ aside: the other games' parts in it back, CR3's dropped
     put(game + "vita.old/PCSG00457/CR2/marker.txt"), put(game + "vita.old/PCSG00457/CR3/old.txt");
     check(cr3::vitaDropOld(g, game) && has(t + "CR2/marker.txt") && !has(t + "CR3"), "an older whole vita.old: the others back");
