@@ -114,7 +114,14 @@ bool parsePhys(const std::vector<uint8_t>& f, PhysScene& out, std::string* error
     for (uint32_t k = 0; k < shapes; ++k) {
         const size_t at = wide ? size_t(u64(shapeAt + 8 * size_t(k))) : u32(shapeAt + 4 * size_t(k));
         PhysShape s;
-        s.kind = PhysShape::Kind(u32(at));
+        // (the kind checked as a number first: PhysShape::Kind holds no other value. Each kind's record
+        // whole in the file - LoadScene's: 64-bit, the u32 kind then a pad, its fields from +8 and its
+        // surface a u16 - name, then group - after them; 32-bit from +4, the surface a u32 at the end)
+        const uint32_t kind = has(at, 4) ? u32(at) : 0xffffffffu;
+        if (kind > PhysShape::Mesh) return fail(error, "PHYS shape of an unknown kind");
+        s.kind = PhysShape::Kind(kind);
+        const size_t record = s.kind == PhysShape::Box ? (wide ? 0x18 : 0x14) : s.kind == PhysShape::Sphere ? (wide ? 0x10 : 0xc) : (wide ? 0x40 : 0x30);
+        if (!has(at, record)) return fail(error, "PHYS shape outside the file");
         if (wide && s.kind == PhysShape::Mesh) {
             const uint32_t nv = u32(at + 8), nt = u32(at + 0xc);
             const size_t io = size_t(u64(at + 0x28)), vo = size_t(u64(at + 0x30)), so = size_t(u64(at + 0x38));
@@ -130,12 +137,12 @@ bool parsePhys(const std::vector<uint8_t>& f, PhysScene& out, std::string* error
             out.shapes.push_back(std::move(s));
             continue;
         }
-        if (s.kind == PhysShape::Box) {
-            for (int c = 0; c < 3; ++c) s.halfExtents[size_t(c)] = f32(at + 4 + 4 * size_t(c));
-            s.surfaces.push_back(u32(at + 0x10));
+        if (s.kind == PhysShape::Box) { // (d1312c's camhit box: 27.0 x 17.1 x 11.0 at +8 in the Android release)
+            for (int c = 0; c < 3; ++c) s.halfExtents[size_t(c)] = f32(at + (wide ? 8 : 4) + 4 * size_t(c));
+            s.surfaces.push_back(wide ? u16(at + 0x14) : u32(at + 0x10));
         } else if (s.kind == PhysShape::Sphere) {
-            s.radius = f32(at + 4);
-            s.surfaces.push_back(u32(at + 8));
+            s.radius = f32(at + (wide ? 8 : 4));
+            s.surfaces.push_back(wide ? u16(at + 0xc) : u32(at + 8));
         } else if (s.kind == PhysShape::Mesh) {
             const uint32_t nv = u32(at + 4), nt = u32(at + 8);
             const size_t io = u32(at + 0x24), vo = u32(at + 0x28), so = u32(at + 0x2c);
@@ -239,7 +246,7 @@ bool CollisionWorld::sweep(const Vec3& from, const Vec3& to, float r, const Vec3
         float d0 = dot(sub(from, t.a), n);
         if (d0 < 0) n = mul(n, -1), d0 = -d0;
         const float d1 = dot(sub(to, t.a), n);
-        if (d1 < r && d0 > d1) {
+        if (d1 <= r && d0 > d1) { // (a contact at the move's very end, tf 1, a hit too)
             const float tf = (d0 - r) / (d0 - d1);
             if (tf >= 0 && tf <= 1) {
                 const Vec3 p = sub(add(from, mul(d, tf)), mul(n, r));

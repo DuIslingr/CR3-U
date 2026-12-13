@@ -52,23 +52,29 @@ bool fail(std::string* error, const std::string& what) {
     return false;
 }
 
+// (`bad`: why the figure was refused when it's there but its names aren't readable)
 bool readFigure(const MvglArchive& a, const std::string& name, Geom& g, Skeleton& s, std::vector<Mat34>& world,
-                std::vector<std::string>& names) {
+                std::vector<std::string>& names, std::string& bad) {
     std::vector<uint8_t> d;
     if (!a.read(name + ".geom", d) || !parseGeom(d, g) || !a.read(name + ".skel", d) || !parseSkeleton(d, s)) return false;
     world = s.world(s.basePose);
-    // <figure>.name: u32 joints, u32 materials, then an offset per name (each runs to the next)
-    if (a.read(name + ".name", d) && d.size() >= 8) {
-        uint32_t n[2];
-        std::memcpy(n, d.data(), 8);
-        const size_t count = size_t(n[0]) + n[1];
-        if (8 + 4 * count <= d.size())
-            for (size_t k = 0; k < n[0]; ++k) {
-                uint32_t from, to = uint32_t(d.size());
-                std::memcpy(&from, &d[8 + 4 * k], 4);
-                if (k + 1 < count) std::memcpy(&to, &d[8 + 4 * (k + 1)], 4);
-                if (from <= to && to <= d.size()) names.emplace_back(reinterpret_cast<const char*>(&d[from]), to - from);
-            }
+    // <figure>.name: u32 joints, u32 materials, then an offset per name (each runs to the next). Every
+    // name after the table and in order - so a name for each joint, the gimmicks' names[j] with
+    // world[j], and no more copied than the file holds (every release's .name is so)
+    if (a.read(name + ".name", d)) {
+        uint32_t n[2] = {0, 0};
+        if (d.size() >= 8) std::memcpy(n, d.data(), 8);
+        const size_t count = size_t(n[0]) + n[1], table = 8 + 4 * count;
+        if (d.size() < 8 || table > d.size()) return bad = name + ".name: its table outside the file", false;
+        std::vector<std::string> read;
+        for (size_t k = 0; k < n[0]; ++k) {
+            uint32_t from, to = uint32_t(d.size());
+            std::memcpy(&from, d.data() + 8 + 4 * k, 4);
+            if (k + 1 < count) std::memcpy(&to, d.data() + 8 + 4 * (k + 1), 4);
+            if (from < table || from > to || to > d.size()) return bad = name + ".name: a name out of place", false;
+            read.emplace_back(reinterpret_cast<const char*>(d.data() + from), to - from);
+        }
+        names.insert(names.end(), read.begin(), read.end());
     }
     return true;
 }
@@ -102,10 +108,13 @@ bool FieldMap::load(const MvglArchive& a, const MapInfo& info, std::string* erro
     *this = FieldMap();
     info_ = info;
     std::vector<std::string> pNames;
-    if (!readFigure(a, info.name + "c", c_, cSkel_, cWorld_, names_)) return fail(error, info.name + "c: not in the archive");
-    if (readFigure(a, info.name + "p", p_, pSkel_, pWorld_, pNames)) {
+    std::string bad;
+    if (!readFigure(a, info.name + "c", c_, cSkel_, cWorld_, names_, bad)) return fail(error, bad.empty() ? info.name + "c: not in the archive" : bad);
+    if (readFigure(a, info.name + "p", p_, pSkel_, pWorld_, pNames, bad)) {
         names_.insert(names_.end(), pNames.begin(), pNames.end());
         gimmicks_ = readGimmicks(pSkel_, pNames);
+    } else if (!bad.empty()) {
+        return fail(error, bad); // (there, but not readable: not an area without gimmicks)
     }
     auto image = [&](const std::string& n) { return a.contains("images\\" + n + ".img") ? n : std::string(); };
     if (!info.noBackground) bg_ = image(info.layer("bg"));
