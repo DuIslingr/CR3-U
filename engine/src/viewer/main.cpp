@@ -1052,9 +1052,10 @@ static int vitaSharedSelfTest() {
 #else
     const std::string once = "3;" + dump;
 #endif
-    // (read once a run: the second setup's - after a lone .old - too; then an Android pick of two base.apk, and Quit)
+    // (read once a run: the second setup's - after a lone .old - too; the one an unreadable carried list stops, then Quit;
+    // then an Android pick of two base.apk, and Quit)
     const std::string pick1 = (root / "pick1" / "base.apk").u8string(), pick2 = (root / "pick2" / "base.apk").u8string();
-    const std::string answers = once + ";" + once + ";2;" + pick1 + "|" + pick2 + ";0";
+    const std::string answers = once + ";" + once + ";" + once + ";0;2;" + pick1 + "|" + pick2 + ";0";
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "CRU_SETUP_ANSWERS", answers.c_str(), true);
     cr3::SetupResult out;
     check(cr3::runSetup(g, game, "", out), "the Vita setup from the dump");
@@ -1151,6 +1152,19 @@ static int vitaSharedSelfTest() {
         check(cr3::vitaDropOld(g, game) && has(t + "CR2/marker.txt") && !has(game + "vita.old"), "dropped once CR2 is back");
     }
 #endif
+    // a carried list there that can't be read (a folder in its place here): what was carried unknown - the .part and the
+    // list kept, not dropped; the next setup stops before them (no list still means nothing was carried)
+    fs::create_directories(fs::u8path(v + "PCSG00457.carried"), ec), fs::create_directories(fs::u8path(v + "PCSG00457.part"), ec);
+    fs::rename(fs::u8path(t + "CR1"), fs::u8path(v + "PCSG00457.part/CR1"), ec);
+    put(t + "CR3/kept.txt"); // (CR3's copy there: not replaced by a setup that stops)
+    check(!cr3::vitaUncarry(g, game) && has(v + "PCSG00457.part/CR1/marker.txt") && has(v + "PCSG00457.carried"),
+          "an unreadable list: the .part kept");
+    check(!cr3::runSetup(g, game, "", out) && has(v + "PCSG00457.part/CR1/marker.txt") && has(v + "PCSG00457.carried") &&
+              has(t + "CR3/kept.txt"),
+          "an unreadable list: the next setup stops before it");
+    fs::remove_all(fs::u8path(v + "PCSG00457.carried"), ec), put(v + "PCSG00457.carried", "CR1\n");
+    check(cr3::vitaUncarry(g, game) && has(t + "CR1/marker.txt") && !has(v + "PCSG00457.carried"), "a readable list again: recovered");
+    fs::remove_all(fs::u8path(v + "PCSG00457.part"), ec); // (the start's sweep's part)
     // an Android pick of two files of one name (base.apk from two folders), neither the game: the APK there before kept
     g.androidOk = [](const std::string& a) { return fs::exists(fs::u8path(a + "synthetic-good.txt")); };
     put(game + "android/base.apk", "original"), put(pick1, "pick1"), put(pick2, "pick2");

@@ -1475,11 +1475,23 @@ bool putCarriedBack(const std::string& part, const std::string& done, const std:
     if (anyPort) {
         std::vector<std::string> named; // (the list's; none: nothing was carried - the .part is the staged copy alone,
         // maybe cut short mid-copy: never put in place)
-        if (SDL_IOStream* f = SDL_IOFromFile(list.c_str(), "rb")) {
-            char buf[512];
-            const size_t n = SDL_ReadIO(f, buf, sizeof buf - 1);
-            SDL_CloseIO(f);
-            std::string text(buf, n), line;
+        if (present(list)) {
+            // (a list there that can't be read - not a file, or its read fails -: what was carried unknown, so nothing is
+            // put back or dropped - the .part and the list kept, the next setup stopped before them)
+            SDL_PathInfo info{};
+            SDL_IOStream* f = SDL_GetPathInfo(list.c_str(), &info) && info.type == SDL_PATHTYPE_FILE ? SDL_IOFromFile(list.c_str(), "rb") : nullptr;
+            std::string text, line;
+            bool read = f != nullptr;
+            if (f) {
+                char buf[512];
+                for (size_t n; (n = SDL_ReadIO(f, buf, sizeof buf)) > 0;) text.append(buf, n);
+                read = SDL_GetIOStatus(f) != SDL_IO_STATUS_ERROR;
+                SDL_CloseIO(f);
+            }
+            if (!read) {
+                SDL_Log("setup: %s can't be read - %s kept as it is", list.c_str(), part.c_str());
+                return false;
+            }
             for (char c : text + "\n")
                 if (c == '\n' || c == '\r') {
                     for (const char* game : kGames)

@@ -121,7 +121,8 @@ std::string findVitaGame(const std::string& picked, const SetupGame& game);
 //                (false, vita.old/ kept, where one of them can't go back)
 //   vitaUncarry  a lone PCSG00457.old (a run cut short between its promote's renames) back in its place, then the other
 //                games' parts a trilogy setup carried into vita/PCSG00457.part/ (a run cut short) put back into
-//                PCSG00457/ before that is swept (false: not all - the .part is then kept)
+//                PCSG00457/ before that is swept (false: not all, or its PCSG00457.carried there but unreadable - the
+//                .part is then kept; no list: nothing was carried)
 bool vitaAside(const SetupGame& game, const std::string& folder);
 void vitaClear(const SetupGame& game, const std::string& folder);
 bool vitaRestore(const SetupGame& game, const std::string& folder);
