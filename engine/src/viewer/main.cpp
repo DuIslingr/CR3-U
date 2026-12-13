@@ -49,14 +49,9 @@
 #include "viewer/viewer.hpp"
 #include <SDL3/SDL_main.h>
 #include <csignal> // (--prepare's cancel: exit code 3)
-#include <fcntl.h> // (--prepare's lock file)
-#if defined(_WIN32)
-#include <io.h>
-#include <share.h>
-#include <sys/stat.h>
-#else
-#include <sys/file.h>
-#include <unistd.h>
+#include <memory>
+#if !defined(_WIN32)
+#include <unistd.h> // (geteuid: the vita-shared test)
 #endif
 
 using namespace cr3_viewer;
@@ -1015,6 +1010,16 @@ static cr3::SetupGame cr3SetupGame() {
     return setup;
 }
 
+// A start's dropped-file install in game folder `place` (ios/, android/, vita/, translation/ copied into by hand): that
+// folder's setup lock (cr3-prepare.lock, as --prepare takes it) taken first, only where `kind` is there to look in - no
+// lock file made beside every program. None (not there, or a setup running there now: its folders no leftovers): skipped
+static std::unique_ptr<cr3::FileLock> droppedLock(const std::string& place, const char* kind) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(std::filesystem::u8path(place + kind), ec)) return nullptr;
+    auto lock = std::make_unique<cr3::FileLock>(place + "cr3-prepare.lock", true);
+    return lock->held ? std::move(lock) : nullptr;
+}
+
 // --selftest-vita-shared: the Prequel Trilogy's vita/PCSG00457/ shared with the other ports (one game folder: an AppImage's,
 // /Applications) - a CR3 Vita setup, and --prepare's copy aside, put back and dropped, keep CR1-U's, CRO-U's and CR2-U's
 // folders and programs there. Synthetic files alone, in a temp folder; CRU_SETUP_ANSWERS answers the setup (no windows)
@@ -1053,9 +1058,9 @@ static int vitaSharedSelfTest() {
     const std::string once = "3;" + dump;
 #endif
     // (read once a run: the second setup's - after a lone .old - too; the one an unreadable carried list stops, then Quit;
-    // then an Android pick of two base.apk, and Quit)
+    // the one the shared folder's lock stops, then Quit; then an Android pick of two base.apk, and Quit)
     const std::string pick1 = (root / "pick1" / "base.apk").u8string(), pick2 = (root / "pick2" / "base.apk").u8string();
-    const std::string answers = once + ";" + once + ";" + once + ";0;2;" + pick1 + "|" + pick2 + ";0";
+    const std::string answers = once + ";" + once + ";" + once + ";0;" + once + ";0;2;" + pick1 + "|" + pick2 + ";0";
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "CRU_SETUP_ANSWERS", answers.c_str(), true);
     cr3::SetupResult out;
     check(cr3::runSetup(g, game, "", out), "the Vita setup from the dump");
@@ -1163,8 +1168,33 @@ static int vitaSharedSelfTest() {
               has(t + "CR3/kept.txt"),
           "an unreadable list: the next setup stops before it");
     fs::remove_all(fs::u8path(v + "PCSG00457.carried"), ec), put(v + "PCSG00457.carried", "CR1\n");
-    check(cr3::vitaUncarry(g, game) && has(t + "CR1/marker.txt") && !has(v + "PCSG00457.carried"), "a readable list again: recovered");
+    // another port's setup or recovery in the shared folder now (vita/PCSG00457.lock held): its .part no leftover - kept,
+    // and no setup here; recovered once the lock is free (the file kept: the four ports take the same one)
+    {
+        const cr3::FileLock busy(v + "PCSG00457.lock");
+        check(busy.held, "the shared folder's lock taken");
+        const cr3::FileLock again(v + "PCSG00457.lock");
+        check(!again.held && again.busy, "the shared folder's lock: busy while held");
+        check(!cr3::vitaUncarry(g, game) && has(v + "PCSG00457.part/CR1/marker.txt") && has(v + "PCSG00457.carried"),
+              "a running setup's .part left to it");
+        check(!cr3::runSetup(g, game, "", out) && has(v + "PCSG00457.part/CR1/marker.txt") && has(t + "CR3/kept.txt"),
+              "no setup while another port's runs");
+    }
+    check(cr3::vitaUncarry(g, game) && has(t + "CR1/marker.txt") && !has(v + "PCSG00457.carried"), "once it is done, recovered");
+    check(has(v + "PCSG00457.lock"), "the shared lock file kept");
+    {
+        const cr3::FileLock none((root / "no-such-folder" / "x.lock").u8string());
+        check(!none.held && !none.busy, "a lock file that can't be made: not taken, not busy");
+    }
     fs::remove_all(fs::u8path(v + "PCSG00457.part"), ec); // (the start's sweep's part)
+    // a start's dropped-file installs: the game folder's setup lock first - none made where the drop folder isn't there; a
+    // folder a setup holds skipped
+    check(!droppedLock(game, "translation") && !has(game + "cr3-prepare.lock"), "no drop folder: no lock taken or made");
+    {
+        const cr3::FileLock setupRunning(game + "cr3-prepare.lock", true);
+        check(setupRunning.held && !droppedLock(game, "vita"), "a folder a setup holds: its dropped installs skipped");
+    }
+    check(droppedLock(game, "vita") != nullptr, "a folder no setup holds: its dropped installs run");
     // an Android pick of two files of one name (base.apk from two folders), neither the game: the APK there before kept
     g.androidOk = [](const std::string& a) { return fs::exists(fs::u8path(a + "synthetic-good.txt")); };
     put(game + "android/base.apk", "original"), put(pick1, "pick1"), put(pick2, "pick2");
@@ -1282,17 +1312,9 @@ static int prepareGame(int argc, char** argv) {
     startUiText(places);
     std::error_code ec;
     fs::create_directories(fs::u8path(folder), ec);
-    { // (one run at a time: held by the system while this runs - deleted with it on Windows -, let go however it ends)
-        const std::string lock = folder + "cr3-prepare.lock";
-        int fd = -1;
-#if defined(_WIN32)
-        if (_wsopen_s(&fd, fs::u8path(lock).c_str(), _O_RDWR | _O_CREAT | _O_TEMPORARY, _SH_DENYRW, _S_IREAD | _S_IWRITE) != 0) fd = -1;
-#else
-        fd = open(lock.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-        if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) close(fd), fd = -1;
-#endif
-        if (fd < 0) return failWith("Another setup of the game is running, or its folder can't be written: " + folder);
-    }
+    // (one run at a time: held by the system while this runs - deleted with it on Windows -, let go however it ends)
+    const cr3::FileLock lock(folder + "cr3-prepare.lock", true);
+    if (!lock.held) return failWith("Another setup of the game is running, or its folder can't be written: " + folder);
     const cr3::SetupGame setup = cr3SetupGame();
     { // (what a run cut short left: half-copied <name>.part folders and files, an archive's vita/.unpack/, the picks' .picked/ -
       // the trilogy's other games' parts a Vita setup carried into its PCSG00457.part/ put back first, kept with it if they can't be)
@@ -1407,12 +1429,15 @@ static int prepareGame(int argc, char** argv) {
     cr3::SetupResult got;
     // (the copy given set up - not another the game folder or the profile folder holds, which inPlace() would find too)
     const bool setUp = cr3::runSetup(setup, folder, profileFolder(), got);
-    for (const std::string& place : places) { // (as a start does: a dump put in place decrypted, an .ipa unpacked)
+    // (as a start does: a dump put in place decrypted, an .ipa unpacked - this run holds its own folder's lock already, the
+    // others' are taken as a start takes them)
+    const auto placeLock = [&](const std::string& place, const char* kind) { return place == folder ? nullptr : droppedLock(place, kind); };
+    for (const std::string& place : places) {
         cr3::SetupResult dropped;
-        if (cr3::installDroppedVita(setup, place, dropped, true)) break;
+        if (auto l = placeLock(place, "vita"); (l || place == folder) && cr3::installDroppedVita(setup, place, dropped, true)) break;
     }
     for (const std::string& place : places)
-        if (cr3::installDroppedIpa(setup, place, true)) break;
+        if (auto l = placeLock(place, "ios"); (l || place == folder) && cr3::installDroppedIpa(setup, place, true)) break;
     if (!setUp || !inPlace()) {
         const bool back = !marked || putBack(true); // (the copy set up before back as it was)
         const std::string why = told.empty() ? "Your copy couldn't be set up: the log above says why." : told;
@@ -1732,12 +1757,13 @@ int main(int argc, char** argv) {
     std::vector<std::string> searched; // (where a copy was looked for: the message if none)
     if (data.empty()) { // (CR3_DATA, else a copy in a game folder: vita/, android/, ios/ ...)
         searched = dataPlaces();
+        // (each in a game folder whose setup lock it takes first - one a setup holds now skipped: droppedLock)
         for (const std::string& place : searched) { // (a Vita dump copied into vita/ - a phone's way -, its files encrypted: decrypted into place)
             cr3::SetupResult got;
-            if (cr3::installDroppedVita(cr3SetupGame(), place, got, !capture.empty())) break;
+            if (auto lock = droppedLock(place, "vita"); lock && cr3::installDroppedVita(cr3SetupGame(), place, got, !capture.empty())) break;
         }
         for (const std::string& place : searched) // (an .ipa copied into ios/ by hand - an iPhone's in the Files app -: its .app unpacked there, as the setup would)
-            if (cr3::installDroppedIpa(cr3SetupGame(), place, !capture.empty())) break;
+            if (auto lock = droppedLock(place, "ios"); lock && cr3::installDroppedIpa(cr3SetupGame(), place, !capture.empty())) break;
         data = cr3::defaultArchive(searched);
         if (data.empty()) data = storedSetting("data="); // (an older setup's: an Android or Vita copy where it lay)
     }
@@ -1754,10 +1780,10 @@ int main(int argc, char** argv) {
         // (copied into the game folder - ios/, android/, vita/, translation/ -: found as on any start; a dump copied in meanwhile decrypted)
         for (const std::string& place : dataPlaces()) {
             cr3::SetupResult dropped;
-            if (cr3::installDroppedVita(setup, place, dropped, !capture.empty())) break;
+            if (auto lock = droppedLock(place, "vita"); lock && cr3::installDroppedVita(setup, place, dropped, !capture.empty())) break;
         }
         for (const std::string& place : dataPlaces())
-            if (cr3::installDroppedIpa(setup, place, !capture.empty())) break;
+            if (auto lock = droppedLock(place, "ios"); lock && cr3::installDroppedIpa(setup, place, !capture.empty())) break;
         data = cr3::resolveArchive(cr3::defaultArchive(dataPlaces()));
         SDL_Log("setup: iOS %s, Android %s, Vita %s, its translation %s - the game: %s", got.ios.c_str(), got.android.c_str(), got.vita.c_str(),
                 got.patch.c_str(), data.c_str());
@@ -1785,10 +1811,10 @@ int main(int argc, char** argv) {
         searched = dataPlaces();
         for (const std::string& place : searched) {
             cr3::SetupResult got;
-            if (cr3::installDroppedVita(cr3SetupGame(), place, got)) break;
+            if (auto lock = droppedLock(place, "vita"); lock && cr3::installDroppedVita(cr3SetupGame(), place, got)) break;
         }
         for (const std::string& place : searched)
-            if (cr3::installDroppedIpa(cr3SetupGame(), place)) break;
+            if (auto lock = droppedLock(place, "ios"); lock && cr3::installDroppedIpa(cr3SetupGame(), place)) break;
         data = cr3::resolveArchive(cr3::defaultArchive(searched));
         SDL_Log("look again: the game %s", data.empty() ? "still not found" : data.c_str());
     }
@@ -1822,7 +1848,8 @@ int main(int argc, char** argv) {
         if (!hdFolder.empty() && hdFolder.back() != '/' && hdFolder.back() != '\\') hdFolder += '/';
         // the fan translation (--patch, else translation/ in the game folder: its rePatch/ or PCSG00500/ - for the Vita release)
         // (each in a folder of its own there - en/, es/ -: the English one and the Spanish one both)
-        if (patches.empty()) cr3::installDroppedPatch(cr3SetupGame(), gameFolder, !capture.empty()); // (a .rar / .zip / .7z copied into translation/: unpacked)
+        if (patches.empty()) // (a .rar / .zip / .7z copied into translation/: unpacked - not while a setup holds the game folder)
+            if (auto lock = droppedLock(gameFolder, "translation")) cr3::installDroppedPatch(cr3SetupGame(), gameFolder, !capture.empty());
         if (patches.empty()) {
             if (isDir(gameFolder + "translation")) patches.push_back(gameFolder + "translation");
             if (isDir(Viewer::savePath("translation"))) patches.push_back(Viewer::savePath("translation")); // (the profile folder's: the setup's, where the game folder can't be written)

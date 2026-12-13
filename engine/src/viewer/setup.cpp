@@ -22,6 +22,17 @@
 #include <filesystem>
 #include <memory>
 #include <sstream>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <share.h>
+#include <sys/stat.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 #ifdef CR_HAVE_VITA_DECRYPT
 #include "assets/vita_pfs.hpp"
 #include "crypto/crypto.hpp"
@@ -1524,10 +1535,19 @@ bool putCarriedBack(const std::string& part, const std::string& done, const std:
 // trilogy's add-on (this game's data) merged into this game's folder, its program decrypted beside it
 // (vitaProgram). 1 done (`dest` this game's folder), 0 can't be written there, -1 not usable (`why`
 // says, else `notGame`: not the game as the port reads it)
+// (installVita's `why` where another port's setup or recovery holds the trilogy's shared folder now)
+std::string trilogyBusy() { return tr("Another Chaos Rings port is setting up the Vita trilogy in this folder. Let it finish, then try again."); }
 int installVita(const SetupGame& g, const VitaInstall& in, const std::string& r, std::string& dest, std::string& why, bool& notGame) {
     const std::string tri = g.trilogyDir, name = in.trilogy ? "PCSG00457" : g.vitaId;
     const std::string v = r + "vita/", part = v + name + ".part/", done = v + name + "/";
     if (!isDir(v) && !SDL_CreateDirectory(v.c_str())) return 0;
+    // (the trilogy's folder is shared: another port's setup or recovery in it now - its .part no leftover - waited for;
+    // held to the end, through the carry and the promote. A lock file that can't be made: vita/ can't be written - the next folder)
+    std::unique_ptr<FileLock> shared;
+    if (in.trilogy) {
+        shared = std::make_unique<FileLock>(v + "PCSG00457.lock");
+        if (!shared->held) return shared->busy ? (why = trilogyBusy(), -1) : 0;
+    }
     if (isDir(part)) { // (one a run cut short left: the other games' parts carried into it back first)
         if (in.trilogy && realDir(part) && !putCarriedBack(part, done, tri, true)) return 0;
         removeTree(part);
@@ -1831,13 +1851,38 @@ bool vitaDropOld(const SetupGame& g, const std::string& folder) {
     return !e && !present(old);
 }
 
+FileLock::FileLock(const std::string& path, bool temporary) {
+#ifdef _WIN32
+    held = _wsopen_s(&fd, fsPath(path).wstring().c_str(), _O_CREAT | _O_RDWR | (temporary ? _O_TEMPORARY : 0), _SH_DENYRW,
+                     _S_IREAD | _S_IWRITE) == 0 && fd >= 0;
+    busy = !held && _doserrno == 32; // (ERROR_SHARING_VIOLATION: another run has it open)
+#else
+    (void)temporary;
+    fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0644);
+    held = fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) == 0;
+    busy = fd >= 0 && !held && errno == EWOULDBLOCK;
+#endif
+}
+FileLock::~FileLock() {
+#ifdef _WIN32
+    if (fd >= 0) _close(fd);
+#else
+    if (fd >= 0) ::close(fd);
+#endif
+}
+
 bool vitaUncarry(const SetupGame& g, const std::string& folder) {
     if (!*g.trilogyDir) return true;
     const std::string v = withSlash(folder) + "vita/", part = v + "PCSG00457.part/", done = v + "PCSG00457/";
+    const std::string old = noSlash(done) + ".old";
+    if (!present(old) && !present(part) && !present(carriedList(done))) return true; // (nothing a run left: no lock file made)
+    // (the trilogy's folder is shared: another port's setup or recovery in it now - its .part, its promote's .old, its
+    // list no leftovers - kept)
+    const FileLock shared(v + "PCSG00457.lock");
+    if (!shared.held) return SDL_Log("setup: %sPCSG00457.lock can't be taken - %s left as it is", v.c_str(), part.c_str()), false;
     // (a lone PCSG00457.old - a run cut short between its promote's two renames, the other games' parts in it: back in
     // its place first, as installVita's start puts it, or --prepare's copy aside would be put back beside it and the next
     // promote would drop that .old with them)
-    const std::string old = noSlash(done) + ".old";
     if (realDir(old) && !present(done) && !SDL_RenamePath(old.c_str(), noSlash(done).c_str())) return false;
     if (!present(part)) return SDL_RemovePath(carriedList(done).c_str()), true; // (a list left with no .part: stale)
     return !realDir(part) || putCarriedBack(part, done, g.trilogyDir, true);
@@ -2105,6 +2150,7 @@ bool runSetup(const SetupGame& g, const std::string& folder, const std::string& 
                                 "too, or choose the dump with it.",
                                 {g.title, g.trilogyAddon, in.root}));
                 else if (notGame) tell(g, trf("{0} isn't {1}'s Vita release as the port reads it.", {in.root, g.title}));
+                else if (why == trilogyBusy()) tell(g, why); // (another port's setup in the trilogy's folder now)
                 else tell(g, trf("The Vita release in {0} can't be copied into {1} (nor the profile folder's).", {in.root, roots[0] + "vita/"}));
                 continue;
             }
@@ -2314,6 +2360,8 @@ bool installDroppedVita(const SetupGame& g, const std::string& folder, SetupResu
                     {g.title, g.trilogyAddon, from}));
         } else if (notGame) {
             say(trf("{0} isn't {1}'s Vita release as the port reads it.", {from, g.title}));
+        } else if (why == trilogyBusy()) {
+            say(why); // (another port's setup in the trilogy's folder now: tried again at the next start)
         } else {
             say(trf("The Vita dump can't be decrypted into {0} - it can't be written there.", {v}));
         }

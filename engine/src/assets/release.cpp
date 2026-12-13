@@ -76,7 +76,8 @@ std::string resolveArchive(const std::string& path) { return path; } // (Databas
 
 // a game folder something was put in (the release's own come with a README.txt each - those
 // alone, or a dot file, are none; nor the Prequel Trilogy's PCSG00457/ without CR3 in it - the other
-// ports' copies, CR1-U's, CRO-U's, CR2-U's, where the game folder is shared: an AppImage's, /Applications)
+// ports' copies, CR1-U's, CRO-U's, CR2-U's, where the game folder is shared: an AppImage's, /Applications - nor its
+// PCSG00457.lock, the four ports' setup lock beside it, never removed)
 static bool holdsCopy(const std::string& dir) {
     std::error_code ec;
     for (const fs::directory_entry& e : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
@@ -84,6 +85,7 @@ static bool holdsCopy(const std::string& dir) {
         std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return char(std::tolower(c)); });
         std::error_code fe;
         if (n == "pcsg00457" && e.is_directory(fe) && !fs::exists(e.path() / "CR3", fe) && !fs::exists(e.path() / "CR3.self", fe)) continue;
+        if (n == "pcsg00457.lock") continue;
         if (n != "readme.txt" && !n.empty() && n[0] != '.') return true;
     }
     return false;

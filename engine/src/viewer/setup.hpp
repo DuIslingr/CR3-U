@@ -121,12 +121,26 @@ std::string findVitaGame(const std::string& picked, const SetupGame& game);
 //                (false, vita.old/ kept, where one of them can't go back)
 //   vitaUncarry  a lone PCSG00457.old (a run cut short between its promote's renames) back in its place, then the other
 //                games' parts a trilogy setup carried into vita/PCSG00457.part/ (a run cut short) put back into
-//                PCSG00457/ before that is swept (false: not all, or its PCSG00457.carried there but unreadable - the
-//                .part is then kept; no list: nothing was carried)
+//                PCSG00457/ before that is swept (false: not all, or its PCSG00457.carried there but unreadable, or
+//                another port's setup or recovery holding vita/PCSG00457.lock now - the .part is then kept; no list:
+//                nothing was carried)
 bool vitaAside(const SetupGame& game, const std::string& folder);
 void vitaClear(const SetupGame& game, const std::string& folder);
 bool vitaRestore(const SetupGame& game, const std::string& folder);
 bool vitaDropOld(const SetupGame& game, const std::string& folder);
 bool vitaUncarry(const SetupGame& game, const std::string& folder);
+
+// A lock the system lets go of when the run ends, however it ends (`held`: got; `busy`: not, another run holds it - not
+// when the file can't be made). A game folder's cr3-prepare.lock: one setup there at a time (`temporary`: deleted when let
+// go on Windows). vita/PCSG00457.lock: the trilogy's shared folder, one port's setup or recovery in it at a time - the
+// four ports take the same file, never removed (POSIX: flock LOCK_EX | LOCK_NB; Windows: opened _SH_DENYRW)
+struct FileLock {
+    bool held = false, busy = false;
+    int fd = -1;
+    explicit FileLock(const std::string& path, bool temporary = false);
+    ~FileLock();
+    FileLock(const FileLock&) = delete;
+    FileLock& operator=(const FileLock&) = delete;
+};
 
 } // namespace cr3
