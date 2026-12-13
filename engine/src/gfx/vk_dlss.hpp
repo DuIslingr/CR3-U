@@ -49,6 +49,7 @@ private:
     void* params_ = nullptr;  // NVSDK_NGX_Parameter*
     void* feature_ = nullptr; // NVSDK_NGX_Handle*
     int featureW_ = 0, featureH_ = 0, featureOutW_ = 0, featureOutH_ = 0, featureQuality_ = -1;
+    int failedW_ = 0, failedH_ = 0, failedOutW_ = 0, failedOutH_ = 0, failedQuality_ = -1; // (the sizes DLSS last couldn't start at)
 };
 
 } // namespace cr3

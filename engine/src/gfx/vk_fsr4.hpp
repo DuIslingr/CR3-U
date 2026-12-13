@@ -71,6 +71,8 @@ private:
     void* fn_ = nullptr;      // the API's five entry points (ffxFunctions*)
     void* context_ = nullptr; // ffxContext
     int ctxRenderW_ = 0, ctxRenderH_ = 0, ctxOutW_ = 0, ctxOutH_ = 0;
+    int failedW_ = 0, failedH_ = 0, failedOutW_ = 0, failedOutH_ = 0; // (the sizes a context last couldn't be made at)
+    std::string failure_; // (why)
     // (the feature blocks chained into the device's creation: they live as long as this)
     VkPhysicalDeviceVulkan11Features f11_{};
     VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivatives_{};

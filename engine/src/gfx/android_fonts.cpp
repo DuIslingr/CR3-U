@@ -20,12 +20,17 @@ bool isFile(const std::string& p) {
     return std::filesystem::is_regular_file(p, ec);
 }
 
-// `key`'s value in a tag ("" if none), the key after white space, either quote
+// `key`'s value in a tag ("" if none), the key after white space, either quote (XML's white space
+// around the = allowed)
 std::string attr(const std::string& tag, const char* key) {
-    const std::string k = std::string(key) + "=";
+    const std::string k = key;
     for (size_t at = tag.find(k); at != std::string::npos; at = tag.find(k, at + 1)) {
         if (at == 0 || !std::isspace(static_cast<unsigned char>(tag[at - 1]))) continue;
-        const size_t b = at + k.size();
+        size_t b = at + k.size();
+        while (b < tag.size() && std::isspace(static_cast<unsigned char>(tag[b]))) ++b;
+        if (b >= tag.size() || tag[b] != '=') continue;
+        ++b;
+        while (b < tag.size() && std::isspace(static_cast<unsigned char>(tag[b]))) ++b;
         if (b >= tag.size() || (tag[b] != '"' && tag[b] != '\'')) continue;
         const size_t e = tag.find(tag[b], b + 1);
         return e == std::string::npos ? std::string() : tag.substr(b + 1, e - b - 1);
@@ -164,7 +169,7 @@ std::vector<AndroidFont> androidFonts(const std::string& root) {
 bool loadAndroidFont(TextRasterizer& font, const std::vector<AndroidFont>& list) {
     for (const AndroidFont& f : list) {
         TextRasterizer probe; // (tried apart: a face without Latin letters doesn't replace `font`'s)
-        if (probe.load(f.path, nullptr, f.face) && probe.covers("Aa")) return font.load(f.path, nullptr, f.face);
+        if (probe.load(f.path, nullptr, f.face) && probe.covers("Aa") && font.load(f.path, nullptr, f.face)) return true; // (else the next)
     }
     return false;
 }

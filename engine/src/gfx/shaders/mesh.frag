@@ -46,7 +46,9 @@ void main() {
     }
     fragColor = c;
 #ifdef SCENE
-    fragMotion = (vPrev.xy / vPrev.w - vCur.xy / vCur.w) * pc.motion.zw;
+    // (a point on or behind last frame's camera plane - vPrev.w <= 0 - had no place on screen then: sent
+    // off screen, where the upscalers take it as new; the rest kept finite within R16G16's range)
+    fragMotion = vPrev.w > 1e-6 ? clamp((vPrev.xy / vPrev.w - vCur.xy / vCur.w) * pc.motion.zw, vec2(-2.0), vec2(2.0)) : vec2(2.0);
     fragReactive = pc.reactive > 0.0 ? pc.reactive * clamp(c.a, 0.0, 1.0)
                                      : -pc.reactive * clamp(max(c.r, max(c.g, c.b)), 0.0, 1.0);
 #endif

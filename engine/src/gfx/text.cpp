@@ -29,7 +29,9 @@ std::vector<uint32_t> codePoints(const std::string& s) {
     for (size_t i = 0; i < s.size();) {
         const unsigned char c = static_cast<unsigned char>(s[i]);
         const int n = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : (c >> 3) == 30 ? 4 : 0;
-        if (!n || i + size_t(n) > s.size()) { ++i; continue; }
+        bool trail = n && i + size_t(n) <= s.size(); // (its trailing bytes continuation bytes, else the lead alone skipped)
+        for (int k = 1; trail && k < n; ++k) trail = (static_cast<unsigned char>(s[i + size_t(k)]) & 0xc0) == 0x80;
+        if (!trail) { ++i; continue; }
         uint32_t cp = n == 1 ? c : n == 2 ? c & 0x1f : n == 3 ? c & 0x0f : c & 0x07;
         for (int k = 1; k < n; ++k) cp = cp << 6 | (static_cast<unsigned char>(s[i + size_t(k)]) & 0x3f);
         out.push_back(cp);
@@ -254,7 +256,8 @@ Image TextRasterizer::render(const std::string& utf8, int sizePx, int& width, in
         }
         glyphs.push_back({gf, g, advance});
         if (penX) penX->push_back(advance);
-        if (!FT_Load_Glyph(gf, g, impl_->loadFlags(gf, g))) advance += float(gf->glyph->advance.x) / 64.0f;
+        // (outlines only: an embedded bitmap strike - mono, or colour - isn't the 8-bit coverage drawn below)
+        if (!FT_Load_Glyph(gf, g, impl_->loadFlags(gf, g) | FT_LOAD_NO_BITMAP)) advance += float(gf->glyph->advance.x) / 64.0f;
         prev = g, prevFace = gf;
     }
     if (penX) penX->push_back(advance);
@@ -268,7 +271,9 @@ Image TextRasterizer::render(const std::string& utf8, int sizePx, int& width, in
     for (size_t p = 0; p < img.rgba.size(); p += 4) img.rgba[p] = img.rgba[p + 1] = img.rgba[p + 2] = 255;
     for (const Glyph& gl : glyphs) {
         FT_Face gf = gl.face;
-        if (FT_Load_Glyph(gf, gl.index, impl_->loadFlags(gf, gl.index)) || FT_Render_Glyph(gf->glyph, FT_RENDER_MODE_NORMAL)) continue;
+        if (FT_Load_Glyph(gf, gl.index, impl_->loadFlags(gf, gl.index) | FT_LOAD_NO_BITMAP) || FT_Render_Glyph(gf->glyph, FT_RENDER_MODE_NORMAL) ||
+            gf->glyph->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY)
+            continue;
         const FT_Bitmap& b = gf->glyph->bitmap;
         const int ox = int(std::floor(gl.pen)) + gf->glyph->bitmap_left, oy = baseline - gf->glyph->bitmap_top;
         for (unsigned y = 0; y < b.rows; ++y)

@@ -1317,6 +1317,7 @@ private:
         ci.ppEnabledExtensionNames = ext.data();
         if (portability) ci.flags |= 0x00000001; // (VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR)
 #ifdef __APPLE__
+        ci.pNext = MetalFx::instanceExportInfo(); // (VK_EXT_metal_objects: the device and queue MetalFX takes, declared here)
         // (MoltenVK: each vkQueueSubmit committed to its Metal queue before it returns - the order
         // MetalFX's scaler, committed between two, relies on)
         setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "1", 1);

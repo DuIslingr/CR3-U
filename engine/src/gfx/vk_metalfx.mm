@@ -12,6 +12,12 @@ namespace cr3 {
 namespace {
 VkExportMetalObjectCreateInfoEXT gTextureExport{VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECT_CREATE_INFO_EXT, nullptr,
                                                 VK_EXPORT_METAL_OBJECT_TYPE_METAL_TEXTURE_BIT_EXT};
+// (the instance's: the MTLDevice and MTLCommandQueue init() exports, declared at vkCreateInstance as
+// VK_EXT_metal_objects asks)
+VkExportMetalObjectCreateInfoEXT gQueueExport{VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECT_CREATE_INFO_EXT, nullptr,
+                                              VK_EXPORT_METAL_OBJECT_TYPE_METAL_COMMAND_QUEUE_BIT_EXT};
+VkExportMetalObjectCreateInfoEXT gDeviceExport{VK_STRUCTURE_TYPE_EXPORT_METAL_OBJECT_CREATE_INFO_EXT, &gQueueExport,
+                                               VK_EXPORT_METAL_OBJECT_TYPE_METAL_DEVICE_BIT_EXT};
 } // namespace
 
 struct MetalFx::Impl {
@@ -48,6 +54,7 @@ void MetalFx::deviceExtensions(VkPhysicalDevice gpu, std::vector<const char*>& o
 }
 
 const void* MetalFx::imageExportInfo() { return &gTextureExport; }
+const void* MetalFx::instanceExportInfo() { return &gDeviceExport; }
 
 bool MetalFx::init(VkInstance instance, VkDevice device, VkQueue queue) {
     Impl& m = *impl_;
