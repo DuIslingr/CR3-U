@@ -1520,6 +1520,8 @@ int installVita(const SetupGame& g, const VitaInstall& in, const std::string& r,
         if (in.trilogy && realDir(part) && !putCarriedBack(part, done, tri, true)) return 0;
         removeTree(part);
     }
+    // (no .part: a carried list left is stale - its removal failed - and never speaks for this run's, cut short before its carry)
+    if (in.trilogy && !present(part)) SDL_RemovePath(carriedList(done).c_str());
     if (in.trilogy) { // (a lone PCSG00457.old a run cut short left - the other games' parts in it: put back first, or the
         // carry below would find nothing and the promote would drop that .old with them)
         const std::string old = noSlash(done) + ".old";
@@ -1825,6 +1827,7 @@ bool vitaUncarry(const SetupGame& g, const std::string& folder) {
     // promote would drop that .old with them)
     const std::string old = noSlash(done) + ".old";
     if (realDir(old) && !present(done) && !SDL_RenamePath(old.c_str(), noSlash(done).c_str())) return false;
+    if (!present(part)) return SDL_RemovePath(carriedList(done).c_str()), true; // (a list left with no .part: stale)
     return !realDir(part) || putCarriedBack(part, done, g.trilogyDir, true);
 }
 

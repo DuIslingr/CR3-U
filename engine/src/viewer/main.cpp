@@ -1088,6 +1088,9 @@ static int vitaSharedSelfTest() {
     fs::rename(fs::u8path(t + "CRO"), fs::u8path(v + "PCSG00457.part/CRO"), ec);
     put(v + "PCSG00457.carried", "CRO\n"); // (its list, as the carry writes it before the first goes)
     check(cr3::vitaUncarry(g, game) && has(t + "CRO/marker.txt"), "carried parts put back");
+    // a carried list left with no .part (its removal failed): stale - gone, nothing moved by it
+    put(v + "PCSG00457.carried", "CRO\n");
+    check(cr3::vitaUncarry(g, game) && !has(v + "PCSG00457.carried") && has(t + "CRO/marker.txt"), "a stale carried list dropped");
     // another port's setup cut short after carrying CR3's parts into its .part (its list names them): CR3's put back,
     // that port's own staged copy (not named) dropped
     fs::create_directories(fs::u8path(v + "PCSG00457.part/CR2"), ec);
