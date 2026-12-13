@@ -820,6 +820,28 @@ int setOverrideSelfTest() {
         v.settings.cheats.mp = true;
         check(has("cheat_mp=1"), "another cheat turned on in the Options: saved");
     }
+    { // (an Options change saved, then back to the run's value: the player's choice from then on; --upscaler's, off where it
+      // can't run: settings.ini's own kept. saveSettings writes nothing here - no settingsPersist)
+        Viewer v;
+        auto check = [&](bool ok, const char* what) {
+            if (!ok) { ++problems; std::printf("--set FAILED: %s\n", what); }
+        };
+        auto has = [&v](const char* line) { return v.settingsText().find(std::string("\n") + line + "\n") != std::string::npos; };
+        v.settingLine("field_speed=1"), v.settingsFileLines["field_speed"] = "field_speed=1";
+        v.settingLine("upscaler=1"), v.settingsFileLines["upscaler"] = "upscaler=1";
+        for (const char* kv : {"field_speed=2", "upscaler=4"}) {
+            v.settingLine(kv);
+            const std::string s = kv;
+            runOnly(v, s.substr(0, s.find('=')));
+        }
+        v.settings.upscaler = 0, runOnly(v, "upscaler"); // (main's: --upscaler fsr4 can't run here - off)
+        v.saveSettings();
+        check(has("field_speed=1") && has("upscaler=1"), "the run's values: a save keeps the file's field_speed=1 and upscaler=1");
+        v.settings.fieldSpeed = 3, v.saveSettings();
+        check(has("field_speed=3") && has("upscaler=1"), "the Options' field speed 3 saved");
+        v.settings.fieldSpeed = 2, v.saveSettings();
+        check(has("field_speed=2"), "back to the run's 2 in the Options: 2 saved, not the file's 1");
+    }
     SDL_Quit();
     std::printf("--set: %d problems\n", problems);
     return problems ? 1 : 0;
@@ -2143,6 +2165,8 @@ int main(int argc, char** argv) {
     v.window = capture.empty() ? win : nullptr; // (a capture's hidden window stays as it is)
     v.rendererInUse = dev->offscreen() ? 0 : 1;
     v.settings.upscaler = int(upscale.mode); // (one that can't run here: off)
+    // (--upscaler's for this run, off here: off taken as the run's - the next save keeps settings.ini's upscaler line, not Off)
+    if (v.settingsOverride.count("upscaler")) runOnly(v, "upscaler");
     v.applySettings();
 #if !defined(SDL_PLATFORM_ANDROID) && !defined(SDL_PLATFORM_IOS)
     if (capture.empty()) { // (now in its display mode: shown, black - not whatever the window held - while the game loads)

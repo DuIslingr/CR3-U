@@ -101,6 +101,21 @@ void Viewer::settingLine(const char* line) {
 }
 
 void Viewer::saveSettings() const {
+    if (!settingsOverride.empty()) { // (a run-only setting the Options changed: the player's from then on - saved as it is, back
+        // at the run's value too, not the file's line again)
+        std::map<std::string, std::string> run;
+        run.swap(settingsOverride);
+        const std::string plain = "\n" + settingsText(); // (as written without them - the value main's runOnly took)
+        for (const auto& [key, value] : run) {
+            const size_t at = plain.find("\n" + key + "=");
+            std::string now;
+            if (at != std::string::npos) {
+                const size_t from = at + key.size() + 2;
+                now = plain.substr(from, plain.find('\n', from) - from);
+            }
+            if (now == value) settingsOverride.insert({key, value});
+        }
+    }
     if (!settingsPersist) return;
     const std::string text = settingsText();
     if (text.empty()) return;
@@ -1910,7 +1925,7 @@ void Viewer::advance(float dt, float sx, float sy, bool run) {
     updateVistaSlash();
     if (optionsWasOpen && !optionsOpen && scriptSaves && !writeSystem()) // (OptionMenu's end: Cr3Util_Save_SystemData)
         SDL_Log("options: the settings not saved yet"); // (as a save's system.txt: retried below)
-    if (systemPending && uiClock >= systemRetryAt) writeSystem(); // (system.txt not written: again every 5 s, by itself - no save slot rewritten for it)
+    if (systemPending && uiClock >= systemRetryAt) writeSystemText(systemUnwritten); // (system.txt not written: again every 5 s, by itself - no save slot rewritten for it)
     optionsWasOpen = optionsOpen;
     // (--input wait:<seconds>: tests - the inputs after it held that long, whatever runs meanwhile:
     // the field, a vista, a battle, the title)

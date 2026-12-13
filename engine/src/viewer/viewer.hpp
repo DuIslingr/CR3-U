@@ -326,7 +326,9 @@ struct Viewer {
     // one settings.ini line into `settings` (loadSettings' for each of the file's; --set's); --set's keys and values
     // (for one run: saveSettings writes the file's line back while the setting is still at it), the file's own lines by key
     void settingLine(const char* line);
-    std::map<std::string, std::string> settingsOverride, settingsFileLines; // (settings.ini's text as saveSettings writes it - the self-test reads it)
+    // (settingsOverride: a key the player then changes in the Options is dropped from it at the next save - theirs from then on)
+    mutable std::map<std::string, std::string> settingsOverride;
+    std::map<std::string, std::string> settingsFileLines; // (settings.ini's text as saveSettings writes it - the self-test reads it)
     void applySettings();
     void toggleFullscreen(); // (F11 / Alt+Enter: windowed <-> the fullscreen last chosen, for this session; a desktop's)
     // The HD replacement for a picture; one that doesn't fit it is left out, said once
@@ -879,10 +881,12 @@ struct Viewer {
     void readSystem();
     void applySystem(bool importFlags = true);
     bool writeSystem(); // (false: not written - tried again on its own, below)
+    bool writeSystemText(const std::string& text); // (writeSystem's text written - its retry's too)
     // system.txt not written: tried again every 5 s by itself (advance), so a save whose slot was
-    // written isn't rewritten for it; dropped where the session is (resetSessionUi)
+    // written isn't rewritten for it - the text it made then (systemUnwritten), through the title to the next session too
     bool systemPending = false;
     float systemRetryAt = 0;
+    std::string systemUnwritten;
     void resetForNewSession();
     void newGame();
     bool startBattle(int id, const int party[2]);

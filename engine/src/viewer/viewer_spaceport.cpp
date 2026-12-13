@@ -1903,7 +1903,10 @@ void Viewer::townFinish() {
         game.popPoint2.clear(); // (Fld2ClearPopPoint)
         SDL_Log("town map: to %s", map.c_str());
         if (map == "t0203") runAreaFunction("MonorailSound"); // (Fld2Main 4: index 25 - SetNextEvent("MonorailSound"))
-        else if (!loadArea(map, "")) SDL_Log("area %s: not entered", map.c_str());
+        else if (!loadArea(map, "")) { // (the area up kept: faded in again, as when none is chosen)
+            SDL_Log("area %s: not entered", map.c_str());
+            if (areaEvents) areaEvents->menuFade(false, direct ? 10 : 0);
+        }
         return;
     }
     SDL_Log("town map: left");

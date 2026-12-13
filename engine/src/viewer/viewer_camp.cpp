@@ -4785,10 +4785,15 @@ void Viewer::cr3OptionsReset() {
 
 void Viewer::saveImportAnswer(bool yes) {
     const bool finished = saveImport.state == vitaimport::Session::Result && saveImport.succeeded;
+    const bool confirming = saveImport.state == vitaimport::Session::Confirm;
     saveImport.answer(yes, std::filesystem::path(savePath()).parent_path().u8string());
-    if (finished) {
+    // (an import with system data - system.txt - in place: a failed write's retry never goes over it)
+    if (confirming && saveImport.succeeded && saveImport.plan.files.count("system.txt")) systemPending = false, systemUnwritten.clear();
+    if (finished && !systemPending) { // (read again: the import's. One not written yet - its retry pending - is what's held: kept)
         systemRead = systemFound = false;
         systemFlags.clear();
+    }
+    if (finished) {
         cr3Camp.stage = 0;
         campOptions.from = 0;
         startCr3Title();

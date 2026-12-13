@@ -280,8 +280,12 @@ void Viewer::readSystem() {
         if (key == "flags") { // (braced: an unbraced else would bind to the range check, and the options never read)
             for (int n; l >> n;)
                 if (n >= 0 && n < kSystemFlags) systemFlags.push_back(n); // (all this file holds)
-        } else if (key == "options")
-            for (int& o : systemOptions) l >> o;
+        } else if (key == "options") { // (taken whole or not at all: one cut short - its volumes -1 - would silence the audio.
+            // The hands last, an older record's without them)
+            int o[6] = {-1, -1, -1, -1, -1, -1}, n = 0;
+            while (n < 6 && l >> o[n]) ++n;
+            if (n >= 5) std::memcpy(systemOptions, o, sizeof o);
+        }
     }
 }
 
@@ -299,7 +303,8 @@ void Viewer::applySystem(bool importFlags) {
 }
 
 // system.txt written (false: not - systemPending, tried again in 5 s on its own, so a save that
-// wrote its slot is reported as failed but its slot not rewritten for it)
+// wrote its slot is reported as failed but its slot not rewritten for it). The retry writes the text this made (systemUnwritten),
+// not one made anew - the flags then may be another session's
 bool Viewer::writeSystem() {
     systemRead = systemFound = true;
     systemFlags.clear();
@@ -312,10 +317,15 @@ bool Viewer::writeSystem() {
     text += "\noptions";
     for (int v : o) text += " " + std::to_string(v);
     text += "\n";
+    return writeSystemText(text);
+}
+bool Viewer::writeSystemText(const std::string& text) {
     std::string error;
     const bool ok = crstorage::replaceFile(savePath("system.txt"), text, &error);
     if (!ok) SDL_Log("system save failed: %s - tried again in 5 s", error.c_str());
     systemPending = !ok, systemRetryAt = ok ? 0 : uiClock + 5.0f;
+    if (ok) systemUnwritten.clear();
+    else if (&text != &systemUnwritten) systemUnwritten = text;
     return ok;
 }
 
@@ -1610,7 +1620,7 @@ void Viewer::enterCr3Save(bool vs) {
     }
     // A failed existing load is never an empty slot. In particular,
     // do not let the prologue's autosave overwrite an unreadable file.
-    cr3Playing = cr3SavePending = systemPending = false;
+    cr3Playing = cr3SavePending = false; // (systemPending kept: its retry writes the text it made, not this load's flags)
     cr3SaveRetryAt = 0;
     if (startCr3Title()) {
         cr3Title.stage = 4;
@@ -2183,7 +2193,7 @@ void Viewer::resetSessionUi() {
     inputDialog.open = false;
     areaMode = cr3BattleMode = cr3Playing = cr3SavePending = false;
     cr3SaveRetryAt = 0;
-    systemPending = false; // (a retry's flags would be the next session's: the next save writes it)
+    // (systemPending kept: a failed system.txt is tried again with the text it made then - the session left, not the next one's)
     areaEvents.reset();
     cr3BattleEvents.reset();
     geneLabWasOpen = false;
