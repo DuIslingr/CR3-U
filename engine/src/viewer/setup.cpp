@@ -1615,11 +1615,14 @@ int installVita(const SetupGame& g, const VitaInstall& in, const std::string& r,
     // game folders are one - an AppImage's folder, /Applications. Their games and programs go along into the new copy, and
     // back if it doesn't take the place. A link there is replaced as a link: what it points to is left as it is)
     bool carried = true;
-    if (in.trilogy && realDir(done)) {
+    if (in.trilogy) {
         std::string names; // (what goes, said first: a run cut short in the middle leaves it for the next to put back)
-        for (const std::string& e : otherTrilogyEntries(tri))
-            if (present(done + e)) names += e + "\n";
-        if (!names.empty()) {
+        if (realDir(done))
+            for (const std::string& e : otherTrilogyEntries(tri))
+                if (present(done + e)) names += e + "\n";
+        if (names.empty()) // (one a run left - its removal failed - never speaks for this run's .part)
+            carried = SDL_RemovePath(carriedList(done).c_str()) || !present(carriedList(done));
+        else {
             SDL_IOStream* f = SDL_IOFromFile(carriedList(done).c_str(), "wb");
             carried = f && SDL_WriteIO(f, names.data(), names.size()) == names.size();
             if (f) carried = SDL_CloseIO(f) && carried;

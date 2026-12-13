@@ -1039,7 +1039,7 @@ static int vitaSharedSelfTest() {
     check(has(t + "CR1/marker.txt") && has(t + "CR1.self") && has(t + "CR1.elf") && has(t + "CRO/marker.txt"),
           "CR1's and CRO's folders and programs kept");
     check(!has(t + "CR1/dump.txt"), "the dump's other games not copied in");
-    check(!has(v + "PCSG00457.part") && !has(v + "PCSG00457.old"), "nothing staged left");
+    check(!has(v + "PCSG00457.part") && !has(v + "PCSG00457.old") && !has(v + "PCSG00457.carried"), "nothing staged left");
     // --prepare: CR3's part aside, a new setup's cleared, the one before put back
     check(cr3::vitaAside(g, game), "aside");
     check(!has(t + "CR3") && !has(t + "CR3.self") && has(game + "vita.old/PCSG00457/CR3/synthetic-release.txt"), "CR3's part aside");
