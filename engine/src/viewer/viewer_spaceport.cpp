@@ -2101,8 +2101,10 @@ bool Viewer::townMoveKey(SDL_Keycode key) {
     const bool enter = key == SDLK_RETURN || key == SDLK_SPACE, back = key == SDLK_ESCAPE || key == SDLK_BACKSPACE;
     if (town.stage == 2) {
         const int n = int(town.rows.size());
-        if ((key == SDLK_UP || key == SDLK_DOWN) && n > 0) chooseTownMove(kTapTownRow + std::clamp(town.row + (key == SDLK_DOWN ? 1 : -1), 0, n - 1));
-        else if (enter && n > 0) chooseTownMove(kTapTownRow + town.row);
+        if (key == SDLK_UP || key == SDLK_DOWN) { // (only a move: the row already focused would be chosen - Enter's)
+            const int to = n > 0 ? std::clamp(town.row + (key == SDLK_DOWN ? 1 : -1), 0, n - 1) : town.row;
+            if (to != town.row) chooseTownMove(kTapTownRow + to);
+        } else if (enter && n > 0) chooseTownMove(kTapTownRow + town.row);
         else if (back) chooseTownMove(-1);
     } else if (town.stage == 3) {
         const float step = 0.5f;
@@ -2831,7 +2833,10 @@ void Viewer::drawWorldList(int w, int h, const Mat4& view) {
     for (const int pt : ws.listPoints) {
         Cr3PlaceRow r;
         r.image = pt + 1, r.name = worldName(pt), r.hit = game.flag(1080 + pt);
-        worldSheet(pt, r.total, r.won);
+        // (the original's ticket reads the point's own place in the sheets - the list's AddWorldSelectListItem,
+        // DAT_0141dae8 + point x 0x150 -, so from point 13 on another dungeon's (dungeon 14 twice in
+        // World_Dungeon_Tbl, no d15 sheet): here the sheet its gift opens, the collection it counts)
+        worldSheet(worldCollectSheet(pt), r.total, r.won);
         rows.push_back(r);
     }
     drawCr3PlaceRows(rows, ws.listRow, ws.since, kTapWorldRow, 0x11, w, h, view);
@@ -3064,8 +3069,10 @@ bool Viewer::worldSelectKey(SDL_Keycode key) {
     }
     if (ws.stage == 1) {
         const int n = int(ws.levels.size());
-        if ((key == SDLK_UP || key == SDLK_DOWN) && n > 0) chooseWorldSelect(*ev, kTapWorldLevel + std::clamp(ws.row + (key == SDLK_DOWN ? 1 : -1), 0, n - 1));
-        else if (enter && n > 0) chooseWorldSelect(*ev, kTapWorldLevel + ws.row);
+        if (key == SDLK_UP || key == SDLK_DOWN) { // (only a move: the row already focused would be chosen - Enter's)
+            const int to = n > 0 ? std::clamp(ws.row + (key == SDLK_DOWN ? 1 : -1), 0, n - 1) : ws.row;
+            if (to != ws.row) chooseWorldSelect(*ev, kTapWorldLevel + to);
+        } else if (enter && n > 0) chooseWorldSelect(*ev, kTapWorldLevel + ws.row);
         else if (back) chooseWorldSelect(*ev, -1);
         return true;
     }
@@ -3075,8 +3082,10 @@ bool Viewer::worldSelectKey(SDL_Keycode key) {
     }
     if (ws.stage == 4) {
         const int n = int(ws.listPoints.size());
-        if ((key == SDLK_UP || key == SDLK_DOWN) && n > 0) chooseWorldSelect(*ev, kTapWorldRow + std::clamp(ws.listRow + (key == SDLK_DOWN ? 1 : -1), 0, n - 1));
-        else if (enter && n > 0) chooseWorldSelect(*ev, kTapWorldRow + ws.listRow);
+        if (key == SDLK_UP || key == SDLK_DOWN) {
+            const int to = n > 0 ? std::clamp(ws.listRow + (key == SDLK_DOWN ? 1 : -1), 0, n - 1) : ws.listRow;
+            if (to != ws.listRow) chooseWorldSelect(*ev, kTapWorldRow + to);
+        } else if (enter && n > 0) chooseWorldSelect(*ev, kTapWorldRow + ws.listRow);
         else if (back) chooseWorldSelect(*ev, -1);
         return true;
     }
@@ -3667,8 +3676,10 @@ bool Viewer::cr3ShopKey(SDL_Keycode key) {
     }
     if (m.screen == 2 || m.screen == 6) {
         const int n = int(m.rows.size());
-        if ((key == SDLK_UP || key == SDLK_DOWN) && n > 0) chooseShop(*ev, kTapShopRow + std::clamp(m.row + (key == SDLK_DOWN ? 1 : -1), 0, n - 1));
-        else if (m.screen == 6 && (key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_TAB)) {}
+        if (key == SDLK_UP || key == SDLK_DOWN) { // (only a move: the row already focused would be chosen - Enter's)
+            const int to = n > 0 ? std::clamp(m.row + (key == SDLK_DOWN ? 1 : -1), 0, n - 1) : m.row;
+            if (to != m.row) chooseShop(*ev, kTapShopRow + to);
+        } else if (m.screen == 6 && (key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_TAB)) {}
         else if (key == SDLK_LEFT || key == SDLK_RIGHT) {
             const std::vector<int> cats = shopCategories();
             const auto it = std::find(cats.begin(), cats.end(), m.category);
@@ -3984,6 +3995,10 @@ void Viewer::chooseSpacePort(cr3::EventRuntime& ev, int id) {
     if (cq.detail) {
         if (id == -1) return audio.playSe("com_004", false), ev.spacePortClerk(true), (void)(cq.detail = false); // (0xc: SetSugerCutIn)
         if (id == 500) {
+            // (its OK off - the quest set off on already, a finished one, or not ready: no tap there in the
+            // draw, and none from the keys or --input either, so no quest set off that the player can't take)
+            const auto* qs = game.cr3Db ? &game.cr3Db->quests() : nullptr;
+            if (!qs || cq.row >= int(cq.rows.size()) || !spacePortOkOn((*qs)[size_t(cq.rows[size_t(cq.row)])])) return;
             audio.playSe("com_003", false);
             cq.detail = false; // (EndQuestDetailMenu, then asked)
             return spacePortScreen(2);
@@ -4050,8 +4065,10 @@ bool Viewer::spacePortKey(SDL_Keycode key) {
         }
         const int n = int(cq.rows.size());
         if (key == SDLK_LEFT || key == SDLK_RIGHT) chooseSpacePort(*ev, 400 + (cq.category + (key == SDLK_RIGHT ? 1 : 3)) % 4);
-        else if ((up || down) && n > 0) chooseSpacePort(*ev, 300 + std::clamp(cq.row + (down ? 1 : -1), 0, n - 1));
-        else if (enter && n > 0) chooseSpacePort(*ev, 300 + cq.row);
+        else if (up || down) { // (only a move: the row already focused would open its detail - Enter's)
+            const int to = n > 0 ? std::clamp(cq.row + (down ? 1 : -1), 0, n - 1) : cq.row;
+            if (to != cq.row) chooseSpacePort(*ev, 300 + to);
+        } else if (enter && n > 0) chooseSpacePort(*ev, 300 + cq.row);
         else if (key == SDLK_S && cq.category == 1 && n < 10) chooseSpacePort(*ev, kTapPortShuffle);
     }
     return true;
@@ -4536,7 +4553,10 @@ void Viewer::myPageKey(SDL_Keycode key) {
             return;
         }
         const int n = int(mp.genes.size());
-        if ((key == SDLK_LEFT || key == SDLK_RIGHT) && n > 0) return chooseMyPage(kTapCard + std::clamp(mp.focus + (key == SDLK_RIGHT ? 1 : -1), 0, n - 1));
+        if (key == SDLK_LEFT || key == SDLK_RIGHT) { // (only a move: the card already focused would be asked about - Enter's)
+            const int to = n > 0 ? std::clamp(mp.focus + (key == SDLK_RIGHT ? 1 : -1), 0, n - 1) : mp.focus;
+            return to != mp.focus ? chooseMyPage(kTapCard + to) : void();
+        }
         if (enter && n > 0) return chooseMyPage(kTapCard + mp.focus);
         return;
     }
@@ -4691,6 +4711,9 @@ void Viewer::vsEnter() {
 
 void Viewer::vsAutoSave(const char* from) {
     vsAutoSaveAt = uiClock;
+    // (the sync the offline game's save, as the field's DBSystem::Sync is: written at the field's next idle
+    // moment - the Sp Shop's purchases, the lab's and the camp's changes not left to a later sync)
+    cr3SavePending = cr3SavePending || cr3Playing;
     SDL_Log("vs: back from %s - SyncProperty, the autosave icon for 2 s", from);
 }
 
@@ -5351,8 +5374,12 @@ void Viewer::stepSpBoxes(float dt) {
     // (LuckyBoxMenu::Update 0xacf37c states 1 / 2: at 0.3 s the focus +0xd4 one on / back, SetLuckyBoxNumber,
     // BoxReturnToStatusQuo - the panels at rest, their boxes one along -, the input taken again: +0xd8)
     if (vs.boxSlide && uiClock - vs.boxSlideAt >= 0.3f) {
-        const int n = std::max(int(spBoxes().size()), 1);
+        const auto boxes = spBoxes();
+        const int n = std::max(int(boxes.size()), 1);
         vs.boxFocus = ((vs.boxFocus + (vs.boxSlide == 1 ? 1 : -1)) % n + n) % n, vs.boxSlide = 0;
+        // (the GP box has no check button: the Vita cursor left on it would hold Confirm to nothing, Up / Down
+        // not taking it back there)
+        if (vs.boxFocus < int(boxes.size()) && boxes[size_t(vs.boxFocus)].kind == 2) vs.boxCheckFocus = false;
         SDL_Log("shop: box %d in focus", vs.boxFocus);
     }
     if (vs.boxTutorial && (!vsEvents || !vsEvents->tutorialMenuOpen())) vs.boxTutorial = false;
@@ -6538,7 +6565,10 @@ void Viewer::chooseVs(int id) {
         const auto boxes = spBoxes();
         if (!vs.boxBuy || vs.boxFocus >= int(boxes.size()) || !spBoxBuyable(boxes[size_t(vs.boxFocus)], id - 1110)) return (void)SDL_Log("shop: box buy panel %d disabled", id - 1110);
     }
-    if (vs.screen == 11 && vs.boxSlide && id >= 1100 && id < 1103) return; // (sliding: +0xd8 clear - the panels not taken)
+    // (sliding: +0xd8 clear - the panels not taken; nor the buy panels or the check button - Vita's buy mode keeps the
+    // carousel up, and a panel chosen mid-slide would be checked against this box and bought from the next once the
+    // slide ends, the check button's contents opened on the next too)
+    if (vs.screen == 11 && vs.boxSlide && ((id >= 1100 && id < 1103) || (id >= 1110 && id < 1113) || id == 1120)) return;
     audio.playSe("com_003", false);
     if (vs.screen == 10 && id == 1000) openSpBoxes();
     else if (vs.screen == 10 && id == 1001) { // (ShopBuyCoreMain's constructor: the Sp Shop's NEW gone)
