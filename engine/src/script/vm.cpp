@@ -11,7 +11,6 @@
 #include "squirrel.h"
 #include "sqstdaux.h"
 #include "sqstdblob.h"
-#include "sqstdio.h"
 
 namespace cr3 {
 
@@ -188,6 +187,18 @@ SQInteger implementedNative(HSQUIRRELVM v) {
     return call.hasResult() ? 1 : 0;
 }
 
+// Squirrel's io library, refused (a departure: the game registers it, sqstd_register_iolib): its
+// file class, dofile, loadfile and writeclosuretofile let a script read, overwrite or run any file
+// the player can reach - a tampered copy, a translation or mod archive, a script given to cr3tool
+// run. No release script uses them (the 390 of Android 1.1.3's main.10007 checked, 2026-12-13);
+// a call ends the script with this error. stdin / stdout / stderr aren't there (their getclass()
+// would hand back the file class)
+SQInteger refusedIo(HSQUIRRELVM v) {
+    const SQChar* name = nullptr;
+    sq_getstring(v, sq_gettop(v), &name);
+    return sq_throwerror(v, (std::string(name ? name : "io") + " is disabled: scripts can't touch files").c_str());
+}
+
 } // namespace
 
 int NativeCall::integer(int i, int fallback) const {
@@ -310,8 +321,13 @@ ScriptVM::ScriptVM() {
     sq_setforeignptr(vm_, this);
     sq_setprintfunc(vm_, scriptError);
     sq_pushroottable(vm_);
-    sqstd_register_bloblib(vm_); // (the game registers these two)
-    sqstd_register_iolib(vm_);
+    sqstd_register_bloblib(vm_); // (the game registers this and the io library: refusedIo in its place)
+    for (const char* name : {"file", "dofile", "loadfile", "writeclosuretofile"}) {
+        sq_pushstring(vm_, name, -1);
+        sq_pushstring(vm_, name, -1);
+        sq_newclosure(vm_, refusedIo, 1);
+        sq_newslot(vm_, -3, SQFalse);
+    }
     sq_pop(vm_, 1);
     sqstd_seterrorhandlers(vm_);
     bindNatives();
