@@ -117,7 +117,9 @@ std::unique_ptr<MusicStream> Cr3Sound::openStream(const std::string& name, std::
     std::vector<uint8_t> a, b;
     if (isVita(*db_)) {
         if (!db_->read("sound\\" + name + ".snd1", a, error) || !db_->read("sound\\" + name + ".snd2", b, error)) return nullptr;
-        return openSxdAt9(a, std::move(b), error);
+        auto s = openSxdAt9(a, std::move(b), error);
+        if (s) s->loopStart = s->loopEnd = -1; // (without the loop, as the other releases': openTrack sets bgm.csv's)
+        return s;
     }
     if (!db_->read("sound\\" + name + ".snd", a, error)) return nullptr;
     return openSnd(std::move(a), error);
@@ -129,9 +131,11 @@ std::unique_ptr<MusicStream> Cr3Sound::openTrack(const std::string& name, std::s
     auto s = openStream(t->name, error);
     if (!s) return nullptr;
     if (t->loopStart >= 0) { // (bgm.csv's 48 kHz frames, in the stream's own)
-        const double k = double(s->rate()) / 48000.0;
-        s->loopStart = int64_t(double(t->loopStart) * k + 0.5);
-        s->loopEnd = std::min<int64_t>(int64_t(double(t->loopEnd) * k + 0.5), s->frames());
+        // (bounded before the casts - a row's number can be up to LONG_MAX -, a loop only when it is one)
+        const double k = double(s->rate()) / 48000.0, n = double(s->frames());
+        const double from = std::min(double(t->loopStart) * k + 0.5, n), to = std::min(double(t->loopEnd) * k + 0.5, n);
+        const int64_t start = int64_t(from), end = int64_t(to);
+        if (start >= 0 && start < end) s->loopStart = start, s->loopEnd = end;
     }
     return s;
 }
@@ -145,6 +149,8 @@ bool Cr3Sound::effect(const std::string& name, Clip& out, std::string* error) co
         std::vector<SxdWave> waves;
         if (!parseSxdWaves(d, waves, error) || waves.empty()) return fail(error, name + ": no wave");
         const SxdWave& w = waves[0];
+        // (an effect's wave is in its own file: a streamed one's `at` is into another, not this)
+        if (w.streamed || w.at > d.size() || w.size > d.size() - w.at) return fail(error, name + ": its wave is past the file");
         if (!decodeSxdWave(w, d.data() + w.at, w.size, out.pcm)) return fail(error, name + ": its wave doesn't decode");
         out.rate = w.rate, out.channels = w.channels, out.loopStart = w.loopStart, out.loopEnd = w.loopEnd;
         return true;
@@ -155,6 +161,7 @@ bool Cr3Sound::effect(const std::string& name, Clip& out, std::string* error) co
         if (!db_->read("sound\\" + name + "." + r.ext, d, error)) return false;
         out.rate = r.rate, out.channels = r.channels;
         out.pcm.resize(d.size() / 2 / size_t(r.channels) * size_t(r.channels));
+        if (out.pcm.empty()) return fail(error, name + ": no samples");
         std::memcpy(out.pcm.data(), d.data(), out.pcm.size() * 2);
         return true;
     }

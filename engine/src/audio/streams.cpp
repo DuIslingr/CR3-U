@@ -52,10 +52,12 @@ bool findAsc(const uint8_t* p, const uint8_t* end, std::vector<uint8_t>& out) {
         if (tag == 3 && len >= 3) { // (ES_Descriptor: ES_ID, flags, its optional fields, then sub-descriptors)
             const uint8_t flags = body[2];
             const uint8_t* q = body + 3;
-            if (flags & 0x80) q += 2;
-            if (flags & 0x40) q += 1 + *q;
-            if (flags & 0x20) q += 2;
-            if (findAsc(q, body + len, out)) return true;
+            const uint8_t* const stop = body + len; // (each optional field inside the descriptor, else none read)
+            bool fits = true;
+            if (flags & 0x80) fits = stop - q >= 2, q += fits ? 2 : 0;
+            if (fits && (flags & 0x40)) fits = stop - q >= 1 && stop - q - 1 >= *q, q += fits ? 1 + *q : 0;
+            if (fits && (flags & 0x20)) fits = stop - q >= 2, q += fits ? 2 : 0;
+            if (fits && findAsc(q, stop, out)) return true;
         } else if (tag == 4 && len >= 13) { // (DecoderConfigDescriptor: 13 bytes, then sub-descriptors)
             if (findAsc(body + 13, body + len, out)) return true;
         }
@@ -104,7 +106,11 @@ public:
                 if (pos_ >= end || next_ >= caf_.size.size()) break;
                 buf_ = decode(next_++);
                 bufAt_ = 0;
-                if (buf_.empty()) continue; // (FAAD2's first packet gives nothing: on to the next)
+                if (buf_.empty()) { // (FAAD2's first packet after a reset gives nothing - its frames lost -: on to the next)
+                    const int64_t lost = caf_.framesPerPacket;
+                    pos_ += lost, skip_ = std::max<int64_t>(skip_ - lost, 0);
+                    continue;
+                }
                 const size_t drop = size_t(std::min<int64_t>(skip_, int64_t(buf_.size() / size_t(ch))));
                 bufAt_ = drop, skip_ -= int64_t(drop), pos_ += int64_t(drop);
                 continue;
@@ -121,19 +127,26 @@ public:
 private:
     bool reset() {
         if (dec_) NeAACDecClose(dec_);
+        dec_ = nullptr;
+        // (the container's layout: read() divides by its channels, a packet holds its frames)
+        if (caf_.channels < 1 || caf_.channels > 8 || caf_.rate <= 0 || caf_.framesPerPacket <= 0) return false;
         dec_ = NeAACDecOpen();
+        if (!dec_) return false;
         NeAACDecConfigurationPtr cfg = NeAACDecGetCurrentConfiguration(dec_);
+        if (!cfg) return false;
         cfg->outputFormat = FAAD_FMT_16BIT;
         NeAACDecSetConfiguration(dec_, cfg);
         unsigned long rate = 0;
         unsigned char ch = 0;
-        return NeAACDecInit2(dec_, caf_.config.data(), (unsigned long)caf_.config.size(), &rate, &ch) >= 0;
+        // (0 its success alone: it returns a char, unsigned on ARM, where -1 would pass ">= 0")
+        return NeAACDecInit2(dec_, caf_.config.data(), (unsigned long)caf_.config.size(), &rate, &ch) == 0;
     }
     std::vector<int16_t> decode(size_t i) {
         std::vector<int16_t> pcm;
         if (!dec_ || i >= caf_.size.size()) return pcm;
+        if (!caf_.size[i]) return std::vector<int16_t>(size_t(caf_.framesPerPacket) * size_t(caf_.channels), 0); // (an empty packet: silence, as a bad one)
         NeAACDecFrameInfo info;
-        void* p = NeAACDecDecode(dec_, &info, &caf_.data[caf_.offset[i]], caf_.size[i]);
+        void* p = NeAACDecDecode(dec_, &info, caf_.data.data() + caf_.offset[i], caf_.size[i]);
         if (info.error || !p || info.channels != caf_.channels) return std::vector<int16_t>(size_t(caf_.framesPerPacket) * size_t(caf_.channels), 0);
         const int16_t* s = static_cast<const int16_t*>(p);
         pcm.assign(s, s + info.samples);
@@ -148,6 +161,10 @@ private:
 #endif
 
 #ifdef CR3_HAVE_ATRAC9
+// an ATRAC9 config LibAtrac9 can take: its channel configuration (bits 3..1 of the second byte) indexes
+// a table of six, which the library doesn't check
+bool at9ConfigOk(const uint8_t* config) { return config[0] == 0xfe && ((config[1] >> 1) & 7) < 6; }
+
 // ATRAC9, a superframe at a time (frames overlap: a seek starts a superframe early)
 class At9Stream : public MusicStream {
 public:
@@ -204,7 +221,7 @@ private:
         unsigned char config[4];
         std::memcpy(config, w_.config, 4);
         Atrac9CodecInfo info;
-        if (!h_ || Atrac9InitDecoder(h_, config) != 0 || Atrac9GetCodecInfo(h_, &info) != 0 || info.channels != w_.channels) return false;
+        if (!h_ || !at9ConfigOk(config) || Atrac9InitDecoder(h_, config) != 0 || Atrac9GetCodecInfo(h_, &info) != 0 || info.channels != w_.channels) return false;
         frames_ = info.framesInSuperframe, frameSamples_ = info.frameSamples, sfSamples_ = frames_ * frameSamples_;
         sfBytes_ = info.superframeSize;
         return sfSamples_ > 0 && sfBytes_ > 0;
@@ -221,7 +238,10 @@ private:
         const uint8_t* end = p + sfBytes_;
         for (int k = 0; k < frames_; ++k) {
             int used = 0;
-            if (Atrac9Decode(h_, p, buf_.data() + size_t(k) * size_t(frameSamples_) * size_t(w_.channels), &used) != 0 || used <= 0 || size_t(used) > size_t(end - p)) return false;
+            if (Atrac9Decode(h_, p, buf_.data() + size_t(k) * size_t(frameSamples_) * size_t(w_.channels), &used) != 0 || used <= 0 || size_t(used) > size_t(end - p)) {
+                buf_.clear(), bufAt_ = 0; // (none of it read out: the stream ends here, until a seek)
+                return false;
+            }
             p += used;
         }
         return true;
@@ -259,6 +279,7 @@ bool parseCafAac(const std::vector<uint8_t>& file, CafAac& out, std::string* err
             const uint64_t rb = be64(c);
             double rate;
             std::memcpy(&rate, &rb, 8);
+            if (!(rate >= 1 && rate <= 1000000)) return fail(error, "a sample rate out of range"); // (NaN too: before the cast)
             out.rate = int(rate + 0.5), out.framesPerPacket = int(be32(c + 20)), out.channels = int(be32(c + 24));
             desc = true;
         } else if (std::memcmp(f + p, "kuki", 4) == 0) {
@@ -283,12 +304,19 @@ bool parseCafAac(const std::vector<uint8_t>& file, CafAac& out, std::string* err
         p += 12 + size_t(len);
     }
     if (!desc || !data || out.config.empty() || sizes.empty() || out.framesPerPacket <= 0) return fail(error, "no desc, kuki, pakt or data");
+    // (the packet table's u32s: the data within them; each size compared with what is left, no sum to wrap)
+    const uint64_t room = std::min<uint64_t>(out.data.size(), UINT32_MAX);
     uint64_t at = 0;
     for (uint64_t s : sizes) {
-        if (at + s > out.data.size()) return fail(error, "the packets past the data");
+        if (s > room - at) return fail(error, "the packets past the data");
         out.offset.push_back(uint32_t(at)), out.size.push_back(uint32_t(s));
         at += s;
     }
+    // (the trim within the packets' frames, else none - as an MP4 without iTunSMPB)
+    const int64_t total = int64_t(out.offset.size()) * out.framesPerPacket;
+    if (out.priming < 0 || out.remainder < 0 || out.validFrames < 0 || out.validFrames > UINT32_MAX || out.priming > total ||
+        out.validFrames > total - out.priming)
+        out.priming = out.remainder = 0, out.validFrames = std::min<int64_t>(total, UINT32_MAX);
     return true;
 }
 
@@ -376,7 +404,8 @@ bool decodeSxdWave(const SxdWave& w, const uint8_t* data, size_t size, std::vect
         unsigned char config[4];
         std::memcpy(config, w.config, 4);
         Atrac9CodecInfo info;
-        if (!h || Atrac9InitDecoder(h, config) != 0 || Atrac9GetCodecInfo(h, &info) != 0 || info.superframeSize <= 0) {
+        if (!h || !at9ConfigOk(config) || Atrac9InitDecoder(h, config) != 0 || Atrac9GetCodecInfo(h, &info) != 0 || info.superframeSize <= 0 ||
+            info.channels != w.channels) { // (its PCM read as the wave's channels: SoundData::clip says them)
             if (h) Atrac9ReleaseHandle(h);
             return false;
         }
@@ -486,6 +515,8 @@ bool parseMp4Aac(const std::vector<uint8_t>& file, CafAac& out, std::string* err
     const bool co64 = !stco.type;
     if (co64) stco = child(f, stbl, "co64");
     if (!mdhd.type || !stsd.type || !stsz.type || !stsc.type || !stco.type) return fail(error, "no sample table");
+    // (each box's fixed fields inside it before they are read: mdhd's timescale at 12, or 20 in version 1)
+    if (mdhd.len < 16 || (f[mdhd.at] == 1 && mdhd.len < 24) || stsz.len < 12 || stco.len < 8 || stsc.len < 8) return fail(error, "a sample table box short");
     if (stsd.len < 8 + 36 || be32(f + stsd.at + 12) != fourcc("mp4a")) return fail(error, "not AAC (mp4a)");
     const size_t entry = stsd.at + 8; // (the first sample description: size, 'mp4a', then its fields)
     out.channels = int(be16(f + entry + 8 + 16));
@@ -497,6 +528,7 @@ bool parseMp4Aac(const std::vector<uint8_t>& file, CafAac& out, std::string* err
     // the samples' sizes, the chunks' offsets, and how many samples each chunk holds
     const uint32_t fixed = be32(f + stsz.at + 4), count = be32(f + stsz.at + 8);
     if (!fixed && stsz.len < 12 + size_t(count) * 4) return fail(error, "stsz short");
+    if (fixed && uint64_t(fixed) * count > file.size()) return fail(error, "more samples than the file holds"); // (else up to 4G packets)
     const uint32_t chunks = be32(f + stco.at + 4), runs = be32(f + stsc.at + 4);
     if (stco.len < 8 + size_t(chunks) * (co64 ? 8 : 4) || stsc.len < 8 + size_t(runs) * 12) return fail(error, "stco / stsc short");
     out.data = file; // (the packets where the file has them)
@@ -508,7 +540,7 @@ bool parseMp4Aac(const std::vector<uint8_t>& file, CafAac& out, std::string* err
             uint64_t at = co64 ? be64(f + stco.at + 8 + 8 * size_t(c)) : be32(f + stco.at + 8 + 4 * size_t(c));
             for (uint32_t k = 0; k < per && sample < count; ++k, ++sample) {
                 const uint32_t s = fixed ? fixed : be32(f + stsz.at + 12 + 4 * size_t(sample));
-                if (at + s > file.size()) return fail(error, "a packet past the end");
+                if (at > file.size() || s > file.size() - at || at + s > UINT32_MAX) return fail(error, "a packet past the end"); // (the table's u32s)
                 out.offset.push_back(uint32_t(at)), out.size.push_back(s);
                 at += s;
             }
@@ -525,7 +557,8 @@ bool parseMp4Aac(const std::vector<uint8_t>& file, CafAac& out, std::string* err
         unsigned prime = 0, pad = 0;
         unsigned long long valid = 0;
         const size_t p = size_t(it - file.begin()) + 8 + 16; // (the tag, its data box's head and flags)
-        std::string text(reinterpret_cast<const char*>(f + p), std::min<size_t>(120, file.size() - p));
+        const size_t moovEnd = moov.at + moov.len; // (read inside the moov box alone)
+        std::string text(p < moovEnd ? reinterpret_cast<const char*>(f + p) : "", p < moovEnd ? std::min<size_t>(120, moovEnd - p) : 0);
         if (std::sscanf(text.c_str(), " %*x %x %x %llx", &prime, &pad, &valid) == 3 && valid > 0 && int64_t(valid) + prime <= total)
             out.priming = int(prime), out.remainder = int(pad), out.validFrames = int64_t(valid);
     }

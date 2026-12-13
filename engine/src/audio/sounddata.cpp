@@ -55,10 +55,14 @@ struct Elf {
                 const size_t str = shoff + size_t(link) * 40;
                 if (str + 40 > d.size()) continue;
                 const uint32_t stroff = le32(&d[str + 16]), strsize = le32(&d[str + 20]);
-                for (uint32_t e = off; e + 16 <= off + size && e + 16 <= d.size(); e += 16) {
-                    const uint32_t n = le32(&d[e]);
-                    if (n >= strsize || stroff + n >= d.size()) continue;
-                    if (std::strcmp(reinterpret_cast<const char*>(&d[stroff + n]), name) == 0) return value = le32(&d[e + 4]), true;
+                // (64-bit sums: a table's offset + size can wrap a u32; the string table's end is the
+                // file's at most, a name compared only up to its NUL inside it)
+                const size_t tableEnd = std::min<size_t>(size_t(off) + size, d.size()), strEnd = std::min<size_t>(size_t(stroff) + strsize, d.size());
+                const size_t want = std::strlen(name);
+                for (size_t e = off; e + 16 <= tableEnd; e += 16) {
+                    const size_t at = size_t(stroff) + le32(&d[e]);
+                    if (at >= strEnd || strEnd - at <= want) continue;
+                    if (std::memcmp(&d[at], name, want + 1) == 0) return value = le32(&d[e + 4]), true;
                 }
             }
         return false;
@@ -74,8 +78,12 @@ SoundHooks& soundHooks() {
 
 bool SoundData::readPiece(const Piece& p, std::vector<uint8_t>& out) const {
     if (p.path.empty() || p.size == 0) return false;
-    std::ifstream f(p.path, std::ios::binary);
+    std::ifstream f(p.path, std::ios::binary | std::ios::ate);
     if (!f) return false;
+    // (the piece inside the file before its buffer is made: a failed file_size's all-ones, a bank
+    // entry's bad offset, would otherwise ask for gigabytes)
+    const std::streamoff length = f.tellg();
+    if (length < 0 || p.offset > uint64_t(length) || p.size > uint64_t(length) - p.offset) return false;
     f.seekg(std::streamoff(p.offset));
     out.resize(size_t(p.size));
     f.read(reinterpret_cast<char*>(out.data()), std::streamsize(out.size()));
@@ -94,7 +102,11 @@ bool SoundData::loadBank(BankFile& b, const std::string& path, uint64_t base, ui
     f.seekg(std::streamoff(base));
     if (!f.read(reinterpret_cast<char*>(t.data()), std::streamsize(t.size()))) return false;
     b.path = path, b.base = base, b.table.clear();
-    for (size_t k = 0; k + 8 <= t.size(); k += 8) b.table.push_back({le32(&t[k]), le32(&t[k + 4])});
+    // (an entry past its bank's span - into the next bank, or past the OBB's end - a missing clip, as an empty one)
+    for (size_t k = 0; k + 8 <= t.size(); k += 8) {
+        const uint32_t at = le32(&t[k]), n = le32(&t[k + 4]);
+        b.table.push_back(at <= size && n <= size - at ? std::make_pair(at, n) : std::make_pair(0u, 0u));
+    }
     return true;
 }
 
@@ -158,7 +170,8 @@ bool SoundData::open(const std::string& archivePath, std::string* error) {
             vitaFile_[b] = (vita / data).string();
             return true;
         };
-        const bool banks = bank(Effects, "sndeff.sxd", "sndeff.sxd") && bank(Voices, "voice.sxd1", "voice.sxd2");
+        const bool effects = bank(Effects, "sndeff.sxd", "sndeff.sxd"), voices = bank(Voices, "voice.sxd1", "voice.sxd2"); // (each tried)
+        const bool banks = effects && voices;
         from_ = vita.string() + (banks ? "" : " (its banks don't read)");
         kind_ = Kind::Vita;
         return opened_ = true;
