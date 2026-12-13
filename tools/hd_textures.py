@@ -41,6 +41,7 @@ from the game's art - keep them out of anything shared.
 """
 
 import argparse
+import filecmp
 import math
 import os
 import shutil
@@ -115,10 +116,15 @@ def resize(arr, w, h):
     return np.asarray(Image.fromarray(arr).resize((w, h), Image.LANCZOS))
 
 
+def exe_in(folder, name):
+    """the program in a folder: name.exe on Windows (PATHEXT), name elsewhere"""
+    return shutil.which(name, path=folder) or os.path.join(folder, name)
+
+
 def find_waifu2x(arg):
     """(executable, CUnet models folder): the given executable or folder, else the one on PATH"""
     if arg:
-        exe = os.path.join(arg, 'waifu2x-ncnn-vulkan') if os.path.isdir(arg) else arg
+        exe = exe_in(arg, 'waifu2x-ncnn-vulkan') if os.path.isdir(arg) else arg
     else:
         exe = shutil.which('waifu2x-ncnn-vulkan')
     if not exe or not os.path.exists(exe):
@@ -200,7 +206,7 @@ def main():
         return 0
 
     w2x_exe, w2x_models = find_waifu2x(args.waifu2x)
-    esr_exe = os.path.join(args.esrgan, 'realesrgan-ncnn-vulkan') if args.esrgan else None
+    esr_exe = exe_in(args.esrgan, 'realesrgan-ncnn-vulkan') if args.esrgan else None
     esr_models = os.path.join(args.esrgan, 'models') if args.esrgan else None
     if any(h[0] == 'waifu2x' for h in groups) and not (w2x_exe and w2x_models):
         print('waifu2x-ncnn-vulkan (with models-cunet) not found: install it or give --waifu2x')
@@ -241,7 +247,9 @@ def link_aliases(args):
             continue
         target, dest = os.path.join(args.out, vita + ext), os.path.join(args.out, n[:-8] + ext)
         if os.path.exists(dest):
-            if os.path.samefile(dest, target) or not args.force:
+            # (kept only while it is still that picture: a redone Vita upscale - --force, or an interrupted
+            # run - left the old one behind under the iOS name)
+            if os.path.samefile(dest, target) or filecmp.cmp(dest, target, shallow=False):
                 continue
             os.remove(dest)
         try:

@@ -93,6 +93,32 @@ class ImportTests(unittest.TestCase):
             self.assertEqual((p / "save1.txt").read_text(), "old1")
             self.assertEqual((p / "save2.txt").read_text(), "old2")
 
+    def test_failed_restoration_keeps_trying_and_names_the_backup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder)
+            for name in ("save1.txt", "save2.txt", "save3.txt"):
+                (p / name).write_text("old" + name[4])
+            original_replace, original_copy = Path.replace, vita.shutil.copy2
+            def fail_third(source, target):
+                if source.name == "save3.txt":
+                    raise OSError("simulated full disk")
+                return original_replace(source, target)
+            def fail_first_restore(source, target, *args, **kwargs):
+                if Path(target).name.startswith(".vita-restore-") and Path(source).name == "save1.txt":
+                    raise OSError("simulated restore failure")
+                return original_copy(source, target, *args, **kwargs)
+            with mock.patch.object(Path, "replace", fail_third), \
+                    mock.patch.object(vita.shutil, "copy2", fail_first_restore), \
+                    self.assertRaises(OSError) as raised:
+                vita.install({"save1.txt": "new1", "save2.txt": "new2", "save3.txt": "new3"}, p, True)
+            self.assertIn("save1.txt", str(raised.exception))
+            self.assertIn("vita-backup-", str(raised.exception))
+            # (the failed one left whole, not cut short; the next one still restored)
+            self.assertEqual((p / "save1.txt").read_text(), "new1")
+            self.assertEqual((p / "save2.txt").read_text(), "old2")
+            self.assertEqual((p / "save3.txt").read_text(), "old3")
+            self.assertFalse(list(p.glob(".vita-restore-*")))
+
     def test_permanent_bonuses_are_not_double_counted(self):
         data = bytearray(0xc24)
         struct.pack_into("<H", data, 0x320 + 0x48, 100)

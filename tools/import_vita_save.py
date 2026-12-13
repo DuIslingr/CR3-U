@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -468,12 +469,28 @@ def install(outputs, destination, replace=False):
             for name in outputs:
                 (Path(stage) / name).replace(destination / name)
                 written.append(name)
-        except OSError:
+        except OSError as err:
+            # Each file restored on its own: a copy goes to a temporary file first, so a failed
+            # one can't leave a cut-short save in place, and one failure doesn't stop the rest.
+            failed = []
             for name in written:
-                if name in existing:
-                    shutil.copy2(backup / name, destination / name)
-                else:
-                    (destination / name).unlink()
+                try:
+                    if name in existing:
+                        fd, tmp = tempfile.mkstemp(prefix=".vita-restore-", dir=destination)
+                        os.close(fd)
+                        try:
+                            shutil.copy2(backup / name, tmp)
+                            os.replace(tmp, destination / name)
+                        except OSError:
+                            Path(tmp).unlink(missing_ok=True)
+                            raise
+                    else:
+                        (destination / name).unlink()
+                except OSError:
+                    failed.append(name)
+            if failed:
+                where = f"; the previous files are in {backup}" if backup else ""
+                raise OSError(f"{err}; could not restore {', '.join(failed)}{where}") from err
             raise
     return backup
 
