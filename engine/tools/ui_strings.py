@@ -40,6 +40,10 @@ def c_unescape(s):
             m = re.match(r"[0-9a-fA-F]+", s[i + 2:])
             out.append(chr(int(m.group(0), 16)))
             i += 2 + len(m.group(0))
+        elif n in "01234567":  # (C's octal: one to three digits - "\101" is "A", not "101")
+            m = re.match(r"[0-7]{1,3}", s[i + 1:])
+            out.append(chr(int(m.group(0), 8)))
+            i += 1 + len(m.group(0))
         else:
             out.append(ESCAPES.get(n, n))
             i += 2
@@ -187,6 +191,8 @@ def main():
     wanted = {}
     wanted["template.pot"] = render(TEMPLATE_HEADER, [([], found[k], k, "", False) for k in order])
     if "--new" in args:
+        if check:
+            sys.exit("--new writes a catalog: not with --check")
         i = args.index("--new")
         code, name = args[i + 1], args[i + 2]
         path = os.path.join(LANG, code + ".po")

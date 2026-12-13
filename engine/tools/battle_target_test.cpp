@@ -405,27 +405,34 @@ int main() {
             }
             rules.fighters[2].element = 2; // Ice: weak to Fire (element 1 -> 150%)
             rules.fighters[3].element = 1; // Fire: resists Fire (element 1 -> 50%)
+            // (a fighter's first target, found by its source - not by its place among the guards; none, an
+            // empty Cr3Hit: the check fails rather than reading past the list)
+            const auto firstTarget = [](const auto& actions, int source) {
+                for (const auto& a : actions)
+                    if (a.source == source && !a.targets.empty()) return a.targets[0];
+                return cr3::Cr3Hit();
+            };
             rules.monstersWait = true;
             const auto elemActions = rules.turn({{0, 1070, 2}, {1, 1070, 3}});
-            check(elemActions.size() == 2 && elemActions[0].targets[0].colors == std::vector<uint8_t>{1}, "elemental weakness records popup color 1");
-            check(elemActions[1].targets[0].colors == std::vector<uint8_t>{2}, "elemental resistance records popup color 2");
+            check(elemActions.size() == 2 && firstTarget(elemActions, 0).colors == std::vector<uint8_t>{1}, "elemental weakness records popup color 1");
+            check(firstTarget(elemActions, 1).colors == std::vector<uint8_t>{2}, "elemental resistance records popup color 2");
 
             rules.monstersWait = true;
             const auto healActions = rules.turn({{0, 81, 0}, {1, -1, -1}});
-            check(!healActions.empty() && healActions[1].targets[0].colors == std::vector<uint8_t>{3}, "HP heal records popup color 3");
+            check(firstTarget(healActions, 0).colors == std::vector<uint8_t>{3}, "HP heal records popup color 3");
 
             rules.monstersWait = true;
             const auto chainActions = rules.turn({{0, 1071, 2}, {1, -1, -1}});
-            const auto& hits = chainActions[1].targets[0].hits;
+            const auto hits = firstTarget(chainActions, 0).hits;
             check(hits.size() == 3 && hits[2] > hits[0], "multi-hit repeat command escalates chain bonus per hit");
 
             cr3::Cr3BattleRules bootRules = rules;
             bootRules.bootCharacter = true;
             rules.monstersWait = true;
             bootRules.monstersWait = true;
-            const auto normalHit = rules.turn({{0, 30, 2}, {1, -1, -1}})[1].targets[0].hits[0];
-            const auto bootHit = bootRules.turn({{0, 30, 2}, {1, -1, -1}})[1].targets[0].hits[0];
-            check(bootHit >= normalHit * 8, "bootCharacter multiplies player basic damage by ~10x");
+            const auto normalHits = firstTarget(rules.turn({{0, 30, 2}, {1, -1, -1}}), 0).hits;
+            const auto bootHits = firstTarget(bootRules.turn({{0, 30, 2}, {1, -1, -1}}), 0).hits;
+            check(!normalHits.empty() && !bootHits.empty() && bootHits[0] >= normalHits[0] * 8, "bootCharacter multiplies player basic damage by ~10x");
         }
 
         // Round 21: Steal Gold (calculateStealGold 0x7e20e8) - the Mimic example: a physical 350 against 1000 ML -
@@ -447,7 +454,9 @@ int main() {
             check(rules.fighters[0].stolenGold == 350, "Steal Gold: the thief carries what it took (AddGold)");
             float k = 1;
             for (int c : rules.skillConstants(rules.fighters[0], 0x74)) k *= float(c) / 100;
-            check(1 + int(k * float(rules.fighters[0].stolenGold)) == 701, "Steal Gold: VAcquireMoney gives back 1 + 2.0 x 350 = 701");
+            // (the amount and the skill's multiplier the rules keep - the refund itself, VAcquireMoney, is the
+            // viewer's at victory: viewer_battle.cpp)
+            check(1 + int(k * float(rules.fighters[0].stolenGold)) == 701, "Steal Gold: the recorded 350 and the skill's x2.0 make VAcquireMoney's 1 + 2.0 x 350 = 701");
             rules.gold = 200, rules.monstersWait = true;
             for (const auto& a : rules.turn({{0, 1647, 2}, {1, -1, -1}}))
                 if (a.source == 0 && !a.targets.empty()) stole = a.targets[0];
@@ -730,9 +739,12 @@ int main() {
             bool cast = false;
             for (const cr3::Cr3Action& a : rules.turn({{0, 720, 2}})) cast |= a.source == 0 && a.command == 720 && a.mpCost == 0 && !a.targets.empty();
             reset(), rules.fighters[1].hp = 0, rules.monstersWait = true;
-            bool paid = true;
-            for (const cr3::Cr3Action& a : rules.turn({{0, 720, 2}})) paid &= a.source != 0 || a.mpCost == 0;
-            check(cast && paid && rules.fighters[0].mp == 100, "cheat Infinite MP: the spell cast from 0 MP, none paid");
+            bool paid = true, castFunded = false; // (the funded cast there too: an empty turn proves nothing)
+            for (const cr3::Cr3Action& a : rules.turn({{0, 720, 2}})) {
+                paid &= a.source != 0 || a.mpCost == 0;
+                castFunded |= a.source == 0 && a.command == 720 && a.mpCost == 0 && !a.targets.empty();
+            }
+            check(cast && castFunded && paid && rules.fighters[0].mp == 100, "cheat Infinite MP: the spell cast from 0 MP, none paid");
             rules.cheatMp = false;
             // Always Full Break Gauge: +1000 from the turn's start, every hit's gauge the same, the monsters' points and a forced
             // set (extraType 13) moving nothing, no break
@@ -1818,8 +1830,8 @@ int main() {
                     }
                     check(revived == 4, "release se 34: 1759 revives its bearer at the end of the third turn on");
                 }
-            } else {
-                std::cout << "CR3_DATA: " << err << " - the release checks skipped\n";
+            } else { // (CR3_DATA given: its tables not loading is a failure, not a pass without them)
+                throw std::runtime_error("CR3_DATA " + std::string(data) + ": " + err);
             }
         }
         std::cout << "battle target side: all checks passed\n";

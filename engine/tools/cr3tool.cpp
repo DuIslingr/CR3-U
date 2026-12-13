@@ -42,6 +42,7 @@
 //                                                    GLSL has, and where the key decoder (gfx/
 //                                                    material.cpp) disagrees with it, per bit
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <cmath>
@@ -80,6 +81,7 @@
 #include "script/vm.hpp"
 #include "audio/cr3sound.hpp"
 #include "audio/sounddata.hpp"
+#include "platform/atomic_file.hpp"
 
 namespace {
 
@@ -875,26 +877,26 @@ int play(const char* path, const char* event) {
 bool writeTga(const std::string& path, const cr3::Image& img) {
     std::FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
+    bool ok = true; // (every write and the close: a full disk counts)
     uint8_t h[18] = {};
     h[2] = 2; // uncompressed true-colour
     h[12] = uint8_t(img.width), h[13] = uint8_t(img.width >> 8), h[14] = uint8_t(img.height), h[15] = uint8_t(img.height >> 8);
     h[16] = 32;
     h[17] = uint8_t(8 | (img.bottomUp ? 0 : 0x20)); // 8 alpha bits; origin top-left unless stored bottom-up
-    std::fwrite(h, 1, sizeof h, f);
+    ok = std::fwrite(h, 1, sizeof h, f) == sizeof h;
     std::vector<uint8_t> row(size_t(img.width) * 4);
     for (int y = 0; y < img.height; ++y) {
         const uint8_t* s = &img.rgba[size_t(y) * img.width * 4];
         for (int x = 0; x < img.width; ++x) row[x * 4] = s[x * 4 + 2], row[x * 4 + 1] = s[x * 4 + 1], row[x * 4 + 2] = s[x * 4], row[x * 4 + 3] = s[x * 4 + 3];
-        std::fwrite(row.data(), 1, row.size(), f);
+        ok = ok && std::fwrite(row.data(), 1, row.size(), f) == row.size();
     }
-    std::fclose(f);
-    return true;
+    return std::fclose(f) == 0 && ok;
 }
 
 int extract(const char* path, const char* pattern, const char* outDir) {
     cr3::MvglArchive a;
     if (!openArchive(a, path)) return 1;
-    size_t n = 0;
+    size_t n = 0, failed = 0;
     std::vector<uint8_t> data;
     for (const auto& base : a.entries()) {
         const auto& e = *a.find(base.name);
@@ -905,25 +907,28 @@ int extract(const char* path, const char* pattern, const char* outDir) {
             continue;
         }
         std::printf("%s %zu\n", e.name.c_str(), data.size());
-        ++n;
-        if (!outDir) continue;
+        if (!outDir) {
+            ++n;
+            continue;
+        }
         std::string name = e.name;
         for (char& c : name)
             if (c == '\\' || c == '/') c = '_';
-        if (FILE* f = std::fopen((std::string(outDir) + "/" + name).c_str(), "wb")) {
-            std::fwrite(data.data(), 1, data.size(), f);
-            std::fclose(f);
-        }
+        const std::string to = std::string(outDir) + "/" + name;
+        FILE* f = std::fopen(to.c_str(), "wb"); // (counted once written whole and closed)
+        const bool written = f && std::fwrite(data.data(), 1, data.size(), f) == data.size();
+        if (f && std::fclose(f) == 0 && written) ++n;
+        else ++failed, std::printf("can't write %s\n", to.c_str());
     }
-    std::printf("%zu files\n", n);
-    return n ? 0 : 1;
+    std::printf("%zu files%s\n", n, failed ? (", " + std::to_string(failed) + " not written").c_str() : "");
+    return n && !failed ? 0 : 1;
 }
 
 int images(const char* path, const char* pattern, const char* outDir) {
     cr3::MvglArchive a;
     if (!openArchive(a, path)) return 1;
     std::map<std::string, int> formats;
-    size_t ok = 0, bad = 0, written = 0;
+    size_t ok = 0, bad = 0, written = 0, unwritten = 0;
     std::vector<uint8_t> data;
     for (const auto& base : a.entries()) {
         const auto& e = *a.find(base.name); // (an overlay's where it has one)
@@ -941,12 +946,13 @@ int images(const char* path, const char* pattern, const char* outDir) {
         if (outDir) {
             std::string n = e.name.substr(e.name.rfind('\\') + 1);
             n = n.substr(0, n.size() - 4);
-            written += writeTga(std::string(outDir) + "/" + n + ".tga", img);
+            if (writeTga(std::string(outDir) + "/" + n + ".tga", img)) ++written;
+            else ++unwritten, std::printf("can't write %s.tga\n", n.c_str());
         }
     }
     std::printf("%zu textures decode, %zu bad%s\n", ok, bad, outDir ? (", " + std::to_string(written) + " written").c_str() : "");
     for (const auto& [k, n] : formats) std::printf("  %-32s %d\n", k.c_str(), n);
-    return bad ? 1 : 0;
+    return bad || unwritten ? 1 : 0;
 }
 
 int models(const char* path) {
@@ -1076,6 +1082,7 @@ int fieldScripts(const char* path, const char* binary, const char* only) {
         ++maps;
         cr3::GameState state; // (a new game's: every flag clear)
         state.cr3Db = offlineDb(a);
+        const cr3::GameState fresh = state; // (each tap's replay from here: its entry run once, as the one looked at)
         cr3::FieldScript script(a, state);
         // (to its end: an area's set-up may play an event, its pages turning by themselves)
         bool ok = script.enter(info.name, f.gimmicks());
@@ -1113,7 +1120,7 @@ int fieldScripts(const char* path, const char* binary, const char* only) {
                 continue;
             }
             ++tapFunctions;
-            cr3::GameState tapState = state;
+            cr3::GameState tapState = fresh;
             cr3::FieldScript tapScript(a, tapState);
             bool tapped = tapScript.enter(info.name, f.gimmicks()) && tapScript.runToEnd();
             const int before = tapScript.events().messagesSet();
@@ -1193,7 +1200,7 @@ int walk(const char* path, const char* binary, const char* only) {
     if (!openArchive(a, path)) return 1;
     std::vector<cr3::MapInfo> table;
     if (!readTable(path, binary, table)) return 1;
-    size_t maps = 0, settled = 0, points = 0, runs = 0, offFloor = 0, tunnels = 0, stuck = 0, skipped = 0;
+    size_t maps = 0, settled = 0, points = 0, runs = 0, offFloor = 0, tunnels = 0, stuck = 0, skipped = 0, unsettled = 0;
     for (const cr3::MapInfo& info : table) {
         if (only && info.name != only) continue;
         cr3::FieldMap field;
@@ -1238,7 +1245,7 @@ int walk(const char* path, const char* binary, const char* only) {
             const cr3::Vec3 rest = c.position();
             ++points;
             if (!(c.onGround() && floorBelow(rest))) {
-                allSettled = false;
+                allSettled = false, ++unsettled; // (a failure too: none of its directions walked)
                 std::printf("  %s: not on a floor after dropping at %s (%.3f %.3f %.3f -> %.3f %.3f %.3f)\n", info.name.c_str(),
                             from.c_str(), at[0], at[1], at[2], rest[0], rest[1], rest[2]);
                 continue;
@@ -1284,10 +1291,11 @@ int walk(const char* path, const char* binary, const char* only) {
         }
         settled += allSettled;
     }
-    std::printf("%zu maps walked (%zu without collision or defaultPos), from %zu points: %zu maps settled on a floor at all; "
+    std::printf("%zu maps walked (%zu without collision or defaultPos), from %zu points (%zu not settling): %zu maps settled on a floor at all; "
                 "%zu runs, %zu left the floor, %zu went through a wall, %zu didn't move (against a wall at once)\n",
-                maps, skipped, points, settled, runs, offFloor, tunnels, stuck);
-    return offFloor || tunnels ? 1 : 0;
+                maps, skipped, points, unsettled, settled, runs, offFloor, tunnels, stuck);
+    if (only && maps == 0) return std::fprintf(stderr, "%s: not walked (no such map, or none to walk on)\n", only), 1; // (a map asked for: nothing checked isn't a pass)
+    return offFloor || tunnels || unsettled ? 1 : 0;
 }
 
 int compareModels(const char* pa, const char* pb) {
@@ -1806,9 +1814,15 @@ int saveExport(const char* path, const char* save, const char* out) {
     cr3::GameState g;
     std::map<std::string, std::string> extra;
     if (!g.load(std::string(d.begin(), d.end()), &extra, &err)) return std::fprintf(stderr, "%s: %s\n", save, err.c_str()), 1;
+    // (a field's map and its whole place, or nothing written: never another map's numbers - an area's
+    // save, a t02 town the field data can't name - nor a place cut short)
     cr3::GameSavePlace place;
-    if (!extra["map"].empty()) place.map = extra["map"];
-    std::sscanf(extra["place"].c_str(), "%f %f %f %f", &place.position[0], &place.position[1], &place.position[2], &place.heading);
+    place.map = extra["map"];
+    int dungeon = 0, area = 0;
+    if (!cr3::saveMapPlace(place.map, dungeon, area))
+        return std::fprintf(stderr, "%s: its map (\"%s\") has no place in a game.dat\n", save, place.map.c_str()), 1;
+    if (std::sscanf(extra["place"].c_str(), "%f %f %f %f", &place.position[0], &place.position[1], &place.position[2], &place.heading) != 4)
+        return std::fprintf(stderr, "%s: no whole place\n", save), 1;
     place.playFrames = uint32_t(std::atol(extra["playtime"].c_str()));
     const auto bytes = cr3::writeGameSave(g, place, [&](int ch, int& hp, int& mp, int param[5]) {
         int eq[8];
@@ -1817,9 +1831,9 @@ int saveExport(const char* path, const char* save, const char* out) {
         hp = st.maxHp, mp = st.maxMp;
         for (int k = 0; k < 5; ++k) param[k] = st.param[k];
     });
-    std::FILE* f = std::fopen(out, "wb");
-    if (!f || std::fwrite(bytes.data(), 1, bytes.size(), f) != bytes.size()) return std::fprintf(stderr, "%s: can't write\n", out), 1;
-    std::fclose(f);
+    if (bytes.empty()) return std::fprintf(stderr, "%s: can't be written as a game.dat\n", save), 1;
+    // (written aside and moved over: a failed write leaves the save that was there, whole)
+    if (!crstorage::replaceFile(out, std::string(bytes.begin(), bytes.end()), &err)) return std::fprintf(stderr, "%s: %s\n", out, err.c_str()), 1;
     std::printf("%s: %zu bytes (map %s)\n", out, bytes.size(), place.map.c_str());
     return 0;
 }
@@ -1896,12 +1910,29 @@ int gltfcheck(const char* path, const char* which, const char* glb) {
         if (e.name.size() > 5 && e.name.compare(e.name.size() - 5, 5, ".geom") == 0 &&
             (!std::strcmp(which, "all") || e.name == std::string(which) + ".geom"))
             figures.push_back(e.name.substr(0, e.name.size() - 5));
+    if (figures.empty() && std::strcmp(which, "all")) return std::fprintf(stderr, "%s.geom: not in the archive\n", which), 1; // (nothing checked isn't a pass)
+    // (this run's own folder for its round trips: another run's on the same figure never removes this one's file)
+    std::filesystem::path tempDir;
+    if (!glb) {
+        std::error_code ec;
+        for (int attempt = 0; attempt < 16 && tempDir.empty(); ++attempt) {
+            const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+            const std::filesystem::path dir = std::filesystem::temp_directory_path(ec) / ("cr3tool_gltfcheck_" + std::to_string(stamp) + "_" + std::to_string(attempt));
+            if (!ec && std::filesystem::create_directory(dir, ec)) tempDir = dir;
+        }
+        if (tempDir.empty()) return std::fprintf(stderr, "no temporary folder for the round trips\n"), 1;
+    }
     int checked = 0, bad = 0, skipped = 0;
     for (const std::string& base : figures) {
         std::vector<uint8_t> d;
         cr3::Geom g;
         cr3::Skeleton sk;
-        if (!a.read(base + ".geom", d) || !cr3::parseGeom(d, g)) continue;
+        err.clear();
+        if (!a.read(base + ".geom", d, &err) || !cr3::parseGeom(d, g, &err)) { // (a figure not read: a failure, not one skipped)
+            std::printf("%s: geometry: %s\n", base.c_str(), err.c_str());
+            ++bad;
+            continue;
+        }
         if (a.read(base + ".skel", d)) cr3::parseSkeleton(d, sk);
         size_t tris = 0;
         for (cr3::GeomMesh& m : g.meshes) {
@@ -1939,7 +1970,7 @@ int gltfcheck(const char* path, const char* which, const char* glb) {
                 if (a.read(e.name, d) && an->parse(d) && an->joints() == int(sk.basePose.size())) fe.anims.emplace_back(e.name, an.get()), anims.push_back(std::move(an));
             }
         fe.absolute = !(base.size() > 1 && (base[0] == 'c' || base[0] == 'm' || base[0] == 'v') && std::isdigit(static_cast<unsigned char>(base[1])));
-        std::string file = glb ? glb : (std::filesystem::temp_directory_path() / ("cr3tool_gltfcheck_" + base + ".glb")).string();
+        std::string file = glb ? glb : (tempDir / (base + ".glb")).string();
         if (!glb && !cr3::exportFigureGlb(fe, file, &err)) { std::printf("%s: export: %s\n", base.c_str(), err.c_str()); ++bad; continue; }
         cr3::Geom r = g;
         std::vector<std::pair<std::string, cr3::Image>> pics;
@@ -2039,7 +2070,10 @@ int gltfcheck(const char* path, const char* which, const char* glb) {
                 if (dd < best && ja[j] != jb[i]) dd = std::sqrt(dd) + 1e-6; // (another joint's: second choice)
                 if (dd < best) best = dd, match[i] = j;
             }
-            restWorst = std::max(restWorst, std::sqrt(best));
+            // (the match's distance alone - its ranking has the UVs and the joint's penalty in it)
+            double dd = 0;
+            for (int c = 0; c < 3; ++c) dd += double(b0[i * 3 + size_t(c)] - a0[match[i] * 3 + size_t(c)]) * (b0[i * 3 + size_t(c)] - a0[match[i] * 3 + size_t(c)]);
+            restWorst = std::max(restWorst, std::sqrt(dd));
         }
         double worst = 0;
         std::string at = "base pose";
@@ -2063,6 +2097,10 @@ int gltfcheck(const char* path, const char* which, const char* glb) {
             std::printf("%s: %d meshes, %d vertices, %d triangles; size %.2f, base pose within %.5f (%.4f%%), %zu animations within %.5f (%.4f%%, %s)%s\n",
                         base.c_str(), st.meshes, st.vertices, st.triangles, size, restWorst, 100 * restWorst / size, fe.anims.size(), worst,
                         100 * worst / size, at.c_str(), fine ? "" : "  MISMATCH");
+    }
+    if (!tempDir.empty()) {
+        std::error_code ec;
+        std::filesystem::remove_all(tempDir, ec);
     }
     std::printf("%d figures checked, %d with a mismatch, %d without meshes\n", checked, bad, skipped);
     return bad ? 2 : 0;

@@ -1,7 +1,8 @@
 #!/bin/sh
 # The Vita's buttons, as the port takes them across any CR3 release: cr3view headless, its
 # virtual controller (CR3_PAD_SCRIPT) pressing, each case's log lines looked for in order.
-#   pad_vita_test.sh <cr3view> [case ...]   (CR3_VITA_DATA or CR3_DATA: any CR3 release - without one, skipped)
+#   pad_vita_test.sh <cr3view> [group ...]   (CR3_VITA_DATA or CR3_DATA: any CR3 release - without one, skipped;
+#   a group: a want line's name - one that no want line has, or none run, a failure)
 viewer=$1
 shift
 data=${CR3_VITA_DATA:-$CR3_DATA}
@@ -14,6 +15,7 @@ problems=0
 # run <case> <pad script> <expected lines, | between> -- <cr3view args>
 run() {
     name=$1 pad=$2 want=$3
+    ran=$((ran + 1))
     shift 3
     [ "$1" = "--" ] && shift
     # (the port's own text in English - the log lines looked for are its words - unless a case sets CR_UI_LANG itself)
@@ -32,8 +34,17 @@ run() {
     fi
 }
 
-cases="$*"
-want() { [ -z "$cases" ] || case " $cases " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+cases="$*" used= ran=0
+# want <group ...>: one of them asked for (all, nothing asked); each one asked for noted - a name no want
+# line has is refused at the end, not a pass that ran nothing
+want() {
+    [ -z "$cases" ] && return 0
+    hit=1
+    for g; do
+        case " $cases " in *" $g "*) used="$used $g " hit=0 ;; esac
+    done
+    return $hit
+}
 
 # CampFieldMenu (FUN_811116b4): △ opens on Camp, ← ↑ / ↓ the cursor round the shown buttons, × shuts, ○ presses
 want field-bar && run field-bar "3:north 3.5:left 4:up 4.5:up 5:down 5.5:down 6:south 7:north 7.5:east 9:quit" \
@@ -44,7 +55,7 @@ want field-bar && run field-bar "3:north 3.5:left 4:up 4.5:up 5:down 5.5:down 6:
 # in while the first is in use is opened too, and a button on it takes over; a nudge on the first takes nothing (the
 # stick pushed past half way after it takes it back, so its "now" comes after lx=1), and with the one in use taken out
 # the other goes on. A controller not the run's own (foreign: as a real pad or another program's would be) is left out
-{ want two-pads || want controllers; } && run two-pads "0.5:foreign 1:plug 3:north 3.5:left 4:use=1 4.2:lx=0.3 5:lx=1 5.3:lx=0 6:south 7:unplug 8:north 9:quit" \
+want two-pads controllers && run two-pads "0.5:foreign 1:plug 3:north 3.5:left 4:use=1 4.2:lx=0.3 5:lx=1 5.3:lx=0 6:south 7:unplug 8:north 9:quit" \
     "test controller: foreign|controller: CR3-U test controller ignored (test run)|test controller: plug|controller: CR3-U test controller (also open|controller: now CR3-U test controller|field: the buttons opened|field: the cursor on 101|test controller: lx=0.3|test controller: lx=1|controller: now CR3-U test controller|field: the buttons closed|test controller: unplug|controller: CR3-U test controller|field: the buttons opened" \
     -- --area t0101 --flag 26 --flag 27
 
@@ -156,6 +167,11 @@ case_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 for group in shop camp battle; do
     [ ! -f "$case_dir/pad_${group}_cases.sh" ] || . "$case_dir/pad_${group}_cases.sh"
 done
+
+for c in $cases; do
+    case "$used" in *" $c "*) ;; *) echo "$c: no such group"; problems=$((problems + 1)) ;; esac
+done
+[ "$ran" -gt 0 ] || { echo "no case ran"; problems=$((problems + 1)); }
 
 echo "the Vita's buttons: $problems problems"
 [ "$problems" -eq 0 ]
