@@ -1062,7 +1062,21 @@ static int vitaSharedSelfTest() {
     // a trilogy setup cut short with the others carried into its staged copy: put back before the sweep
     fs::create_directories(fs::u8path(v + "PCSG00457.part"), ec);
     fs::rename(fs::u8path(t + "CRO"), fs::u8path(v + "PCSG00457.part/CRO"), ec);
+    put(v + "PCSG00457.carried", "CRO\n"); // (its list, as the carry writes it before the first goes)
     check(cr3::vitaUncarry(g, game) && has(t + "CRO/marker.txt"), "carried parts put back");
+    // another port's setup cut short after carrying CR3's parts into its .part (its list names them): CR3's put back,
+    // that port's own staged copy (not named) dropped
+    fs::create_directories(fs::u8path(v + "PCSG00457.part/CR2"), ec);
+    put(v + "PCSG00457.part/CR2/staged.txt");
+    fs::rename(fs::u8path(t + "CRO"), fs::u8path(v + "PCSG00457.part/CRO"), ec);
+    put(v + "PCSG00457.part/CR3/mine.txt"), put(v + "PCSG00457.part/CR3.self");
+    put(v + "PCSG00457.carried", "CR3\nCR3.self\nCRO\n");
+    fs::remove_all(fs::u8path(t + "CR2"), ec); // (a first CR2 setup: nothing of CR2's there before)
+    check(cr3::vitaUncarry(g, game) && has(t + "CR3/mine.txt") && has(t + "CR3.self") && has(t + "CRO/marker.txt"),
+          "another port's cut-short carry: CR3's and CRO's back");
+    check(!has(t + "CR2") && !has(v + "PCSG00457.carried"), "its own staged copy not put in place; the list gone");
+    fs::remove_all(fs::u8path(v + "PCSG00457.part"), ec), fs::remove_all(fs::u8path(t + "CR3"), ec), fs::remove(fs::u8path(t + "CR3.self"), ec);
+    put(t + "CR2/marker.txt");
     // a setup cut short between its promote's two renames: a lone PCSG00457.old holding the others - put back, then carried
     fs::rename(fs::u8path(noSlashPath(t)), fs::u8path(v + "PCSG00457.old"), ec);
     check(cr3::runSetup(g, game, "", out) && has(t + "CR3/synthetic-release.txt"), "the setup after a lone .old");

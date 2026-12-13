@@ -1462,15 +1462,39 @@ bool realDir(const std::string& p) { // (a folder, not a link to one)
 }
 // The other games' entries a trilogy setup carried into its staged copy (`part`) put back: into `done` - its .old where a
 // promote couldn't put that back -, made anew where neither is there. False: one couldn't go back (`part` is then kept, not
-// removed: nothing lost)
-bool putCarriedBack(const std::string& part, const std::string& done, const std::string& tri) {
+// removed: nothing lost). `anyPort` (recovering a .part a run cut short - maybe another port's, whose own game isn't this
+// one's): the entries its PCSG00457.carried names, any game's - one whose place in `done` (or its .old) is empty goes back;
+// one whose place is taken, or not named, is that run's staged copy, dropped with the .part
+// (<v>PCSG00457.carried, beside it: the entries a setup is carrying, written before the first goes - a run cut short says
+// what it took; gone once they're in the new copy's place or back)
+std::string carriedList(const std::string& done) { return noSlash(done) + ".carried"; }
+bool putCarriedBack(const std::string& part, const std::string& done, const std::string& tri, bool anyPort = false) {
+    const std::string old = noSlash(done) + ".old/", list = carriedList(done);
     std::vector<std::string> left;
-    for (const std::string& e : otherTrilogyEntries(tri))
-        if (present(part + e)) left.push_back(e);
-    if (left.empty()) return true;
+    if (anyPort) {
+        std::vector<std::string> named; // (the list's; none: nothing was carried - the .part is the staged copy alone,
+        // maybe cut short mid-copy: never put in place)
+        if (SDL_IOStream* f = SDL_IOFromFile(list.c_str(), "rb")) {
+            char buf[512];
+            const size_t n = SDL_ReadIO(f, buf, sizeof buf - 1);
+            SDL_CloseIO(f);
+            std::string text(buf, n), line;
+            for (char c : text + "\n")
+                if (c == '\n' || c == '\r') {
+                    for (const char* game : kGames)
+                        for (const std::string& e : trilogyEntries(game))
+                            if (line == e) named.push_back(e);
+                    line.clear();
+                } else line += c;
+        }
+        for (const std::string& e : named)
+            if (present(part + e) && !present(done + e) && !present(old + e)) left.push_back(e);
+    } else
+        for (const std::string& e : otherTrilogyEntries(tri))
+            if (present(part + e)) left.push_back(e);
+    if (left.empty()) return SDL_RemovePath(list.c_str()), true;
     std::string to = done;
     if (!realDir(done)) {
-        const std::string old = noSlash(done) + ".old/";
         if (realDir(old)) to = old;
         else if (present(done) || !SDL_CreateDirectory(done.c_str())) to.clear();
     }
@@ -1478,6 +1502,7 @@ bool putCarriedBack(const std::string& part, const std::string& done, const std:
     for (const std::string& e : left)
         all = all && !present(to + e) && SDL_RenamePath((part + e).c_str(), (to + e).c_str());
     if (!all) SDL_Log("setup: the other games' parts carried into %s couldn't all go back to %s - kept there", part.c_str(), done.c_str());
+    else SDL_RemovePath(list.c_str());
     return all;
 }
 
@@ -1491,7 +1516,7 @@ int installVita(const SetupGame& g, const VitaInstall& in, const std::string& r,
     const std::string v = r + "vita/", part = v + name + ".part/", done = v + name + "/";
     if (!isDir(v) && !SDL_CreateDirectory(v.c_str())) return 0;
     if (isDir(part)) { // (one a run cut short left: the other games' parts carried into it back first)
-        if (in.trilogy && realDir(part) && !putCarriedBack(part, done, tri)) return 0;
+        if (in.trilogy && realDir(part) && !putCarriedBack(part, done, tri, true)) return 0;
         removeTree(part);
     }
     if (in.trilogy) { // (a lone PCSG00457.old a run cut short left - the other games' parts in it: put back first, or the
@@ -1590,16 +1615,26 @@ int installVita(const SetupGame& g, const VitaInstall& in, const std::string& r,
     // game folders are one - an AppImage's folder, /Applications. Their games and programs go along into the new copy, and
     // back if it doesn't take the place. A link there is replaced as a link: what it points to is left as it is)
     bool carried = true;
-    if (in.trilogy && realDir(done))
+    if (in.trilogy && realDir(done)) {
+        std::string names; // (what goes, said first: a run cut short in the middle leaves it for the next to put back)
+        for (const std::string& e : otherTrilogyEntries(tri))
+            if (present(done + e)) names += e + "\n";
+        if (!names.empty()) {
+            SDL_IOStream* f = SDL_IOFromFile(carriedList(done).c_str(), "wb");
+            carried = f && SDL_WriteIO(f, names.data(), names.size()) == names.size();
+            if (f) carried = SDL_CloseIO(f) && carried;
+        }
         for (const std::string& e : otherTrilogyEntries(tri))
             if (carried && present(done + e)) {
                 if (present(part + e)) removeTree(part + e); // (never the dump's: the copy set up there is that game's)
                 carried = SDL_RenamePath((done + e).c_str(), (part + e).c_str());
             }
+    }
     if (!carried || !promote(part, done)) {
         if (!in.trilogy || putCarriedBack(part, done, tri)) removeTree(part);
         return 0;
     }
+    if (in.trilogy) SDL_RemovePath(carriedList(done).c_str()); // (they're in the new copy's place)
     dest = in.trilogy ? done + tri + "/" : done;
     return 1;
 }
@@ -1756,7 +1791,7 @@ bool vitaDropOld(const SetupGame& g, const std::string& folder) {
 bool vitaUncarry(const SetupGame& g, const std::string& folder) {
     if (!*g.trilogyDir) return true;
     const std::string v = withSlash(folder) + "vita/", part = v + "PCSG00457.part/";
-    return !realDir(part) || putCarriedBack(part, v + "PCSG00457/", g.trilogyDir);
+    return !realDir(part) || putCarriedBack(part, v + "PCSG00457/", g.trilogyDir, true);
 }
 
 bool runSetup(const SetupGame& g, const std::string& folder, const std::string& fallback, SetupResult& out) {
