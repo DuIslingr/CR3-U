@@ -36,6 +36,7 @@ bool readGameSave(const std::vector<uint8_t>& d, GameState& g, GameSavePlace& pl
                   std::string* error = nullptr);
 // a character's most HP, MP and parameters (from 0) - for the records written
 using SaveStats = std::function<void(int character, int& maxHp, int& maxMp, int param[5])>;
+// (empty: `place.map` not one the field data can name - saveMapPlace's t01NN / dDDNN)
 std::vector<uint8_t> writeGameSave(const GameState& g, const GameSavePlace& place, const SaveStats& stats);
 
 // system.dat: the flags 0..991 into `g`; its options (cr3_system_data, 6 words) as they are

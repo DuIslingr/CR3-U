@@ -83,6 +83,13 @@ bool saveMapPlace(const std::string& map, int& dungeon, int& area) {
 
 bool readGameSave(const std::vector<uint8_t>& d, GameState& g, GameSavePlace& place, bool* crcOk, std::string* error) {
     if (!checkHeader(d, kGameSaveSize, crcOk, error)) return false;
+    // (the map first, before anything is taken: a name of two digits each - dungeon 0 .. 99, area
+    // 0 .. 98 -, never an area + 1 past the int)
+    const int32_t dungeon = int32_t(rd32(d, kField)), area = int32_t(rd32(d, kField + 4));
+    if (dungeon < 0 || dungeon > 99 || area < 0 || area > 98) {
+        if (error) *error = "its map is out of range (" + std::to_string(dungeon) + ", " + std::to_string(area) + ")";
+        return false;
+    }
     place.playFrames = rd32(d, kGameData);
     // cr3_common_data
     const size_t c = kCommon;
@@ -104,7 +111,7 @@ bool readGameSave(const std::vector<uint8_t>& d, GameState& g, GameSavePlace& pl
     }
     // cr3_field_data
     const size_t f = kField;
-    place.map = saveMapName(int32_t(rd32(d, f)), int32_t(rd32(d, f + 4)));
+    place.map = saveMapName(dungeon, area);
     saveMapPlace(place.map, g.dungeon, g.area);
     g.active = rd32(d, f + 8) == 1 ? 1 : 0;
     for (int k = 0; k < 3; ++k) place.position[k] = rdf(d, f + 0x10 + size_t(k) * 4);
@@ -128,6 +135,8 @@ bool readGameSave(const std::vector<uint8_t>& d, GameState& g, GameSavePlace& pl
 }
 
 std::vector<uint8_t> writeGameSave(const GameState& g, const GameSavePlace& place, const SaveStats& stats) {
+    int dungeon = 0, area = 0;
+    if (!saveMapPlace(place.map, dungeon, area)) return {}; // (a map the field data can't name - not another map's in its place)
     std::vector<uint8_t> d(kGameSaveSize, 0);
     wr32(d, kGameData, place.playFrames);
     const size_t c = kCommon;
@@ -150,8 +159,6 @@ std::vector<uint8_t> writeGameSave(const GameState& g, const GameSavePlace& plac
         for (int e = 0; e < 8; ++e) wr16(d, p + 0x3c + size_t(e) * 2, g.equip[ch][e]);
     }
     const size_t f = kField;
-    int dungeon = 10, area = 19;
-    saveMapPlace(place.map, dungeon, area);
     wr32(d, f, uint32_t(dungeon)), wr32(d, f + 4, uint32_t(area));
     wr32(d, f + 8, uint32_t(g.active));
     wr32(d, f + 0xc, 0xfffffffeu); // (Commit_GameData's: entered from a save)
