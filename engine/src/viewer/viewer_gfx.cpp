@@ -1908,7 +1908,9 @@ void Viewer::advance(float dt, float sx, float sy, bool run) {
     audio.setVolumes(float(optionVolume[0]) / 100.0f, float(optionVolume[1]) / 100.0f, float(optionVolume[2]) / 100.0f);
     audio.update(dt);
     updateVistaSlash();
-    if (optionsWasOpen && !optionsOpen && scriptSaves) writeSystem(); // (OptionMenu's end: Cr3Util_Save_SystemData)
+    if (optionsWasOpen && !optionsOpen && scriptSaves && !writeSystem()) // (OptionMenu's end: Cr3Util_Save_SystemData)
+        SDL_Log("options: the settings not saved yet"); // (as a save's system.txt: retried below)
+    if (systemPending && uiClock >= systemRetryAt) writeSystem(); // (system.txt not written: again every 5 s, by itself - no save slot rewritten for it)
     optionsWasOpen = optionsOpen;
     // (--input wait:<seconds>: tests - the inputs after it held that long, whatever runs meanwhile:
     // the field, a vista, a battle, the title)

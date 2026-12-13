@@ -5101,7 +5101,7 @@ void Viewer::chooseCampOptions(int id) {
         audio.playSe(id == kTapTitleYes ? "com_003" : "com_004", false);
         if (id == kTapTitleYes) {
             SDL_Log("options: to the title screen (0x1a3 Yes)");
-            if (scriptSaves) writeSystem();
+            if (scriptSaves && !writeSystem()) SDL_Log("options: the settings not saved yet"); // (as a save's system.txt: retried in 5 s)
             cr3Camp.stage = 0, cr3Camp.since = 0, cr3Reboot = true;
         }
         return;
@@ -5174,7 +5174,7 @@ void Viewer::chooseCampOptions(int id) {
         audio.playSe("com_004", false);
         cr3Camp.stage = co.from ? 0 : 1, cr3Camp.since = 0; // (from the title or a battle: back to it)
         co.from = 0;
-        if (scriptSaves) writeSystem(); // (Cr3Util_Save_SystemData)
+        if (scriptSaves && !writeSystem()) SDL_Log("options: the settings not saved yet"); // (Cr3Util_Save_SystemData; as a save's system.txt: retried in 5 s)
         return;
     }
     if (id >= 400 && id < 400 + kOptionTabs && id - 400 != co.tab) co.tab = id - 400, co.footer = false, audio.playSe("com_002", false), SDL_Log("options: tab %d", co.tab);

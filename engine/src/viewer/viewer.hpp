@@ -878,7 +878,11 @@ struct Viewer {
     int systemOptions[6] = {-1, -1, -1, -1, -1, -1}; // (+ fieldTouchMode: the Controls' hands - DBLoadPlayer::ReadSaveData_Option)
     void readSystem();
     void applySystem(bool importFlags = true);
-    void writeSystem();
+    bool writeSystem(); // (false: not written - tried again on its own, below)
+    // system.txt not written: tried again every 5 s by itself (advance), so a save whose slot was
+    // written isn't rewritten for it; dropped where the session is (resetSessionUi)
+    bool systemPending = false;
+    float systemRetryAt = 0;
     void resetForNewSession();
     void newGame();
     bool startBattle(int id, const int party[2]);

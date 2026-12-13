@@ -298,11 +298,9 @@ void Viewer::applySystem(bool importFlags) {
     if (systemOptions[5] == 0 || systemOptions[5] == 1) campOptions.hands = systemOptions[5];
 }
 
-// writeSystem's last result (viewer.hpp keeps it void): a save that wrote its slot but not
-// system.txt is reported and retried as a failed one, not taken as done
-static bool systemWritten = true;
-
-void Viewer::writeSystem() {
+// system.txt written (false: not - systemPending, tried again in 5 s on its own, so a save that
+// wrote its slot is reported as failed but its slot not rewritten for it)
+bool Viewer::writeSystem() {
     systemRead = systemFound = true;
     systemFlags.clear();
     for (int n = 0; n < kSystemFlags; ++n)
@@ -315,8 +313,10 @@ void Viewer::writeSystem() {
     for (int v : o) text += " " + std::to_string(v);
     text += "\n";
     std::string error;
-    systemWritten = crstorage::replaceFile(savePath("system.txt"), text, &error);
-    if (!systemWritten) SDL_Log("system save failed: %s", error.c_str());
+    const bool ok = crstorage::replaceFile(savePath("system.txt"), text, &error);
+    if (!ok) SDL_Log("system save failed: %s - tried again in 5 s", error.c_str());
+    systemPending = !ok, systemRetryAt = ok ? 0 : uiClock + 5.0f;
+    return ok;
 }
 
 // Fresh game / retry boundary. System settings are applied by newGame;
@@ -1610,7 +1610,7 @@ void Viewer::enterCr3Save(bool vs) {
     }
     // A failed existing load is never an empty slot. In particular,
     // do not let the prologue's autosave overwrite an unreadable file.
-    cr3Playing = cr3SavePending = false;
+    cr3Playing = cr3SavePending = systemPending = false;
     cr3SaveRetryAt = 0;
     if (startCr3Title()) {
         cr3Title.stage = 4;
@@ -2183,6 +2183,7 @@ void Viewer::resetSessionUi() {
     inputDialog.open = false;
     areaMode = cr3BattleMode = cr3Playing = cr3SavePending = false;
     cr3SaveRetryAt = 0;
+    systemPending = false; // (a retry's flags would be the next session's: the next save writes it)
     areaEvents.reset();
     cr3BattleEvents.reset();
     geneLabWasOpen = false;
@@ -2564,8 +2565,7 @@ bool Viewer::writeSave(const char* file) {
     if (!ok) SDL_Log("save failed: %s", error.c_str());
     SDL_Log("save: %s %s", path.c_str(), ok ? "written" : "not written");
     if (ok && std::strcmp(file, "save1.txt") == 0) { // (SaveConfirmationMenu: Cr3Util_Save_SystemData too - its failure the save's)
-        writeSystem();
-        return systemWritten;
+        return writeSystem();
     }
     return ok;
 }
@@ -2588,13 +2588,12 @@ bool Viewer::writeCr3Save() {
     const bool ok = crstorage::replaceFile(path, text, &error);
     if (!ok) SDL_Log("save failed: %s", error.c_str());
     SDL_Log("save: %s %s (%s)", path.c_str(), ok ? "written" : "not written", area.name.c_str());
-    bool done = ok;
-    if (ok) writeSystem(), done = systemWritten; // (system.txt not written: still pending, the whole save tried again)
+    const bool system = ok && writeSystem(); // (not written: reported, and retried on its own - systemPending -, the slot done)
     if (cr3Playing) {
-        cr3SavePending = !done;
-        cr3SaveRetryAt = done ? 0 : uiClock + 5.0f;
+        cr3SavePending = !ok;
+        cr3SaveRetryAt = ok ? 0 : uiClock + 5.0f;
     }
-    return done;
+    return ok && system;
 }
 
 std::string Viewer::readSaveText(int slot) {
