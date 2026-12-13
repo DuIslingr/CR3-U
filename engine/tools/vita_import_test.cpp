@@ -96,6 +96,35 @@ void pack(const fs::path &p, const std::vector<Packed> &entries, bool sevenZip =
     check(archive_write_close(a) == ARCHIVE_OK, "archive close");
     archive_write_free(a);
 }
+// an export whose save comes after `pad` zero bytes in notes.dat (written a MB at a time): what passing over notes.dat
+// decodes - all of it, in a solid 7z
+void packPadded(const fs::path &p, uint64_t pad, const std::string &save, bool sevenZip) {
+    archive *a = archive_write_new();
+    check(a && (sevenZip ? archive_write_set_format_7zip(a) : archive_write_set_format_zip(a)) == ARCHIVE_OK, "archive format");
+    if (sevenZip) // (one solid folder still; deflate: quicker to make than LZMA)
+        check(archive_write_set_format_option(a, "7zip", "compression", "deflate") == ARCHIVE_OK, "archive compression");
+    check(archive_write_open_filename(a, p.u8string().c_str()) == ARCHIVE_OK, "archive open");
+    const std::string zeros(1u << 20, '\0');
+    for (const auto &[name, size] : {std::pair<const char *, uint64_t>{"PCSG00457/notes.dat", pad}, {"PCSG00457/SAVEDATA0031.bin", save.size()}}) {
+        archive_entry *e = archive_entry_new();
+        archive_entry_set_pathname(e, name);
+        archive_entry_set_perm(e, 0644);
+        archive_entry_set_filetype(e, AE_IFREG);
+        archive_entry_set_size(e, la_int64_t(size));
+        check(archive_write_header(a, e) == ARCHIVE_OK, "archive entry");
+        if (size == pad)
+            for (uint64_t left = pad; left;) {
+                const size_t n = size_t(std::min<uint64_t>(left, zeros.size()));
+                check(archive_write_data(a, zeros.data(), n) == la_ssize_t(n), "archive data");
+                left -= n;
+            }
+        else
+            check(archive_write_data(a, save.data(), save.size()) == la_ssize_t(save.size()), "archive data");
+        archive_entry_free(e);
+    }
+    check(archive_write_close(a) == ARCHIVE_OK, "archive close");
+    archive_write_free(a);
+}
 // an archive import's folders left under the profile's
 int leftovers(const fs::path &d) {
     int n = 0;
@@ -280,6 +309,15 @@ int main() {
             rejects([&] { prepareArchive(twice.u8string(), profile.u8string(), "cr3"); });
             pack(large, {{"SAVEDATA0031.bin", std::string(9u << 20, '\0')}});
             rejects([&] { prepareArchive(large.u8string(), profile.u8string(), "cr3"); });
+            // (what isn't a save, as decoded, bounded too: a small archive's gigabytes of padding before its save refused)
+            const fs::path padded = root / "padded.7z";
+            packPadded(padded, 1u << 20, save, true);
+            fs::remove_all(unpacked);
+            fs::create_directory(unpacked);
+            check(unpackSaves(padded.u8string(), unpacked.u8string()).size() == 1, "A save after a MB of padding");
+            packPadded(padded, (256u << 20) + 1, save, true);
+            check(fs::file_size(padded) < (1u << 20), "the padded 7z is small");
+            rejects([&] { prepareArchive(padded.u8string(), profile.u8string(), "cr3"); });
             check(leftovers(profile) == 0, "Refused archive import folder left behind");
             std::cout << "archive: saves only, flat, 7z, prepared, folder removed, refusals passed\n";
         }

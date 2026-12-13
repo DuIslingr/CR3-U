@@ -21,6 +21,10 @@ namespace {
 constexpr uint64_t kMaxSave = 8u << 20;      // (a save is some KB: CR3's compressed JSON, the others' fixed records)
 constexpr size_t kMaxSaves = 64;             // (four games' SAVEDATA00n0 .. 00n3 are 16)
 constexpr uint64_t kMaxArchive = 256u << 20; // (an export's archive is small; a game dump picked by mistake stops here)
+// (the entries passed over - not saves -, as decoded: a solid 7z or RAR decodes each to reach the next, so a small archive
+// could hold gigabytes of them before its save, the game thread unpacking them all. An export's others - sce_sys/, another
+// game's saves - are some MB)
+constexpr uint64_t kMaxSkipped = 256u << 20;
 const std::string kFolderPrefix = ".vita-import-archive-";
 
 // SAVEDATA####.bin
@@ -64,6 +68,7 @@ std::vector<std::string> unpackSaves(const std::string &path, const std::string 
     std::vector<char> buf(1 << 16);
     archive_entry *e = nullptr;
     int r;
+    uint64_t skipped = 0;
     while ((r = archive_read_next_header(a.get(), &e)) == ARCHIVE_OK || r == ARCHIVE_WARN) {
         const char *n = archive_entry_pathname_utf8(e);
         if (!n)
@@ -74,7 +79,20 @@ std::vector<std::string> unpackSaves(const std::string &path, const std::string 
         // (only a regular file - not a link, hard or symbolic, nor a folder - inside the archive's folder)
         if (!inside(name) || !saveName(base) || archive_entry_filetype(e) != AE_IFREG || archive_entry_hardlink(e) ||
             archive_entry_symlink(e)) {
-            archive_read_data_skip(a.get());
+            // (counted by the size it says it is - what passing over it decodes, at most -; one that doesn't say: read through,
+            // counted as it decodes)
+            if (archive_entry_size_is_set(e)) {
+                const la_int64_t size = archive_entry_size(e);
+                if (size > 0 && (skipped += uint64_t(size)) > kMaxSkipped)
+                    throw Error("The archive holds too much besides saves.");
+                archive_read_data_skip(a.get());
+            } else
+                for (la_ssize_t got; (got = archive_read_data(a.get(), buf.data(), buf.size())) != 0;) {
+                    if (got < 0)
+                        throw Error("The archive can't be read: " + why());
+                    if ((skipped += uint64_t(got)) > kMaxSkipped)
+                        throw Error("The archive holds too much besides saves.");
+                }
             continue;
         }
         if (!seen.insert(base).second)
