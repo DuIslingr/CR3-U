@@ -8,6 +8,7 @@
 #include <cstring>
 #include <map>
 #include <set>
+#include <vector>
 
 #include <SDL3/SDL.h>
 
@@ -271,10 +272,21 @@ const char* unreadable(const cgltf_data* data) {
         if (a.offset > room || element > room - a.offset) return "an accessor past its buffer view";
         if (a.count > 1 && a.stride && (a.count - 1) > (room - a.offset - element) / a.stride) return "an accessor past its buffer view";
     }
+    // (each node's chain walked once: 1 on the chain being walked, 2 known to reach a root - a chain
+    // meeting a 2 stops there, one meeting a 1 is a loop)
+    std::vector<uint8_t> seen(data->nodes_count, 0);
     for (cgltf_size i = 0; i < data->nodes_count; ++i) {
-        cgltf_size up = 0;
-        for (const cgltf_node* n = data->nodes[i].parent; n; n = n->parent)
-            if (++up > data->nodes_count) return "nodes that are their own parents";
+        cgltf_size n = i;
+        for (;;) {
+            if (seen[n] == 2) break;
+            if (seen[n] == 1) return "nodes that are their own parents";
+            seen[n] = 1;
+            const cgltf_node* up = data->nodes[n].parent;
+            if (!up) break;
+            n = cgltf_size(up - data->nodes); // (cgltf's parents: always one of data->nodes)
+        }
+        for (const cgltf_node* m = &data->nodes[i]; m && seen[cgltf_size(m - data->nodes)] == 1; m = m->parent)
+            seen[cgltf_size(m - data->nodes)] = 2;
     }
     return nullptr;
 }

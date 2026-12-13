@@ -273,13 +273,15 @@ void Animation::evaluate(float frame, std::vector<JointTransform>& pose, std::ve
         if (user->size() <= c) user->resize(size_t(c) + 1, 0.0f);
         return &(*user)[c];
     };
-    for (size_t i = 0; i < tables_[3].size(); ++i)
+    // (a constant table whose values' offset is none - 0, or one outside the file - read from nowhere:
+    // never the header at 0)
+    for (size_t i = 0; constU_ && i < tables_[3].size(); ++i)
         if (float* o = userAt(tables_[3][i])) f32(constU_ + 4 * i, *o);
-    for (size_t i = 0; i < tables_[0].size(); ++i)
+    for (size_t i = 0; constR_ && i < tables_[0].size(); ++i)
         if (JointTransform* j = joint(tables_[0][i]); j && constR_ + 6 * i + 6 <= d_.size()) quat48(&d_[constR_ + 6 * i], j->rotation);
-    for (size_t i = 0; i < tables_[1].size(); ++i)
+    for (size_t i = 0; constT_ && i < tables_[1].size(); ++i)
         if (JointTransform* j = joint(tables_[1][i])) vec3(constT_ + 12 * i, j->translation);
-    for (size_t i = 0; i < tables_[2].size(); ++i)
+    for (size_t i = 0; constS_ && i < tables_[2].size(); ++i)
         if (JointTransform* j = joint(tables_[2][i])) vec3(constS_ + 12 * i, j->scale);
     if (sets_.empty() || !(counts_[4] || counts_[5] || counts_[6] || (user && counts_[7]))) return;
     frame = std::clamp(frame, 0.0f, float(std::max(frames_ - 1, 0)));

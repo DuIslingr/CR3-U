@@ -1,6 +1,7 @@
 // The release's parsers on malformed input (CodeRabbit parts 5a and 5b): doboz, an MDB1 inside a zip
 // member, an MP4's video and sound tables, CAF packet tables, ATRAC9 configs, Spark effects and EA04
-// animations. Synthetic files built here; no game assets.
+// animations, a PVRTC texture. Synthetic files built here; no game assets.
+#include "assets/image.hpp"
 #include "assets/movie.hpp"
 #include "assets/mvgl.hpp"
 #include "assets/skeleton.hpp"
@@ -404,14 +405,44 @@ int main() {
         cr3::Animation anim;
         std::string why;
         check(anim.parse(d, &why) && anim.joints() == 1, "EA04: one joint, two constant translations");
-        // (the pose's room for 8, its size 1: joint 5's would-be place holds a default transform to compare)
-        std::vector<cr3::JointTransform> pose(8);
-        pose.resize(1);
+        // (a write past the pose's one joint: for a bounds-checking build to catch - nothing past it read here)
+        std::vector<cr3::JointTransform> pose(1);
         anim.evaluate(0, pose);
-        const cr3::JointTransform& past = pose.data()[5];
         check(pose.size() == 1 && pose[0].translation[0] == 1 && pose[0].translation[1] == 2 && pose[0].translation[2] == 3,
               "EA04: joint 0's translation set");
-        check(past.translation[0] == 0 && past.translation[1] == 0 && past.translation[2] == 0, "EA04: joint 5, past the pose, not written");
+    }
+    // EA04: a constant table's offset past the file's end - none, its joint left as it was (not the header)
+    {
+        cr3::gWideAnimations = false;
+        Bytes d(0x80, 0);
+        std::memcpy(d.data(), "40AE", 4);
+        le16(d, 0x0e, 1), le16(d, 0x10, 1); // (1 joint, 1 frame, no frame sets)
+        le16(d, 0x16 + 2, 1);              // (1 constant translation, joint 0)
+        le32(d, 0x40, 0x100);              // (its values at 0x140: past the file)
+        const float header[2] = {5, 30};   // (the duration and rate the header would give as x and y)
+        std::memcpy(&d[4], header, sizeof header);
+        cr3::Animation anim;
+        std::string why;
+        check(anim.parse(d, &why), "EA04: a constant offset past the end still parses");
+        std::vector<cr3::JointTransform> pose(1);
+        pose[0].translation[0] = 4;
+        anim.evaluate(0, pose);
+        check(pose[0].translation[0] == 4 && pose[0].translation[1] == 0 && pose[0].translation[2] == 0,
+              "EA04: a constant offset past the end leaves the joint as it was");
+    }
+
+    // PVR2 PVRTC4 9 x 8: 3 x 2 blocks (pixel 8's own block the third), so 32 bytes (2 x 2) refused
+    {
+        auto pvr = [](size_t payload) {
+            Bytes f(0x34 + payload, 0);
+            le32(f, 0, 0x34), le32(f, 4, 8), le32(f, 8, 9), le32(f, 0x10, 0x19);
+            std::memcpy(&f[0x2c], "PVR!", 4);
+            return f;
+        };
+        cr3::Image img;
+        check(!cr3::decodeImg(pvr(32), img), "PVRTC4 9x8: 32 bytes (a 2 x 2 grid) refused");
+        check(cr3::decodeImg(pvr(48), img) && img.width == 9 && img.height == 8 && img.rgba.size() == 9 * 8 * 4,
+              "PVRTC4 9x8: 48 bytes (3 x 2 blocks) decoded");
     }
 
     std::printf("asset bounds: %d problems\n", problems);

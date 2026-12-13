@@ -122,10 +122,14 @@ void decodePacked(const uint8_t* src, int w, int h, const Packed& f, bool lumAlp
     }
 }
 
-// the bytes decodePvrtc4 reads for w x h: its blocks (2 x 2 at the least) by their twiddled order - a
-// side not a power of two puts some past the grid's count
+// a PVRTC4 side's blocks: 4 pixels each, rounded up (a pixel's own block, x >> 2, always one of them),
+// 2 at the least
+uint32_t pvrtcBlocks(int side) { return side < 8 ? 2 : uint32_t(side + 3) / 4; }
+
+// the bytes decodePvrtc4 reads for w x h: its blocks by their twiddled order - a side not a power of
+// two puts some past the grid's count
 size_t pvrtcBytes(int w, int h) {
-    const uint32_t bw = w / 4 < 2 ? 2 : uint32_t(w / 4), bh = h / 4 < 2 ? 2 : uint32_t(h / 4);
+    const uint32_t bw = pvrtcBlocks(w), bh = pvrtcBlocks(h);
     if (!(bw & (bw - 1)) && !(bh & (bh - 1))) return size_t(bw) * bh * 8;
     size_t last = 0;
     for (uint32_t by = 0; by < bh; ++by)
@@ -139,7 +143,7 @@ constexpr int kMaxSide = 16384;
 } // namespace
 
 void decodePvrtc4(const uint8_t* src, int w, int h, uint8_t* dst) {
-    const int bw = w / 4 < 2 ? 2 : w / 4, bh = h / 4 < 2 ? 2 : h / 4;
+    const int bw = int(pvrtcBlocks(w)), bh = int(pvrtcBlocks(h));
     std::vector<uint8_t> colA(size_t(bw) * bh * 4), colB(size_t(bw) * bh * 4);
     std::vector<uint32_t> mod(size_t(bw) * bh), col(size_t(bw) * bh);
     for (int by = 0; by < bh; ++by)
