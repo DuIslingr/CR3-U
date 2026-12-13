@@ -98,6 +98,10 @@ struct Node {
     const uint8_t* hash(int i) const { return p + 0x338 + kHash * i; }
 };
 
+// a page of a shape the tree has: a leaf or an internal node, 9 keys at most (its hash slots - 10 an
+// internal node's - inside the page). Checked before pageIcv reads them
+bool pageShape(const Node& n) { return n.kind() <= 1 && n.count() <= 9; }
+
 // a page's integrity value: version 5 over the page past its parent's number; 3 and 4 chained over
 // its own hash slots (a leaf's keys', an internal node's children's)
 void pageIcv(const uint8_t ik[20], uint32_t version, const Node& n, uint8_t out[20]) {
@@ -245,6 +249,7 @@ Failure Image::readTree(const std::vector<uint8_t>& db) {
     reached[rootPage] = 1;
     {
         uint8_t icv[20];
+        if (!pageShape(node(rootPage))) return fail(Failure::Corrupt, "files.db's root page");
         pageIcv(headerKey_, version_, node(rootPage), icv);
         if (node(rootPage).parent() != 0xFFFFFFFF || std::memcmp(icv, db.data() + 0x38, 20) != 0) return fail(Failure::Corrupt, "files.db's root page");
     }
@@ -260,6 +265,7 @@ Failure Image::readTree(const std::vector<uint8_t>& db) {
                 const uint32_t c = n.index(int(j));
                 uint8_t icv[20];
                 if (c >= pages || reached[c] || node(c).parent() != p) return fail(Failure::Corrupt, "files.db page " + std::to_string(p) + "'s children");
+                if (!pageShape(node(c))) return fail(Failure::Corrupt, "files.db page " + std::to_string(c));
                 pageIcv(headerKey_, version_, node(c), icv);
                 if (std::memcmp(icv, n.hash(int(j)), 20) != 0) return fail(Failure::Corrupt, "files.db page " + std::to_string(c) + " doesn't check");
                 reached[c] = 1;
@@ -292,17 +298,32 @@ Failure Image::readTree(const std::vector<uint8_t>& db) {
     std::map<uint32_t, size_t> byIndex;
     for (size_t k = 0; k < found.size(); ++k)
         if (!byIndex.emplace(found[k].index, k).second) return fail(Failure::Corrupt, "files.db's index " + std::to_string(found[k].index) + " twice");
+    // (each directory's path made once and kept - every entry's whole chain of parents walked again
+    // was its depth squared -, none longer than a path can be)
+    constexpr size_t kMaxPath = 1024;
+    std::map<uint32_t, std::string> dirPaths;
     for (Entry& e : found) {
-        std::string path = e.name;
-        uint32_t up = e.parent;
-        for (size_t depth = 0; up != 0; ++depth) {
+        std::vector<size_t> above; // (the directories over it whose paths aren't known yet, the nearest first)
+        std::string base;
+        for (uint32_t up = e.parent; up != 0;) {
+            if (const auto known = dirPaths.find(up); known != dirPaths.end()) {
+                base = known->second;
+                break;
+            }
             const auto it = byIndex.find(up);
-            if (it == byIndex.end() || !found[it->second].directory || depth > found.size())
+            if (it == byIndex.end() || !found[it->second].directory || above.size() > found.size())
                 return fail(Failure::Corrupt, "files.db's entry \"" + e.name + "\" outside the tree");
-            path = found[it->second].name + "/" + path;
+            above.push_back(it->second);
             up = found[it->second].parent;
         }
-        e.path = std::move(path);
+        for (size_t k = above.size(); k-- > 0;) {
+            const Entry& d = found[above[k]];
+            base = base.empty() ? d.name : base + "/" + d.name; // (a name is never empty: the root's path is)
+            if (base.size() > kMaxPath) return fail(Failure::Corrupt, "files.db's entry \"" + e.name + "\": its path too long");
+            dirPaths.emplace(d.index, base);
+        }
+        e.path = base.empty() ? e.name : base + "/" + e.name;
+        if (e.path.size() > kMaxPath) return fail(Failure::Corrupt, "files.db's entry \"" + e.name + "\": its path too long");
     }
     std::sort(found.begin(), found.end(), [](const Entry& a, const Entry& b) { return a.index < b.index; });
     entries_ = std::move(found);

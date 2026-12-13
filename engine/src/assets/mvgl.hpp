@@ -19,7 +19,8 @@ namespace cr3 {
 // when it is malformed or does not decode to the size its header gives
 bool undoboz(const uint8_t* in, size_t inSize, std::vector<uint8_t>& out);
 
-// One .mvgl file - on its own, or stored (uncompressed) inside a zip: `base` its first byte there
+// One .mvgl file - on its own, or stored (uncompressed) inside a zip: `base` its first byte there,
+// `size` its length (0: to the host file's end) - its table and every entry's bytes kept inside it
 class MvglFile {
 public:
     struct Entry {
@@ -33,7 +34,7 @@ public:
     MvglFile& operator=(const MvglFile&) = delete;
     ~MvglFile();
 
-    bool open(const std::string& path, std::string* error = nullptr, uint64_t base = 0);
+    bool open(const std::string& path, std::string* error = nullptr, uint64_t base = 0, uint64_t size = 0);
     void close();
     bool isOpen() const { return file_ != nullptr; }
     const std::string& path() const { return path_; }
@@ -43,6 +44,7 @@ public:
 private:
     std::string path_;
     std::FILE* file_ = nullptr;
+    uint64_t end_ = 0; // (the archive's end in the host file: no entry read past it)
     std::vector<Entry> entries_;
 };
 
@@ -64,6 +66,7 @@ public:
     Database() = default;
     Database(const Database&) = delete;
     Database& operator=(const Database&) = delete;
+    ~Database() { close(); }
 
     // a release: its folder (an .app or the Payload above it; a Vita PCSG00500 / PCSG00457 folder
     // or its CR3/resources; an unpacked APK or a folder with the APK and the asset packs), one of
@@ -120,7 +123,7 @@ public:
     bool addAlias(const std::string& name, const std::string& of); // (false: `of` isn't here, or `name` is)
 
 private:
-    bool addArchive(const std::string& path, uint64_t base, bool overlay, std::string* error);
+    bool addArchive(const std::string& path, uint64_t base, bool overlay, std::string* error, uint64_t size = 0);
     bool readStored(const Entry& e, std::vector<uint8_t>& out, std::string* error) const;
     void addLoose(const std::string& path, const std::string& name, bool overlay);
 
@@ -139,12 +142,17 @@ private:
     };
     std::vector<Overlay> overlays_; // (addArchive / addLoose's `overlay`: into the last)
     std::unordered_map<std::string, Edit> edits_;
+    std::vector<std::pair<std::string, std::string>> aliases_; // (addAlias's: name, of - for overlays added after)
     int activeOverlay_ = -1;
+    // gWideAnimations as it was before this one set it (open succeeded), put back by close()
+    bool setWide_ = false, wideBefore_ = false;
 };
 
 // The release opened last is a 64-bit build's (iOS, Android): its animations' headers (EA04)
 // hold their offsets one word earlier (+0x30.. where the Vita's are at +0x34..), and nothing in
-// the files tells them apart. Database::open sets it; Animation::parse reads it
+// the files tells them apart. Database::open sets it once the release has opened (a failed open
+// leaves it as it was), close() - its destructor's too - puts back what it was before (a release
+// opened for a check while another is in use leaves that one's); Animation::parse reads it
 extern bool gWideAnimations;
 
 // The engine's code takes a release where CR2-U's took its one archive

@@ -104,13 +104,17 @@ bool zipEntries(std::FILE* f, uint64_t base, uint64_t size, std::vector<ZipEntry
 }
 
 // the .mvgl files a zip holds stored - and those in the zips it holds stored (an .apks: its
-// base.apk; an APK: assets/main.*.android.mvgl), as (offset, name)
-void storedArchives(std::FILE* f, uint64_t base, uint64_t size, int depth, std::vector<std::pair<uint64_t, std::string>>& out) {
+// base.apk; an APK: assets/main.*.android.mvgl), as (offset, name, length: its reads kept in the member)
+struct Stored {
+    uint64_t at, size;
+    std::string name;
+};
+void storedArchives(std::FILE* f, uint64_t base, uint64_t size, int depth, std::vector<Stored>& out) {
     std::vector<ZipEntry> es;
     if (!zipEntries(f, base, size, es)) return;
     for (const ZipEntry& e : es) {
         if (e.method != 0 || e.size != e.packed) continue;
-        if (endsWith(e.name, ".mvgl")) out.emplace_back(e.data, e.name);
+        if (endsWith(e.name, ".mvgl")) out.push_back({e.data, e.size, e.name});
         else if (depth > 0 && (endsWith(e.name, ".apk") || endsWith(e.name, ".zip") || e.name == "data"))
             storedArchives(f, e.data, e.size, depth - 1, out);
     }
@@ -151,6 +155,7 @@ bool inflateTo(std::FILE* f, const ZipEntry& e, const fs::path& to, const std::f
         r = inflate(&s, Z_NO_FLUSH);
         ok = ok && (r == Z_OK || r == Z_STREAM_END) && !(r == Z_OK && s.avail_in == 0 && left == 0 && s.avail_out != 0);
         const size_t got = buf.size() - s.avail_out;
+        ok = ok && got <= e.size - written; // (more than its declared size: not written, never taken)
         ok = ok && std::fwrite(buf.data(), 1, got, o) == got;
         written += got;
         if (onWritten && got) onWritten(written);
@@ -222,7 +227,7 @@ bool undoboz(const uint8_t* in, size_t inSize, std::vector<uint8_t>& out) {
         out.assign(in + p, in + p + size);
         return true;
     }
-    out.reserve(size);
+    out.reserve(std::min<size_t>(size, inSize * 65)); // (a header's size, not trusted past what the data can make: 258 bytes a 4-byte match)
     // match forms by the word's low 3 bits: mask, offset shift, length mask, length shift, bytes
     static const struct { uint32_t mask; uint8_t offShift, lenMask, lenShift, bytes; } kMatch[8] = {
         {0xff, 2, 0, 0, 1}, {0xffff, 2, 0, 0, 2}, {0xffff, 6, 15, 2, 2}, {0xffffff, 8, 31, 3, 3},
@@ -246,7 +251,7 @@ bool undoboz(const uint8_t* in, size_t inSize, std::vector<uint8_t>& out) {
             const size_t back = (w & m.mask) >> m.offShift; // from the output's end (no - 1)
             const size_t length = ((w >> m.lenShift) & m.lenMask) + 3;
             p += m.bytes;
-            if (p > inSize || back > out.size()) return false;
+            if (p > inSize || back == 0 || back > out.size()) return false; // (0: no byte to copy - out[out.size()])
             const size_t src = out.size() - back;
             for (size_t k = 0; k < length; ++k) out.push_back(out[src + k]); // (may overlap itself)
         }
@@ -267,17 +272,25 @@ void MvglFile::close() {
     path_.clear();
 }
 
-bool MvglFile::open(const std::string& path, std::string* error, uint64_t base) {
+bool MvglFile::open(const std::string& path, std::string* error, uint64_t base, uint64_t size) {
     close();
     std::FILE* f = std::fopen(path.c_str(), "rb");
     if (!f) return fail(error, path + ": cannot open");
+    // (its end: the zip member's, else the file's - the table and the entries' bytes inside it)
+    const uint64_t hostEnd = fileSize(f);
+    const uint64_t end = size && base <= hostEnd && size <= hostEnd - base ? base + size : hostEnd;
     uint8_t h[0x14];
     if (!seek64(f, base) || std::fread(h, 1, sizeof h, f) != sizeof h || std::memcmp(h, "MDB1", 4) != 0) {
         std::fclose(f);
         return fail(error, path + ": not an MDB1 archive (an encrypted Vita dump? install it first)");
     }
     const uint32_t trees = le16(h + 4), names = le16(h + 6), datas = le32(h + 8), dataStart = le32(h + 12);
-    std::vector<uint8_t> t(size_t(trees) * 8 + size_t(names) * 64 + size_t(datas) * 12);
+    const uint64_t tableSize = uint64_t(trees) * 8 + uint64_t(names) * 64 + uint64_t(datas) * 12;
+    if (base > end || end - base < sizeof h || tableSize > end - base - sizeof h) { // (before its room is made: a count no archive has)
+        std::fclose(f);
+        return fail(error, path + ": truncated table");
+    }
+    std::vector<uint8_t> t(static_cast<size_t>(tableSize));
     if (std::fread(t.data(), 1, t.size(), f) != t.size()) {
         std::fclose(f);
         return fail(error, path + ": truncated table");
@@ -301,11 +314,13 @@ bool MvglFile::open(const std::string& path, std::string* error, uint64_t base) 
     }
     file_ = f;
     path_ = path;
+    end_ = end;
     return true;
 }
 
 bool MvglFile::read(const Entry& e, std::vector<uint8_t>& out, std::string* error) const {
     if (!file_) return fail(error, "no archive");
+    if (e.offset > end_ || e.stored > end_ - e.offset) return fail(error, e.name + ": past the archive's end"); // (another member's bytes, or none)
     std::vector<uint8_t> raw(e.stored);
     if (!seek64(file_, e.offset) || std::fread(raw.data(), 1, raw.size(), file_) != raw.size())
         return fail(error, e.name + ": cannot read");
@@ -335,6 +350,8 @@ const char* Database::kindName() const {
 }
 
 void Database::close() {
+    if (setWide_) gWideAnimations = wideBefore_, setWide_ = false;
+    aliases_.clear();
     kind_ = Kind::None;
     path_.clear(), root_.clear();
     files_.clear();
@@ -345,9 +362,9 @@ void Database::close() {
     activeOverlay_ = -1;
 }
 
-bool Database::addArchive(const std::string& path, uint64_t base, bool overlay, std::string* error) {
+bool Database::addArchive(const std::string& path, uint64_t base, bool overlay, std::string* error, uint64_t size) {
     auto f = std::make_unique<MvglFile>();
-    if (!f->open(path, error, base)) return false;
+    if (!f->open(path, error, base, size)) return false;
     const int16_t index = int16_t(files_.size());
     if (overlay && overlays_.empty()) return false;
     auto& list = overlay ? overlays_.back().entries : entries_;
@@ -388,7 +405,11 @@ bool Database::open(const std::string& path, std::string* error) {
     std::string dir = zip || fs::is_regular_file(path, ec) ? fs::path(path).parent_path().string() : path;
     if (dir.empty()) dir = ".";
 
-    std::vector<std::pair<std::string, uint64_t>> archives; // (path, base)
+    struct Archive {
+        std::string path;
+        uint64_t base = 0, size = 0; // (a zip member's: where, how long; 0, 0 a file of its own)
+    };
+    std::vector<Archive> archives;
     std::vector<std::string> files = walk(dir, zip ? 0 : 8);
     if (zip) files = {path};
     files.erase(std::remove_if(files.begin(), files.end(), [&](const std::string& f) { return otherGame(f, dir); }), files.end());
@@ -443,18 +464,18 @@ bool Database::open(const std::string& path, std::string* error) {
         const size_t depth = size_t(std::count(f.begin(), f.end(), '/') + std::count(f.begin(), f.end(), '\\'));
         if (depth < mainDepth) main = f, mainDepth = depth;
     }
-    std::vector<std::pair<uint64_t, std::string>> inZip;
+    std::vector<Stored> inZip;
     std::string zipPath;
-    if (main.empty()) { // (an .apk / .apks given, or beside the asset packs)
+    if (main.empty()) { // (an .apk / .apks given - a .zip given by its own name too -, or beside the asset packs)
         for (const std::string& f : files) {
-            if (!(endsWith(f, ".apk") || endsWith(f, ".apks") || endsWith(f, ".xapk"))) continue;
+            if (!(endsWith(f, ".apk") || endsWith(f, ".apks") || endsWith(f, ".xapk") || (zip && endsWith(f, ".zip")))) continue;
             std::FILE* zf = std::fopen(f.c_str(), "rb");
             if (!zf) continue;
-            std::vector<std::pair<uint64_t, std::string>> found;
+            std::vector<Stored> found;
             storedArchives(zf, 0, fileSize(zf), 2, found);
             std::fclose(zf);
-            for (const auto& [off, n] : found)
-                if (isMain(n)) {
+            for (const Stored& st : found)
+                if (isMain(st.name)) {
                     inZip = found, zipPath = f;
                     break;
                 }
@@ -467,21 +488,20 @@ bool Database::open(const std::string& path, std::string* error) {
     if (endsWith(mainName, ".ios.mvgl")) kind_ = Kind::Ios;
     else if (endsWith(mainName, ".psp2.mvgl")) kind_ = Kind::Vita;
     else kind_ = Kind::Android;
-    gWideAnimations = kind_ != Kind::Vita;
 
     if (!main.empty()) {
         // iOS / Vita: the main archive's folder is the release's (the Vita's subfolders bgm/, se/,
         // voice/<x>/ in it); Android: the folder given, its asset packs anywhere under it
         root_ = kind_ == Kind::Android ? dir : fs::path(main).parent_path().string();
         const char* suffix = kind_ == Kind::Ios ? ".ios.mvgl" : kind_ == Kind::Vita ? ".psp2.mvgl" : ".android.mvgl";
-        archives.emplace_back(main, 0);
+        archives.push_back({main, 0, 0});
         for (const std::string& f : kind_ == Kind::Android ? files : walk(root_, 3))
-            if (f != main && endsWith(f, suffix)) archives.emplace_back(f, 0);
+            if (f != main && endsWith(f, suffix)) archives.push_back({f, 0, 0});
     } else {
         root_ = dir;
-        for (const auto& [off, n] : inZip)
-            if (isMain(n)) archives.emplace(archives.begin(), zipPath, off);
-            else archives.emplace_back(zipPath, off);
+        for (const Stored& st : inZip)
+            if (isMain(st.name)) archives.insert(archives.begin(), Archive{zipPath, st.at, st.size});
+            else archives.push_back({zipPath, st.at, st.size});
         // the other APKs beside it - an unpacked bundle's split -: the asset packs they hold stored
         std::vector<std::string> bundles{zipPath};
         for (const std::string& f : files) {
@@ -489,11 +509,11 @@ bool Database::open(const std::string& path, std::string* error) {
             bundles.push_back(f);
             std::FILE* zf = std::fopen(f.c_str(), "rb");
             if (!zf) continue;
-            std::vector<std::pair<uint64_t, std::string>> found;
+            std::vector<Stored> found;
             storedArchives(zf, 0, fileSize(zf), 2, found);
             std::fclose(zf);
-            for (const auto& [off, n] : found)
-                if (!isMain(n)) archives.emplace_back(f, off);
+            for (const Stored& st : found)
+                if (!isMain(st.name)) archives.push_back({f, st.at, st.size});
         }
         // and those any of them holds deflated: unpacked once into assetpacks/ beside it, then read as
         // unpacked ones (sound, voices, the movies and the windows' figures are theirs)
@@ -530,11 +550,11 @@ bool Database::open(const std::string& path, std::string* error) {
             done += p.entry.size;
         }
         for (const std::string& f : walk(dir, 8)) // (asset packs unpacked beside it)
-            if (endsWith(f, ".android.mvgl") && !isMain(f)) archives.emplace_back(f, 0);
+            if (endsWith(f, ".android.mvgl") && !isMain(f)) archives.push_back({f, 0, 0});
     }
-    for (const auto& [p, base] : archives) {
+    for (const Archive& a : archives) {
         std::string why;
-        if (!addArchive(p, base, false, &why)) {
+        if (!addArchive(a.path, a.base, false, &why, a.size)) {
             if (files_.empty()) return close(), fail(error, why); // (the main one must open)
         }
     }
@@ -548,6 +568,9 @@ bool Database::open(const std::string& path, std::string* error) {
         const bool vitaFont = parent == "font" && (endsWith(l, ".ttc") || endsWith(l, ".ttf") || endsWith(l, ".otf"));
         if (movie || font || vitaFont) addLoose(f, vitaFont ? "font\\" + n : n, false);
     }
+    // (the layout, once it has opened: a failed open leaves the one in use)
+    wideBefore_ = gWideAnimations, setWide_ = true;
+    gWideAnimations = kind_ != Kind::Vita;
     return true;
 }
 
@@ -632,6 +655,15 @@ bool Database::addOverlay(const std::string& path, std::string* error) {
         overlays_.pop_back();
         return fail(error, path + ": its archives hold nothing");
     }
+    // (the add-ons' names made before it: its copy of a file under them too, as addAlias gives an earlier overlay's)
+    Overlay& ov = overlays_.back();
+    for (const auto& [name, of] : aliases_)
+        if (const auto at = ov.byName.find(key(of)); at != ov.byName.end() && !ov.byName.count(key(name))) {
+            Entry v = ov.entries[at->second];
+            v.name = name;
+            ov.byName.emplace(key(name), ov.entries.size());
+            ov.entries.push_back(v);
+        }
     return true;
 }
 
@@ -712,6 +744,7 @@ bool Database::addAlias(const std::string& name, const std::string& of) {
             ov.byName.emplace(k, ov.entries.size());
             ov.entries.push_back(v);
         }
+    aliases_.emplace_back(name, of);
     return true;
 }
 

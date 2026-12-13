@@ -55,6 +55,7 @@ struct Reader {
             out.kind = d[o] == 1 ? BsonValue::Kind::Object : BsonValue::Kind::Array;
             const size_t end = o + n;
             for (size_t q = o + 12; q + 4 <= end && d[q] != 3 && size(q) > 0; q += size(q)) {
+                if (size(q) > end - q) return error = "a chunk past its list's end at " + std::to_string(q), false;
                 BsonValue v;
                 if (!value(q, v, depth + 1)) return false;
                 if (out.kind == BsonValue::Kind::Array) out.items.push_back(std::move(v));
@@ -62,14 +63,18 @@ struct Reader {
             }
             return true;
         }
-        case 0x10: out.kind = BsonValue::Kind::Int, out.i = int32_t(u32(o + 8)); return n >= 12;
-        case 0x11: {
-            out.kind = BsonValue::Kind::Float;
-            const uint32_t bits = u32(o + 8);
-            std::memcpy(&out.f, &bits, 4);
-            return n >= 12;
-        }
-        case 0x14: out.kind = BsonValue::Kind::String, out.s = str(u32(o + 8)); return n >= 12;
+        case 0x10:
+        case 0x11:
+        case 0x14: // (a value at +8: its 4 bytes inside the chunk - checked before they are read)
+            if (n < 12) return error = "a short value at " + std::to_string(o), false;
+            if (d[o] == 0x10) out.kind = BsonValue::Kind::Int, out.i = int32_t(u32(o + 8));
+            else if (d[o] == 0x14) out.kind = BsonValue::Kind::String, out.s = str(u32(o + 8));
+            else {
+                out.kind = BsonValue::Kind::Float;
+                const uint32_t bits = u32(o + 8);
+                std::memcpy(&out.f, &bits, 4);
+            }
+            return true;
         default: return true; // (none other in the tables: left None)
         }
     }

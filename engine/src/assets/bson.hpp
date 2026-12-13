@@ -27,8 +27,13 @@ struct BsonValue {
 
     bool isObject() const { return kind == Kind::Object; }
     bool isArray() const { return kind == Kind::Array; }
-    // BsonMarshaller::GetI32 / GetF32: a number either way (a float truncated)
-    int asInt() const { return kind == Kind::Int ? i : kind == Kind::Float ? int(f) : 0; }
+    // BsonMarshaller::GetI32 / GetF32: a number either way (a float truncated; past an int's range
+    // the nearest end, NaN 0 - a cast there undefined)
+    int asInt() const {
+        if (kind == Kind::Int) return i;
+        if (kind != Kind::Float || !(f == f)) return 0;
+        return f >= 2147483647.0f ? INT32_MAX : f <= -2147483648.0f ? INT32_MIN : int(f);
+    }
     float asFloat() const { return kind == Kind::Float ? f : kind == Kind::Int ? float(i) : 0.0f; }
     // an object's member (nullptr: none)
     const BsonValue* get(std::string_view key) const;

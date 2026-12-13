@@ -86,8 +86,9 @@ static bool holdsCopy(const std::string& dir) {
     return false;
 }
 
-// a folder with a release in it, a few folders down at most: a CRDB.*.mvgl, Android's main.*.mvgl, an OBB or an .apks (an
-// older place's name alone - a "data" folder in the home folder, a double-click's working folder - is no copy)
+// a folder with a release in it, a few folders down at most: a CRDB.*.mvgl, Android's main.*.mvgl, an OBB or an
+// .apk / .apks / .xapk, each a file (an older place's name alone - a "data" folder in the home folder, a
+// double-click's working folder - is no copy)
 static bool holdsRelease(const std::string& dir) {
     std::error_code ec;
     if (fs::is_regular_file(dir, ec)) return true; // (an archive given by its own name)
@@ -98,7 +99,10 @@ static bool holdsRelease(const std::string& dir) {
         std::string n = it->path().filename().string();
         std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return char(std::tolower(c)); });
         const auto ends = [&](const char* t) { const size_t k = std::strlen(t); return n.size() >= k && n.compare(n.size() - k, k, t) == 0; };
-        if (((n.compare(0, 5, "crdb.") == 0 || n.compare(0, 5, "main.") == 0) && ends(".mvgl")) || ends(".obb") || ends(".apks")) return true;
+        std::error_code fe;
+        if ((((n.compare(0, 5, "crdb.") == 0 || n.compare(0, 5, "main.") == 0) && ends(".mvgl")) || ends(".obb") || ends(".apks") || ends(".apk") ||
+             ends(".xapk")) && it->is_regular_file(fe))
+            return true;
     }
     return false;
 }
@@ -234,7 +238,8 @@ bool readFromAndroidApk(const std::string& apk, const std::string& name, std::ve
 }
 
 // `name` from the game's own APK inside an .apks / .xapk (stored there, as they are): the APK with
-// the game's library, its entry read in place
+// the game's library, its entry read in place. One packed in it (deflated: APKPure's .xapk) is read
+// from its copy Database::open unpacked into unpacked/ beside the bundle, if that's whole
 bool readFromBundle(const std::string& bundle, const std::string& name, std::vector<uint8_t>& out) {
     std::FILE* f = std::fopen(bundle.c_str(), "rb");
     if (!f) return false;
@@ -242,7 +247,17 @@ bool readFromBundle(const std::string& bundle, const std::string& name, std::vec
     bool ok = false;
     if (zipItems(f, 0, sizeOf(f), apks))
         for (const ZipItem& a : apks) {
-            if (a.method != 0 || a.packed != a.unpacked || a.name.size() < 4 || a.name.compare(a.name.size() - 4, 4, ".apk") != 0) continue;
+            if (a.name.size() < 4 || a.name.compare(a.name.size() - 4, 4, ".apk") != 0) continue;
+            if (a.method != 0 || a.packed != a.unpacked) {
+                const size_t slash = a.name.find_last_of("/\\");
+                const std::string copy = folderOf(bundle) + "/unpacked/" + (slash == std::string::npos ? a.name : a.name.substr(slash + 1));
+                std::error_code ec;
+                if (a.method == 8 && fs::is_regular_file(copy, ec) && fs::file_size(copy, ec) == a.unpacked && readFromAndroidApk(copy, name, out)) {
+                    ok = true;
+                    break;
+                }
+                continue;
+            }
             std::vector<ZipItem> in;
             if (!zipItems(f, a.data, a.packed, in)) continue;
             const bool game = std::any_of(in.begin(), in.end(), [](const ZipItem& e) { return e.name == kAndroidLibrary; });
@@ -279,6 +294,9 @@ bool androidFile(const std::string& archivePath, const std::string& name, std::v
     };
     if (!isDirectory && (endsWith(archivePath, ".apk") || endsWith(archivePath, ".apks") || endsWith(archivePath, ".xapk")) &&
         readPackage(archivePath)) return true;
+    // (a bundle given by its name holds the release's APKs itself: never another bundle's library
+    // instead. An .apk given may be a base.apk whose library is in a split beside it - those looked at)
+    if (!isDirectory && (endsWith(archivePath, ".apks") || endsWith(archivePath, ".xapk"))) return false;
     // Database::open also finds packages below the release folder, including unpacked split APKs.
     for (const std::string& path : androidPackagesIn(dir, isDirectory ? 8 : 1))
         if (path != archivePath && readPackage(path)) return true;
@@ -306,18 +324,29 @@ bool findStaffRoll(const std::vector<uint8_t>& b, std::vector<std::string>& line
         bool ok = true;
         for (int k = 1; k < 4 && ok; ++k) ok = int64_t(word(o + 4 * size_t(k))) - at[k] == delta;
         if (!ok) continue;
-        lines.clear();
-        for (size_t i = 0; i < 544 && ok; ++i) { // (a run of words that only looks so: not every one a string)
+        // (a run of words that only looks so: not every one a string - each one ended by a 0 inside
+        // the binary, a line no longer than a credit's, the whole roll no more than one; the lines
+        // kept from an earlier run untouched until one has passed)
+        constexpr size_t kLine = 1024, kRoll = 1 << 20;
+        std::vector<std::string> found;
+        size_t total = 0;
+        for (size_t i = 0; i < 544 && ok; ++i) {
             const int64_t s = int64_t(word(o - 544 * 4 + 4 * i)) - delta;
             if (s < 0 || size_t(s) >= b.size()) {
                 ok = false;
                 break;
             }
-            std::string t;
-            for (size_t c = size_t(s); c < b.size() && b[c]; ++c) t += char(b[c]);
-            lines.push_back(t);
+            const uint8_t* at = &b[size_t(s)];
+            const void* nul = std::memchr(at, 0, std::min(b.size() - size_t(s), kLine + 1));
+            const size_t len = nul ? size_t(static_cast<const uint8_t*>(nul) - at) : kLine + 1;
+            if (len > kLine || (total += len) > kRoll) {
+                ok = false;
+                break;
+            }
+            found.emplace_back(reinterpret_cast<const char*>(at), len);
         }
         if (!ok) continue;
+        lines = std::move(found);
         if (figures)
             for (int k = 0; k < 4; ++k) figures[k] = kNames[k];
         return true;
