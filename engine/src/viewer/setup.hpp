@@ -108,4 +108,21 @@ bool unpackIpa(const std::string& ipa, const std::string& folder, std::string& a
 // ux0, the app folder, the game's folder itself or the trilogy's; "" none
 std::string findVitaGame(const std::string& picked, const SetupGame& game);
 
+// --prepare's copy set up before, kept aside while another is set up (`folder`: the game folder). Its vita/ can be shared:
+// the Prequel Trilogy's ports all set theirs up in vita/PCSG00457/ when their game folders are one (an AppImage's folder,
+// /Applications). So only this game's part of vita/ is moved or removed - vita/<id>/, and in PCSG00457/ its folder,
+// <dir>.self and <dir>.elf (the whole PCSG00457/ where no other game's are in it) -; the other games' stay where they are.
+// A link - vita/ itself, PCSG00457/ - is moved or removed as a link, never entered.
+//   vitaAside    that part into vita.old/ (false: not all of it could go)
+//   vitaClear    this game's part of vita/ - a new setup's - removed (vita/ too, if that empties it)
+//   vitaRestore  vita.old/ back into vita/: its parts take this game's place, what vita/ lacks goes back, the rest stays
+//   vitaDropOld  vita.old/ gone (false: not all of it); an older run's whole vita/ there gives the other games' parts back first
+//   vitaUncarry  the other games' parts a trilogy setup carried into vita/PCSG00457.part/ (a run cut short) put back into
+//                PCSG00457/ before that is swept (false: not all - the .part is then kept)
+bool vitaAside(const SetupGame& game, const std::string& folder);
+void vitaClear(const SetupGame& game, const std::string& folder);
+void vitaRestore(const SetupGame& game, const std::string& folder);
+bool vitaDropOld(const SetupGame& game, const std::string& folder);
+bool vitaUncarry(const SetupGame& game, const std::string& folder);
+
 } // namespace cr3
