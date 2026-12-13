@@ -1030,7 +1030,9 @@ static int vitaSharedSelfTest() {
 #else
     const std::string once = "3;" + dump;
 #endif
-    const std::string answers = once + ";" + once; // (read once a run: the second setup's - after a lone .old - too)
+    // (read once a run: the second setup's - after a lone .old - too; then an Android pick of two base.apk, and Quit)
+    const std::string pick1 = (root / "pick1" / "base.apk").u8string(), pick2 = (root / "pick2" / "base.apk").u8string();
+    const std::string answers = once + ";" + once + ";2;" + pick1 + "|" + pick2 + ";0";
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "CRU_SETUP_ANSWERS", answers.c_str(), true);
     cr3::SetupResult out;
     check(cr3::runSetup(g, game, "", out), "the Vita setup from the dump");
@@ -1082,6 +1084,53 @@ static int vitaSharedSelfTest() {
     check(cr3::runSetup(g, game, "", out) && has(t + "CR3/synthetic-release.txt"), "the setup after a lone .old");
     check(has(t + "CR1/marker.txt") && has(t + "CR2/marker.txt") && has(t + "CRO/marker.txt") && !has(v + "PCSG00457.old"),
           "a lone .old: the others kept");
+    const auto text = [](const std::string& path) {
+        std::string out;
+        if (std::FILE* f = std::fopen(path.c_str(), "rb")) {
+            char buf[256];
+            for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) out.append(buf, n);
+            std::fclose(f);
+        }
+        return out;
+    };
+    // --prepare cut short in a trilogy setup's promote - CR3's part aside in vita.old, CR1's carried into the .part, the live
+    // folder renamed PCSG00457.old -: the next run's recovery puts the live folder back before the copy aside, CR1 in it
+    check(cr3::vitaAside(g, game), "aside before a cut-short promote");
+    fs::create_directories(fs::u8path(v + "PCSG00457.part/CR3"), ec);
+    put(v + "PCSG00457.part/CR3/staged.txt");
+    for (const char* e : {"CR1", "CR1.self", "CR1.elf"}) fs::rename(fs::u8path(t + e), fs::u8path(v + "PCSG00457.part/" + e), ec);
+    put(v + "PCSG00457.carried", "CR1\nCR1.self\nCR1.elf\n");
+    fs::rename(fs::u8path(noSlashPath(t)), fs::u8path(v + "PCSG00457.old"), ec);
+    check(cr3::vitaUncarry(g, game) && !has(v + "PCSG00457.old") && has(t + "CR1/marker.txt") && has(t + "CR1.self") && has(t + "CR2/marker.txt"),
+          "a cut-short promote: the live folder back, CR1 in it");
+    fs::remove_all(fs::u8path(v + "PCSG00457.part"), ec); // (--prepare's sweep)
+    cr3::vitaClear(g, game);
+    check(cr3::vitaRestore(g, game) && has(t + "CR3/synthetic-release.txt") && has(t + "CR1/marker.txt") && has(t + "CRO/marker.txt") &&
+              !has(v + "PCSG00457.old") && !has(game + "vita.old"),
+          "a cut-short promote: CR3's copy aside back beside CR1's");
+#if !defined(_WIN32)
+    if (geteuid() != 0) { // (a folder that won't take an entry: its mode - not for root, which it doesn't stop)
+        const auto writable = [&](bool on) { fs::permissions(fs::u8path(noSlashPath(t)), on ? fs::perms::owner_all : fs::perms::owner_read | fs::perms::owner_exec, ec); };
+        // --prepare's copy aside not all put back: kept in vita.old, put back by the next try
+        check(cr3::vitaAside(g, game), "aside before a restore that can't finish");
+        writable(false);
+        check(!cr3::vitaRestore(g, game) && has(game + "vita.old/PCSG00457/CR3/synthetic-release.txt"), "a restore that can't finish: vita.old kept");
+        writable(true);
+        check(cr3::vitaRestore(g, game) && has(t + "CR3/synthetic-release.txt") && !has(game + "vita.old"), "the next restore: CR3 back");
+        // an older run's whole vita.old with another game's part that can't go back: kept, not dropped
+        fs::create_directories(fs::u8path(game + "vita.old/PCSG00457"), ec);
+        fs::rename(fs::u8path(t + "CR2"), fs::u8path(game + "vita.old/PCSG00457/CR2"), ec);
+        writable(false);
+        check(!cr3::vitaDropOld(g, game) && has(game + "vita.old/PCSG00457/CR2/marker.txt"), "an older vita.old's CR2 that can't go back: kept");
+        writable(true);
+        check(cr3::vitaDropOld(g, game) && has(t + "CR2/marker.txt") && !has(game + "vita.old"), "dropped once CR2 is back");
+    }
+#endif
+    // an Android pick of two files of one name (base.apk from two folders), neither the game: the APK there before kept
+    g.androidOk = [](const std::string& a) { return fs::exists(fs::u8path(a + "synthetic-good.txt")); };
+    put(game + "android/base.apk", "original"), put(pick1, "pick1"), put(pick2, "pick2");
+    check(!cr3::runSetup(g, game, "", out), "two picks of one name, neither the game: not set up");
+    check(text(game + "android/base.apk") == "original" && !has(game + "android/base.apk.old"), "two picks of one name: the APK before kept");
     fs::remove_all(root, ec);
     std::printf("vita shared: %d problems\n", problems);
     return problems ? 1 : 0;
@@ -1217,6 +1266,10 @@ static int prepareGame(int argc, char** argv) {
                 if (n == ".unpack" || (n.size() > 5 && n.compare(n.size() - 5, 5, ".part") == 0)) left.push_back(e.path());
             }
         for (const fs::path& p : left) fs::remove_all(p, ec);
+        // (not put back - a lone PCSG00457.old, or a part carried into the .part -: stopped here, before the copy set up
+        // before is put back beside them - the next run tries again)
+        if (!uncarried)
+            return failWith("What a setup cut short left in " + folder + "vita/ (PCSG00457.old, PCSG00457.part) can't be put back: is a game running?");
     }
     // (the copy this set up from, written once it's in place: a later run from the same copy - every new release's - has nothing to do)
     const std::string marker = folder + "cr3-prepared.txt";
@@ -1225,6 +1278,8 @@ static int prepareGame(int argc, char** argv) {
     // read. vita/ can be shared - the Prequel Trilogy's other ports' copies in its PCSG00457/, the game folder one: an
     // AppImage's, /Applications -, so their parts of it are never moved aside or removed: cr3::vitaAside and the rest)
     const fs::path markerOld = fs::u8path(marker + ".old");
+    // (false: vita.old/ not all back - kept, with what is left in it, for the next run's putBack: the marker is back, so it
+    // does that first)
     const auto putBack = [&](bool clear) { // (clear: what the new setup put in android/, ios/ and this game's part of vita/ taken out first)
         if (clear) {
             for (const char* kind : {"ios", "android"}) fs::remove_all(fs::u8path(folder + kind), ec);
@@ -1235,8 +1290,10 @@ static int prepareGame(int argc, char** argv) {
             const fs::path k = fs::u8path(folder + kind), old = fs::u8path(folder + kind + ".old");
             if (fs::exists(old, ec)) fs::remove_all(k, ec), fs::rename(old, k, ec);
         }
-        cr3::vitaRestore(setup, folder);
+        return cr3::vitaRestore(setup, folder);
     };
+    const std::string notBack = "The copy set up before can't all be put back in " + folder + "vita/ (is a game running?) - what is left of it is "
+                                "kept in vita.old/, put back by the next run.";
     // (the copy before gone, the new one in place: its .old folders, then its marker last - only once every folder is
     // gone, so a run that can't remove one - a file the system holds - leaves the marker and its .old both, and the next
     // run removes them again rather than put a half-removed copy back)
@@ -1254,7 +1311,7 @@ static int prepareGame(int argc, char** argv) {
     // copy before is put back, as a failed setup puts it, so a run killed while it sets up never loses the copy that
     // played. The marker is moved aside last and put back first: cr3-prepared.txt.old alone, the folders are all aside)
     if (fs::exists(fs::u8path(marker), ec) && fs::exists(markerOld, ec)) dropOld();
-    else putBack(fs::exists(markerOld, ec));
+    else if (!putBack(fs::exists(markerOld, ec))) return failWith(notBack);
     std::string madeFrom;
     const bool marked = [&] {
         size_t n = 0;
@@ -1318,13 +1375,16 @@ static int prepareGame(int argc, char** argv) {
     for (const std::string& place : places)
         if (cr3::installDroppedIpa(setup, place, true)) break;
     if (!setUp || !inPlace()) {
-        if (marked) putBack(true); // (the copy set up before back as it was)
-        return failWith(told.empty() ? "Your copy couldn't be set up: the log above says why." : told);
+        const bool back = !marked || putBack(true); // (the copy set up before back as it was)
+        const std::string why = told.empty() ? "Your copy couldn't be set up: the log above says why." : told;
+        return failWith(back ? why : why + " " + notBack); // (one line: the launcher shows the last)
     }
     std::string error;
     if (!crstorage::replaceFile(marker, game, &error)) { // (the marker is the setup's commit: without it the next run would put the copy before back)
         SDL_Log("%s: %s", marker.c_str(), error.c_str());
-        if (marked) return putBack(true), failWith("The setup can't be recorded in " + folder + " (" + error + "): the copy set up before is back.");
+        if (marked)
+            return failWith(putBack(true) ? "The setup can't be recorded in " + folder + " (" + error + "): the copy set up before is back."
+                                          : "The setup can't be recorded in " + folder + " (" + error + "). " + notBack);
         return progress(1, "Set up"), 0; // (none before it: the copy reads, and the next run sets it up again)
     }
     dropOld(); // (the copy before: gone now)

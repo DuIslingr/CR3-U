@@ -116,12 +116,15 @@ std::string findVitaGame(const std::string& picked, const SetupGame& game);
 //   vitaAside    that part into vita.old/ (false: not all of it could go)
 //   vitaClear    this game's part of vita/ - a new setup's - removed (vita/ too, if that empties it)
 //   vitaRestore  vita.old/ back into vita/: its parts take this game's place, what vita/ lacks goes back, the rest stays
+//                (false: not all of it could go back - vita.old/ is then kept with what is left in it)
 //   vitaDropOld  vita.old/ gone (false: not all of it); an older run's whole vita/ there gives the other games' parts back first
-//   vitaUncarry  the other games' parts a trilogy setup carried into vita/PCSG00457.part/ (a run cut short) put back into
+//                (false, vita.old/ kept, where one of them can't go back)
+//   vitaUncarry  a lone PCSG00457.old (a run cut short between its promote's renames) back in its place, then the other
+//                games' parts a trilogy setup carried into vita/PCSG00457.part/ (a run cut short) put back into
 //                PCSG00457/ before that is swept (false: not all - the .part is then kept)
 bool vitaAside(const SetupGame& game, const std::string& folder);
 void vitaClear(const SetupGame& game, const std::string& folder);
-void vitaRestore(const SetupGame& game, const std::string& folder);
+bool vitaRestore(const SetupGame& game, const std::string& folder);
 bool vitaDropOld(const SetupGame& game, const std::string& folder);
 bool vitaUncarry(const SetupGame& game, const std::string& folder);
 
