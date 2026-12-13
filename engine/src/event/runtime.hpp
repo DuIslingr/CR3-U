@@ -433,7 +433,8 @@ public:
     std::map<std::string, int> stubCalls() const;
 
 private:
-    bool loadText(const std::string& name, TextData& into);
+    // (`remember`: kept for reloadTexts - the runtime's own members only, never a native's local)
+    bool loadText(const std::string& name, TextData& into, bool remember = true);
     std::map<TextData*, std::string> textSources_; // (each TextData's file: reloadTexts')
     const MvglArchive& archive_;
     GameState& state_;

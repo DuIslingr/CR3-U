@@ -144,8 +144,10 @@ void EventScene::place(EventModel& m) {
 }
 
 Mat34 EventScene::placeAt(const EventModel& m, float lead) const {
-    if (!m.moving || lead <= 0 || !locators_.count(lower(m.name))) return m.place;
-    Mat34 p = locator(m.name, std::min(m.sceneTime + lead, m.moveEnd));
+    const bool along = m.moving && locators_.count(lower(m.name));
+    if (lead <= 0 || (!along && !m.turned)) return m.place;
+    // (a turn eased between updates too - ChangeDirection with the locator still: from where it stands)
+    Mat34 p = along ? locator(m.name, std::min(m.sceneTime + lead, m.moveEnd)) : m.place;
     hold(m, p, lead);
     return p;
 }
