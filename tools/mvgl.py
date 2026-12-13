@@ -97,7 +97,12 @@ class Mvgl:
 
     def decoded(self, off, size, stored):
         b = self.read(off, stored)
-        return b if stored == size else undoboz(b)
+        if len(b) != stored:
+            raise ValueError(f'{stored} bytes stored at {off:#x}, {len(b)} in the archive')
+        out = b if stored == size else undoboz(b)
+        if len(out) != size:
+            raise ValueError(f'decoded to {len(out)} bytes, not {size}')
+        return out
 
 
 def main(argv):
@@ -147,13 +152,30 @@ def main(argv):
         args = [a for a in argv[3:] if a != '--raw']
         out = args[0]
         pat = args[1] if len(args) > 1 else None
+        root = os.path.realpath(out)
+        bad = 0
         for n, off, size, stored in arc.files():
             if pat and not fnmatch.fnmatch(n, pat):
                 continue
             p = os.path.join(out, n.replace('\\', '/'))
+            # (the names come from the archive: nothing written outside the out dir, through a link either)
+            if os.path.isabs(n.replace('\\', '/')) or os.path.commonpath([root, os.path.realpath(p)]) != root:
+                print('outside the out dir, skipped:', n)
+                bad += 1
+                continue
+            # (read and decoded first: a bad entry leaves an earlier extraction as it was)
+            try:
+                data = arc.read(off, stored) if raw else arc.decoded(off, size, stored)
+                if raw and len(data) != stored:
+                    raise ValueError(f'{stored} bytes stored, {len(data)} in the archive')
+            except (ValueError, IndexError, struct.error) as e:
+                print('bad', n, e)
+                bad += 1
+                continue
             os.makedirs(os.path.dirname(p) or '.', exist_ok=True)
             with open(p, 'wb') as w:
-                w.write(arc.read(off, stored) if raw else arc.decoded(off, size, stored))
+                w.write(data)
+        return 1 if bad else 0
     else:
         print(__doc__)
         return 1

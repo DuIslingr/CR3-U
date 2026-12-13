@@ -36,6 +36,8 @@ def unwrap(self_bytes):
             raise SystemExit(f'segment {i} is encrypted: needs decrypting first')
         if compression == 2:
             raise SystemExit(f'segment {i} is compressed (not handled)')
+        if off + length > len(self_bytes):
+            raise SystemExit(f'segment {i} ends at {off + length:#x}, past the file ({len(self_bytes):#x}): truncated')
         data = self_bytes[off:off + length]
         out[p[1]:p[1] + len(data)] = data
         segs.append((p, data))

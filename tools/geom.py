@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mvgl  # noqa: E402
 
 GL = {0x1400: ('b', 1), 0x1401: ('B', 1), 0x1402: ('h', 2), 0x1403: ('H', 2), 0x1406: ('f', 4)}
+INDEX = {0x1401: 'B', 0x1403: 'H', 0x1405: 'I'}  # (the index type: GL_UNSIGNED_BYTE / SHORT / INT)
 
 
 class Mesh:
@@ -55,7 +56,17 @@ def parse(d):
         for k in range(m.nattr):
             sem, norm, cnt, typ, ofs = struct.unpack_from('<BBHHH', d, ao + 8 * k)
             m.attrs[sem] = (norm, cnt, typ, ofs)
-        m.indices = list(struct.unpack_from(f'<{m.nidx}H', d, io))
+        if m.itype not in INDEX:
+            raise ValueError(f'mesh {i}: index type {m.itype:#x}')
+        m.indices = list(struct.unpack_from(f'<{m.nidx}{INDEX[m.itype]}', d, io))
+        # (every vertex inside the entry, each attribute inside the stride: checked before any is read)
+        for sem, (norm, cnt, typ, ofs) in m.attrs.items():
+            if typ not in GL:
+                raise ValueError(f'mesh {i}: attribute {sem} of GL type {typ:#x}')
+            end = ofs + cnt * GL[typ][1]
+            if m.nvert and (m.stride == 0 or end > m.stride or vo + (m.nvert - 1) * m.stride + end > len(d)):
+                raise ValueError(f'mesh {i}: {m.nvert} vertices of stride {m.stride} (attribute {sem} at +{ofs}) '
+                                 f'past the entry')
 
         def attr(sem):
             if sem not in m.attrs:
@@ -124,7 +135,7 @@ def render(meshes, out, yaw=30.0, size=512):
         x, zz = x * math.cos(ya) + zz * math.sin(ya), -x * math.sin(ya) + zz * math.cos(ya)
         y, zz = y * math.cos(pa) - zz * math.sin(pa), y * math.sin(pa) + zz * math.cos(pa)
         s = size * 0.45 / r
-        return (size / 2 + x * s, size / 2 - y * s, zz)
+        return (size / 2 + x * s, size / 2 - y * s, zz * s)  # (depth at the same scale: the normals' too)
     light = (0.4, 0.8, 0.45)
     for m in meshes:
         P = [xf(p) for p in m.positions]
@@ -169,7 +180,7 @@ def main(argv):
             try:
                 _, meshes, _ = parse(a.decoded(*f))
                 good = all(max(m.indices, default=0) < m.nvert for m in meshes)
-            except (ValueError, struct.error, KeyError) as e:
+            except (ValueError, struct.error, KeyError, IndexError) as e:
                 good = False
                 print(n, e)
             ok += good
@@ -186,6 +197,10 @@ def main(argv):
         for i, mat in enumerate(materials):
             print(f'  material {i}: textures {mat["textures"]}')
     elif argv[1] == 'render':
+        for i, m in enumerate(meshes):
+            if m.positions is None or max(m.indices, default=0) >= m.nvert:
+                print(f'{name}: mesh {i} has no positions or an index past its {m.nvert} vertices')
+                return 1
         render(meshes, argv[4], float(argv[5]) if len(argv) > 5 else 30.0)
     return 0
 

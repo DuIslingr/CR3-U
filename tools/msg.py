@@ -31,6 +31,11 @@ class Text:
         self.d = d
         self.records_at, self.strings_at, self.count = struct.unpack_from('<3I', d, 0)
         self.languages = (self.strings_at - self.records_at) // (4 * self.count) if self.count else 0
+        # (a non-empty file: at least one language, its whole record table and the strings inside it)
+        if self.count and (self.languages < 1 or self.records_at + 4 * self.languages * self.count > len(d)
+                           or self.strings_at > len(d)):
+            raise ValueError(f'{self.count} records at {self.records_at:#x}, strings at {self.strings_at:#x}: '
+                             f'not inside the {len(d)} bytes')
         self.voices = []
         if len(d) >= 8 and d[-8:-4] == b'voic':
             n = struct.unpack_from('<I', d, len(d) - 4)[0]
@@ -103,15 +108,19 @@ def main(argv):
         for name, f in files.items():
             if not name.startswith('message\\'):
                 continue
-            t = Text(a.decoded(*f))
             n += 1
+            try:
+                t = Text(a.decoded(*f))
+            except (ValueError, IndexError, struct.error) as e:
+                print(f'{name}: {e}')
+                bad += 1
+                continue
             voiced += bool(t.voices)
             for k in range(1, t.count + 1):
                 for lang in range(t.languages):
-                    b = t.raw(k, lang)
                     try:
-                        s = b.decode('utf-8')
-                    except UnicodeDecodeError:
+                        s = t.raw(k, lang).decode('utf-8')
+                    except (ValueError, struct.error):  # (no NUL, an offset outside, or not UTF-8)
                         bad += 1
                         continue
                     msgs += 1
@@ -123,7 +132,7 @@ def main(argv):
         print(f'{n} files ({voiced} with voice ids), {msgs} strings UTF-8, {bad} not; commands: '
               + ', '.join(f'\\{k} {v}' for k, v in cmds.most_common()))
         print('speaker tags (English):', ', '.join(f'{k} {v}' for k, v in speakers.most_common(8)), '...')
-        return 0
+        return 1 if bad else 0
     if argv[1] == 'show':
         name = argv[3] if argv[3].startswith('message\\') else 'message\\' + argv[3]
         name = name if name.endswith('.dat') else name + '.dat'

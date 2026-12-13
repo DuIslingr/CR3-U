@@ -18,6 +18,7 @@ edgeAnimLocalJointsToWorldMatrices3x4.
                                    base-pose world * inverse bind = identity (the base pose is the
                                    bind pose but where a figure's is posed otherwise)
 """
+import math
 import os
 import struct
 import sys
@@ -36,6 +37,9 @@ def parse(d):
         raise ValueError('not an ES02 skeleton')
     joints, users, groups = struct.unpack_from('<HHH', d, 0x10)
     bp = rel(d, 0x18)
+    # (inside the entry: a negative offset would read from its end)
+    if joints and (bp is None or bp < 0 or bp + 0x30 * joints > len(d)):
+        raise ValueError(f'base pose of {joints} joints at {bp}: outside the entry ({len(d):#x} bytes)')
     pose = []
     for j in range(joints):
         q = struct.unpack_from('<4f', d, bp + 0x30 * j)
@@ -71,6 +75,9 @@ def world(joints, pose, links):
         if parent >= 0x4000:
             W[j] = mat_trs(q, t, s)
             continue
+        if parent >= joints or W[parent] is None:  # (parents come first: else the link is broken)
+            raise ValueError(f'link ({j}, {p:#x}): parent {parent} ' + ('past the joints' if parent >= joints else
+                                                                         'not placed before it'))
         ps = pose[parent][2]
         local = mat_trs(q, t, s)
         if not (p & 0x8000):  # scale compensation: the parent's scale undone for the child
@@ -97,15 +104,20 @@ def main(argv):
     a = mvgl.Mvgl(argv[2])
     files = {n: f for n, *f in a.files()}
     names = [argv[3]] if len(argv) > 3 else sorted(n[:-5] for n in files if n.endswith('.skel'))
-    figures = joints_used = joints_bind = 0
+    figures = joints_used = joints_bind = bad = 0
     off = {}
     for n in names:
         if n + '.geom' not in files:
             continue
         sk = a.decoded(*files[n + '.skel'])
         g = a.decoded(*files[n + '.geom'])
-        joints, pose, links = parse(sk)
-        W = world(joints, pose, links)
+        try:
+            joints, pose, links = parse(sk)
+            W = world(joints, pose, links)
+        except (ValueError, struct.error) as e:
+            print(f'{n}: {e}')
+            bad += 1
+            continue
         ib = struct.unpack_from('<I', g, 0x40)[0]
         if not ib:
             continue
@@ -124,14 +136,15 @@ def main(argv):
             m = mul(W[j], inv)
             err = max(abs(m[r][c] - (1.0 if r == c else 0.0)) for r in range(3) for c in range(4))
             joints_used += 1
-            if err <= 1e-3:
+            if err <= 1e-3 and all(math.isfinite(x) for row in m for x in row):  # (a NaN compares below any error)
                 joints_bind += 1
             else:
                 off[n] = off.get(n, 0) + 1
     print(f'{figures} figures, {joints_used} skinned joints: {joints_bind} with base pose * inverse bind = identity '
           f'({100.0 * joints_bind / max(joints_used, 1):.1f}%); the others in {len(off)} figures, e.g. '
-          + ', '.join(f'{k} ({v})' for k, v in sorted(off.items(), key=lambda kv: -kv[1])[:8]))
-    return 0
+          + ', '.join(f'{k} ({v})' for k, v in sorted(off.items(), key=lambda kv: -kv[1])[:8])
+          + (f'; {bad} skeletons unreadable' if bad else ''))
+    return 1 if bad else 0
 
 
 if __name__ == '__main__':

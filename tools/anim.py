@@ -101,7 +101,7 @@ class Anim:
         keyU = (keyS + sz[6] + 3) & ~3
         nxt = (keyU + sz[7] + 15) & ~15
         return dict(start=start, count=count, sizes=sz, initR=initR, initT=initT, initS=initS, bits=bits,
-                    keyR=keyR, keyT=keyT, keyS=keyS, next=nxt)
+                    keyR=keyR, keyT=keyT, keyS=keyS, end=keyU + sz[7], next=nxt)
 
     def evaluate(self, frame, base):
         """the pose at `frame` (a float, in frames): per joint (rotation, translation, scale), from
@@ -189,8 +189,16 @@ class Anim:
         """each set's computed parts end where its own sizes and the next set say"""
         problems = []
         for k in range(len(self.sets)):
+            if self.sets[k][2] + 16 > len(self.d):
+                problems.append(f'set {k}: its header at {self.sets[k][2]:#x}, past the entry ({len(self.d):#x})')
+                continue
             L = self.set_layout(k)
             n = L['count']
+            # (every part the sizes declare - the user channels' and the keyframe bits too - inside the entry)
+            if L['end'] > len(self.d) or L['keyR'] > len(self.d):
+                problems.append(f'set {k}: its data ends at {max(L["end"], L["keyR"]):#x}, past the entry '
+                                f'({len(self.d):#x})')
+                continue
             nkR = nkT = nkS = 0
             bitsAt = L['bits']
             for ch in range(self.aR + self.aT + self.aS):
@@ -207,10 +215,13 @@ class Anim:
             # (the stored sizes include padding to 4 bytes: what follows is aligned)
             if any(not (w <= h < w + 4) for w, h in zip(want, have)):
                 problems.append(f'set {k}: sizes {have}, computed {want}')
-            if k + 1 < len(self.sets) and L['next'] != self.sets[k + 1][2] + 0 and L['next'] - self.sets[k][2] != 0:
-                # the next set's data starts at its own DMA offset
+            if k + 1 < len(self.sets):
+                # the next set's data starts at its own DMA offset, and its initial values are at local
+                # frame count + 1 (what evaluate() reaches for)
                 if L['next'] != self.sets[k + 1][2]:
                     problems.append(f'set {k}: next set at {L["next"]:#x}, DMA says {self.sets[k + 1][2]:#x}')
+                if self.sets[k + 1][0] != L['start'] + n + 1:
+                    problems.append(f'set {k}: next set from frame {self.sets[k + 1][0]}, not {L["start"] + n + 1}')
         return problems
 
 
@@ -241,13 +252,17 @@ def main(argv):
         for name in sorted(files):
             if not name.endswith('.anim') or not fnmatch.fnmatch(name, pat):
                 continue
-            an = Anim(a.decoded(*files[name]))
             n += 1
-            probs = an.check_layout()
+            try:
+                an = Anim(a.decoded(*files[name]))
+                probs = an.check_layout()
+            except (ValueError, IndexError, TypeError, struct.error) as e:  # (a damaged one: counted, the rest go on)
+                probs = [f'unreadable: {e}']
             if probs:
                 layout_bad += 1
                 if layout_bad <= 5:
                     print(name, probs[:2])
+                continue  # (not evaluated: its data isn't where its sizes say)
             # the figure's skeleton: the name up to the motion (c217e080 -> c217)
             base = None
             for cut in range(len(name) - 5, 0, -1):
