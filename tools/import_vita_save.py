@@ -489,37 +489,73 @@ def convert(source, game):
 
 
 PENDING = ".vita-import-pending.json"  # an import in progress: removed once every file is in place
+# (a file made only where there is none - never over another, never through a link, a dangling one too)
+NEW_FILE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+
+
+def new_file(path, data):
+    """`data` into `path`, made by this call (FileExistsError: something is there); a failed write removes it"""
+    fd = os.open(path, NEW_FILE, 0o666)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
+    except BaseException:
+        Path(path).unlink(missing_ok=True)
+        raise
+
+
+def pending_record(backup, outputs):
+    return (json.dumps({"backup": str(backup) if backup else None, "outputs": sorted(outputs)}, indent=2) + "\n").encode("utf-8")
 
 
 def install(outputs, destination, replace=False):
     destination = destination.resolve()
     pending = destination / PENDING
-    if pending.exists():
-        raise InvalidSave(f"an earlier import into {destination} did not finish (see {pending}: its backup folder "
-                          "holds the saves it replaced); restore them or check the folder, then delete that file")
-    # (a link - dangling ones too, which exists() misses - would be replaced, not its target, and can't be backed up as is)
-    links = [name for name in outputs if (destination / name).is_symlink()]
-    if links:
-        raise InvalidSave("destination files are symbolic links: " + ", ".join(links) + "; replace them with plain files first")
-    existing = [name for name in outputs if (destination / name).exists()]
-    if existing and not replace:
-        raise InvalidSave("destination already contains " + ", ".join(existing) + "; use a new folder or --replace (backs up existing files)")
     destination.mkdir(parents=True, exist_ok=True)
-    backup = None
-    if existing:
-        backup = Path(tempfile.mkdtemp(prefix="vita-backup-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-"), dir=destination))
-        for name in existing:
-            shutil.copy2(destination / name, backup / name)
-    with tempfile.TemporaryDirectory(prefix=".vita-import-", dir=destination) as stage:
-        for name, text in outputs.items():
-            (Path(stage) / name).write_text(text, encoding="utf-8")
-        # (restore copies made before anything is replaced, so a rollback only renames)
-        if backup:
+    # (the marker taken first, before the folder is looked at: one import at a time owns it - another
+    # finding it there stops - and only that one removes it. Whole, or removed again if it can't be)
+    try:
+        new_file(pending, pending_record(None, outputs))
+    except FileExistsError:
+        raise InvalidSave(f"an earlier import into {destination} did not finish, or one is running (see {pending}: "
+                          "its backup folder holds the saves it replaced); restore them or check the folder, then "
+                          "delete that file") from None
+    try:
+        # (a link - dangling ones too, which exists() misses - would be replaced, not its target, and can't be backed up as is)
+        links = [name for name in outputs if (destination / name).is_symlink()]
+        if links:
+            raise InvalidSave("destination files are symbolic links: " + ", ".join(links) + "; replace them with plain files first")
+        existing = [name for name in outputs if (destination / name).exists()]
+        if existing and not replace:
+            raise InvalidSave("destination already contains " + ", ".join(existing) + "; use a new folder or --replace (backs up existing files)")
+        backup = None
+        if existing:
+            backup = Path(tempfile.mkdtemp(prefix="vita-backup-" + datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-"), dir=destination))
             for name in existing:
-                shutil.copy2(backup / name, Path(stage) / (name + ".restore"))
-        # (written before the first replacement: an interrupted import is found by the next one)
-        pending.write_text(json.dumps({"backup": str(backup) if backup else None, "outputs": sorted(outputs)}, indent=2) + "\n",
-                           encoding="utf-8")
+                shutil.copy2(destination / name, backup / name)
+            # (the marker names it before the first replacement: written whole beside, then put over this
+            # import's own marker)
+            record = Path(tempfile.mkdtemp(prefix=".vita-import-", dir=destination)) / PENDING
+            try:
+                new_file(record, pending_record(backup, outputs))
+                os.replace(record, pending)
+            finally:
+                record.unlink(missing_ok=True)
+                record.parent.rmdir()
+    except BaseException:
+        pending.unlink(missing_ok=True)  # (nothing replaced yet)
+        raise
+    with tempfile.TemporaryDirectory(prefix=".vita-import-", dir=destination) as stage:
+        try:
+            for name, text in outputs.items():
+                (Path(stage) / name).write_text(text, encoding="utf-8")
+            # (restore copies made before anything is replaced, so a rollback only renames)
+            if backup:
+                for name in existing:
+                    shutil.copy2(backup / name, Path(stage) / (name + ".restore"))
+        except BaseException:
+            pending.unlink(missing_ok=True)  # (nothing replaced yet)
+            raise
         written = []
         try:
             for name in outputs:
@@ -530,10 +566,11 @@ def install(outputs, destination, replace=False):
                         os.link(src, dst)
                     except FileExistsError:
                         raise InvalidSave(f"{dst} appeared during the import; nothing of it was kept")
-                    except OSError:  # (no hard links here: the check again, then the rename)
-                        if dst.exists() or dst.is_symlink():
+                    except OSError:  # (no hard links here: made only where nothing is - never a rename over one)
+                        try:
+                            new_file(dst, src.read_bytes())
+                        except FileExistsError:
                             raise InvalidSave(f"{dst} appeared during the import; nothing of it was kept")
-                        src.replace(dst)
                 else:
                     src.replace(dst)
                 written.append(name)
