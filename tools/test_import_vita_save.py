@@ -131,11 +131,68 @@ class ImportTests(unittest.TestCase):
     def test_pending_marker_never_follows_a_link(self):
         with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as elsewhere:
             p, target = Path(folder), Path(elsewhere) / "planted"
-            (p / vita.PENDING).symlink_to(target)  # (dangling)
+            try:
+                (p / vita.PENDING).symlink_to(target)  # (dangling)
+            except OSError as err:
+                if getattr(err, "winerror", None) == 1314:  # (ERROR_PRIVILEGE_NOT_HELD: Windows without Developer Mode)
+                    self.skipTest("this Windows account can't make symbolic links")
+                raise
             with self.assertRaises(vita.InvalidSave):
                 vita.install({"save1.txt": "new"}, p)
             self.assertFalse(target.exists())
             self.assertFalse((p / "save1.txt").exists())
+
+    def test_failed_stage_creation_releases_the_marker(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder)
+            with mock.patch.object(vita.tempfile, "mkdtemp", side_effect=OSError("simulated full disk")), \
+                    self.assertRaises(OSError):
+                vita.install({"save1.txt": "new"}, p)
+            self.assertFalse((p / vita.PENDING).exists())
+            self.assertFalse((p / "save1.txt").exists())
+            vita.install({"save1.txt": "new"}, p)  # (the next one isn't stopped by it)
+            self.assertEqual((p / "save1.txt").read_text(), "new")
+
+    def test_stage_cleanup_failure_leaves_the_import_done(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder)
+            (p / "save1.txt").write_text("old")
+            with mock.patch.object(vita.shutil, "rmtree", side_effect=OSError("simulated busy folder")), \
+                    mock.patch("sys.stderr"):
+                backup = vita.install({"save1.txt": "new"}, p, True)
+            self.assertEqual((p / "save1.txt").read_text(), "new")
+            self.assertEqual((backup / "save1.txt").read_text(), "old")
+            self.assertFalse((p / vita.PENDING).exists())  # (finished: the next import isn't refused)
+            vita.install({"save2.txt": "new2"}, p)
+            self.assertEqual((p / "save2.txt").read_text(), "new2")
+
+    def test_marker_removal_failure_after_placement_is_not_a_failed_import(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder)
+            original = Path.unlink
+            def stuck(path, *a, **k):
+                if path.name == vita.PENDING and path.parent == p:
+                    raise PermissionError("simulated")
+                return original(path, *a, **k)
+            with mock.patch.object(Path, "unlink", stuck), mock.patch("sys.stderr") as err:
+                vita.install({"save1.txt": "new"}, p)
+            self.assertEqual((p / "save1.txt").read_text(), "new")
+            self.assertIn("could not be removed", "".join(str(c) for c in err.write.call_args_list))
+
+    def test_import_lock_held_by_another_stops_the_import(self):
+        with tempfile.TemporaryDirectory() as folder:
+            p = Path(folder)
+            (p / "save1.txt").write_text("old")
+            lock = vita.take_lock(p)  # (the game's import or recovery, or another run of this tool)
+            try:
+                with self.assertRaises(vita.InvalidSave):
+                    vita.install({"save1.txt": "new"}, p, True)
+            finally:
+                vita.free_lock(lock)
+            self.assertEqual((p / "save1.txt").read_text(), "old")
+            self.assertFalse((p / vita.PENDING).exists())
+            vita.install({"save1.txt": "new"}, p, True)  # (once it's let go)
+            self.assertEqual((p / "save1.txt").read_text(), "new")
 
     def test_failed_marker_write_leaves_no_marker(self):
         with tempfile.TemporaryDirectory() as folder:

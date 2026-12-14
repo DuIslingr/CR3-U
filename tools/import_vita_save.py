@@ -10,6 +10,7 @@ import base64
 import binascii
 from collections import Counter
 from datetime import datetime, timezone
+import errno
 import hashlib
 import json
 import math
@@ -504,14 +505,56 @@ def new_file(path, data):
         raise
 
 
+LOCK = ".vita-import.lock"  # (the game's own import and its recovery at start take it too: one in a profile at a time)
+
+
+def take_lock(destination):
+    """the profile's import lock, held until free_lock (the system lets go of it if this ends first); the file stays.
+    POSIX: flock, as the game's; Windows: its first byte, msvcrt.locking - the game's _locking"""
+    fd = os.open(destination / LOCK, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0), 0o666)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as err:
+        os.close(fd)
+        if os.name == "nt" or err.errno in (errno.EWOULDBLOCK, errno.EAGAIN, errno.EACCES):
+            raise InvalidSave(f"another import into {destination} is running (the game's or this tool's); "
+                              "try again once it has finished") from None
+        raise
+    return fd
+
+
+def free_lock(fd):
+    if os.name == "nt":
+        import msvcrt
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
+    os.close(fd)
+
+
 def pending_record(backup, outputs):
     return (json.dumps({"backup": str(backup) if backup else None, "outputs": sorted(outputs)}, indent=2) + "\n").encode("utf-8")
 
 
 def install(outputs, destination, replace=False):
     destination = destination.resolve()
-    pending = destination / PENDING
     destination.mkdir(parents=True, exist_ok=True)
+    lock = take_lock(destination)  # (held until every file is in place and the marker gone, or all is undone)
+    try:
+        return install_locked(outputs, destination, replace)
+    finally:
+        free_lock(lock)
+
+
+def install_locked(outputs, destination, replace):
+    pending = destination / PENDING
     # (the marker taken first, before the folder is looked at: one import at a time owns it - another
     # finding it there stops - and only that one removes it. Whole, or removed again if it can't be)
     try:
@@ -542,10 +585,12 @@ def install(outputs, destination, replace=False):
             finally:
                 record.unlink(missing_ok=True)
                 record.parent.rmdir()
+        # (the stage made under the same guard: if it can't be, the marker goes - nothing replaced yet)
+        stage = tempfile.mkdtemp(prefix=".vita-import-", dir=destination)
     except BaseException:
         pending.unlink(missing_ok=True)  # (nothing replaced yet)
         raise
-    with tempfile.TemporaryDirectory(prefix=".vita-import-", dir=destination) as stage:
+    try:
         try:
             for name, text in outputs.items():
                 (Path(stage) / name).write_text(text, encoding="utf-8")
@@ -590,7 +635,18 @@ def install(outputs, destination, replace=False):
             else:
                 pending.unlink()
             raise
-    pending.unlink()
+        # (every file in place: the import done - the marker goes now, before the stage's removal can fail; one that
+        # can't go is told, not called a failed import)
+        try:
+            pending.unlink()
+        except OSError as err:
+            print(f"The saves are imported, but {pending} could not be removed ({err}); delete it before the next import",
+                  file=sys.stderr)
+    finally:
+        try:
+            shutil.rmtree(stage)
+        except OSError as err:  # (a leftover of its own: the import's outcome stands)
+            print(f"The import's staging folder {stage} could not be removed ({err}); it can be deleted", file=sys.stderr)
     return backup
 
 
