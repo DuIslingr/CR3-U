@@ -1047,11 +1047,14 @@ inline std::string install(const Plan &plan, const std::string &destination,
             for (const auto &name : existing)
                 fs::copy_file(dest / fs::u8path(name), backup / fs::u8path(name));
         }
-        // (the marker, every file staged and backed up: written whole in the stage, then put in place - over
-        // one an earlier import left that its start couldn't finish: that one's backup and stage stay)
+        // (the marker, every file staged and backed up: written whole in the stage, then put in place. One an earlier
+        // import left that its start couldn't finish is kept beside it, renamed - its record of where that import's
+        // backup is never lost; never refused either: a phone's player can't delete the hidden file to import again)
         const std::string record = pendingRecord(stage.filename().u8string(),
                                                  existing.empty() ? std::string() : backup.filename().u8string(), plan.files);
         write(stage / kPending, record);
+        if (std::error_code had; fs::symlink_status(pending, had).type() != fs::file_type::not_found)
+            fs::rename(pending, dest / (".vita-import-pending-" + unique() + ".json")); // (throws: nothing placed yet, undone)
         fs::rename(stage / kPending, pending);
         marked = true;
         std::error_code stale; // (an earlier import's finished record, its marker replaced: never this one's - another stage)

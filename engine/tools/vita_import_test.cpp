@@ -418,6 +418,18 @@ int main(int argc, char **argv) {
             }
             check(resume(held.u8string()).outcome == Resumed::Finished && content(held / "save2.txt") == "new 2",
                   "An import not recovered once the lock was let go");
+            // a new import over a marker its start couldn't finish: that marker kept beside it (its backup's record), the
+            // import done
+            const fs::path over = stopped("interrupted-then-imported");
+            const std::string earlier = content(over / kPending);
+            for (const fs::directory_entry &e : fs::directory_iterator(over)) // (its stage gone: nothing to finish from)
+                if (e.is_directory() && e.path().filename().u8string().rfind(".vita-import-", 0) == 0) fs::remove_all(e.path());
+            install(interruptedPlan(), over.u8string());
+            bool keptEarlier = false;
+            for (const fs::directory_entry &e : fs::directory_iterator(over))
+                keptEarlier = keptEarlier || (e.path().filename().u8string().rfind(".vita-import-pending-", 0) == 0 && content(e.path()) == earlier);
+            check(keptEarlier && content(over / "save2.txt") == "new 2" && !fs::exists(over / kPending),
+                  "A new import lost the record of an earlier unfinished one, or didn't finish");
 #ifndef _WIN32
             // a stage whose files can't be moved out (its folder read-only): the slot keeps the previous save - it's
             // replaced in one step, never removed first
