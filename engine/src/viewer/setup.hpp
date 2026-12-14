@@ -158,6 +158,20 @@ void vitaClear(const SetupGame& game, const std::string& folder);
 bool vitaRestore(const SetupGame& game, const std::string& folder);
 bool vitaDropOld(const SetupGame& game, const std::string& folder);
 bool vitaUncarry(const SetupGame& game, const std::string& folder, bool sharedLockHeld = false);
+// The same for ios/ and android/, which the other ports' copies can share too: this game's copy alone - by its name, its iOS
+// app (iosApp's <start>*.app) and its Android package's files (<..package..>.apks, .apk, .xapk, .obb) - set aside in
+// ios.cr3.old/ and android.cr3.old/; anything else there (another port's, or a name that could be another's: a base.apk)
+// is never moved or removed. A link - ios/ or android/ itself - is set aside as one, as vita/'s is.
+//   phoneAside    this game's copy into <kind>.cr3.old/ (false: not all of it could go)
+//   phoneClear    this game's copy - a new setup's - removed (the folder too, if that empties it)
+//   phoneRestore  <kind>.cr3.old/ back, taking the place of this game's copy there (false: not all of it - the rest kept,
+//                 nothing moved where one there can't be removed); an earlier build's whole <kind>.old/ (untagged: maybe
+//                 another port's) gives this game's copy back alone, the rest left in it
+//   phoneDropOld  <kind>.cr3.old/ gone, and this game's copy in an earlier build's <kind>.old/ (false: not all of it)
+bool phoneAside(const SetupGame& game, const std::string& folder);
+void phoneClear(const SetupGame& game, const std::string& folder);
+bool phoneRestore(const SetupGame& game, const std::string& folder);
+bool phoneDropOld(const SetupGame& game, const std::string& folder);
 
 // A lock the system lets go of when the run ends, however it ends (`held`: got; `busy`: not, another run holds it - not
 // when the file can't be made). A game folder's cr3-prepare.lock: one setup there at a time (`temporary`: deleted when let

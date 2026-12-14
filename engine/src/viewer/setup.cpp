@@ -1805,6 +1805,22 @@ bool sharedFree(const std::string& v, std::unique_ptr<FileLock>& lock, const cha
     return false;
 }
 
+std::string lowered(std::string s) {
+    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+// whether `name` in the game folder's ios/ or android/ (`kind`) is certainly this game's copy, by its name: its iOS app
+// (iosApp's <start>*.app), a file of its Android package's (<..package..>.obb, .apk, .apks, .xapk). Any other - a base.apk,
+// another port's app - could be another's
+bool ownCopy(const SetupGame& g, const char* kind, const std::string& name) {
+    const std::string k = kind, b = lowered(name);
+    if (k == "ios") return *g.iosApp && b.compare(0, std::strlen(g.iosApp), lowered(g.iosApp)) == 0 && endsWith(b, ".app");
+    if (k == "android")
+        return *g.package && b.find(lowered(g.package)) != std::string::npos &&
+               (endsWith(b, ".obb") || endsWith(b, ".apk") || endsWith(b, ".apks") || endsWith(b, ".xapk"));
+    return false;
+}
+
 } // namespace
 
 bool vitaAside(const SetupGame& g, const std::string& folder) {
@@ -1910,6 +1926,119 @@ bool vitaDropOld(const SetupGame& g, const std::string& folder) {
     return !e && !present(old);
 }
 
+namespace {
+constexpr const char* kPhoneKinds[] = {"ios", "android"};
+// this game's copy in the folder `dir` of `kind` (ios, android): its entries' names (ownCopy's)
+std::vector<std::string> ownCopiesIn(const SetupGame& g, const char* kind, const std::string& dir) {
+    namespace fs = std::filesystem;
+    std::vector<std::string> out;
+    std::error_code ec;
+    for (const fs::directory_entry& e : fs::directory_iterator(fsPath(noSlash(dir)), ec))
+        if (const std::string n = e.path().filename().u8string(); ownCopy(g, kind, n)) out.push_back(n);
+    return out;
+}
+// `names` in `from` moved into `to` (made where it isn't), each taking the place of one of its name there - removed first,
+// and nothing moved where one of them can't be: false, then, or where a move fails (what is left stays in `from`)
+bool moveOwn(const std::vector<std::string>& names, const std::string& from, const std::string& to) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if (names.empty()) return true;
+    if (!present(to)) fs::create_directories(fsPath(noSlash(to)), ec);
+    if (!isDir(to)) return false;
+    bool cleared = true;
+    for (const std::string& n : names)
+        if (present(to + n)) removeTree(to + n), cleared = cleared && !present(to + n);
+    if (!cleared) return false;
+    bool all = true;
+    for (const std::string& n : names) {
+        fs::rename(fsPath(from + n), fsPath(to + n), ec);
+        all = all && !ec;
+    }
+    return all;
+}
+} // namespace
+
+bool phoneAside(const SetupGame& g, const std::string& folder) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (const char* kind : kPhoneKinds) {
+        const std::string k = withSlash(folder) + kind, aside = oldOf(k); // (<kind>.cr3.old)
+        if (!present(k)) continue;
+        if (!realDir(k)) { // (a link: aside as one, as vita/'s is - never entered)
+            if (present(aside)) return false;
+            fs::rename(fsPath(k), fsPath(aside), ec);
+            if (ec) return false;
+            continue;
+        }
+        const std::vector<std::string> own = ownCopiesIn(g, kind, k + "/");
+        if (!own.empty() && !present(aside)) fs::create_directories(fsPath(aside), ec);
+        for (const std::string& n : own) {
+            if (present(aside + "/" + n)) return false; // (never over one aside already)
+            fs::rename(fsPath(k + "/" + n), fsPath(aside + "/" + n), ec);
+            if (ec) return false;
+        }
+    }
+    return true;
+}
+
+void phoneClear(const SetupGame& g, const std::string& folder) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    for (const char* kind : kPhoneKinds) {
+        const std::string k = withSlash(folder) + kind + "/";
+        if (!isDir(k)) continue;
+        for (const std::string& n : ownCopiesIn(g, kind, k)) removeTree(k + n);
+        if (realDir(k)) fs::remove(fsPath(noSlash(k)), ec); // (empty now: gone too - one with anything else in it stays)
+    }
+}
+
+bool phoneRestore(const SetupGame& g, const std::string& folder) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    bool all = true;
+    for (const char* kind : kPhoneKinds) {
+        const std::string k = withSlash(folder) + kind, aside = oldOf(k), legacy = k + ".old";
+        if (present(aside) && !realDir(aside)) { // (a link set aside: back as one, once this game's copy - a new setup's - is out of its place)
+            if (isDir(k)) {
+                for (const std::string& n : ownCopiesIn(g, kind, k + "/")) removeTree(k + "/" + n);
+                if (realDir(k)) fs::remove(fsPath(k), ec);
+            }
+            if (!present(k)) fs::rename(fsPath(aside), fsPath(k), ec);
+            if (present(aside)) all = false, SDL_Log("setup: %s couldn't be put back as %s - kept", aside.c_str(), k.c_str());
+        } else if (present(aside)) {
+            std::vector<std::string> names;
+            for (const fs::directory_entry& e : fs::directory_iterator(fsPath(aside), ec)) names.push_back(e.path().filename().u8string());
+            if (ec || !moveOwn(names, aside + "/", k + "/") || (fs::remove(fsPath(aside), ec), present(aside)))
+                all = false, SDL_Log("setup: %s couldn't all be put back in %s - kept", aside.c_str(), k.c_str());
+        }
+        // (an earlier build's whole <kind>.old - untagged: maybe another port's -: this game's copy in it back, the rest left
+        // there for the one it is; gone once that empties it)
+        if (realDir(legacy)) {
+            if (!moveOwn(ownCopiesIn(g, kind, legacy + "/"), legacy + "/", k + "/"))
+                all = false, SDL_Log("setup: this game's copy in %s couldn't all be put back in %s - kept", legacy.c_str(), k.c_str());
+            fs::remove(fsPath(legacy), ec);
+            if (present(legacy)) SDL_Log("setup: %s holds what isn't this game's - left as it is", legacy.c_str());
+        }
+    }
+    return all;
+}
+
+bool phoneDropOld(const SetupGame& g, const std::string& folder) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    bool gone = true;
+    for (const char* kind : kPhoneKinds) {
+        const std::string k = withSlash(folder) + kind, aside = oldOf(k), legacy = k + ".old";
+        removeTree(aside);
+        gone = gone && !present(aside);
+        if (realDir(legacy)) { // (an earlier build's: this game's copy in it alone, the rest left there)
+            for (const std::string& n : ownCopiesIn(g, kind, legacy + "/")) removeTree(legacy + "/" + n), gone = gone && !present(legacy + "/" + n);
+            fs::remove(fsPath(legacy), ec);
+        }
+    }
+    return gone;
+}
+
 FileLock::FileLock(const std::string& path, bool temporary) {
 #ifdef _WIN32
     held = _wsopen_s(&fd, fsPath(path).wstring().c_str(), _O_CREAT | _O_RDWR | (temporary ? _O_TEMPORARY : 0), _SH_DENYRW,
@@ -1950,10 +2079,6 @@ bool vitaUncarry(const SetupGame& g, const std::string& folder, bool sharedLockH
 }
 
 namespace {
-std::string lowered(std::string s) {
-    for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
-    return s;
-}
 // whether `name` in the game folder's `kind`/ (ios, android, vita, translation) is this port's staged (`role` "part")
 // or set-aside ("old") copy: <name>.cr3.<role>; an earlier build's untagged <name>.<role> where <name> is this game's
 // alone - its iOS app's (iosApp), a file of its Android package's, its Vita id - and no other port's could be (a
@@ -1963,11 +2088,8 @@ bool ownLeftover(const SetupGame& g, const char* kind, const std::string& name, 
     if (endsWith(name, tagged.c_str()) && name.size() > tagged.size()) return base = name.substr(0, name.size() - tagged.size()), true;
     if (!endsWith(name, plain.c_str()) || name.size() <= plain.size()) return false;
     base = name.substr(0, name.size() - plain.size());
-    const std::string k = kind, b = lowered(base);
-    if (k == "ios") return *g.iosApp && b.compare(0, std::strlen(g.iosApp), lowered(g.iosApp)) == 0 && endsWith(b, ".app");
-    if (k == "android")
-        return *g.package && b.find(lowered(g.package)) != std::string::npos &&
-               (endsWith(b, ".obb") || endsWith(b, ".apk") || endsWith(b, ".apks") || endsWith(b, ".xapk"));
+    const std::string k = kind;
+    if (k == "ios" || k == "android") return ownCopy(g, kind, base);
     return (k == "vita" || k == "translation") && *g.vitaId && base == g.vitaId;
 }
 } // namespace
