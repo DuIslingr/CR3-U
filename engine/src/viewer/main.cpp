@@ -1169,6 +1169,19 @@ static int vitaSharedSelfTest() {
         check(!cr3::vitaDropOld(g, game) && has(game + "vita.old/PCSG00457/CR2/marker.txt"), "an older vita.old's CR2 that can't go back: kept");
         writable(true);
         check(cr3::vitaDropOld(g, game) && has(t + "CR2/marker.txt") && !has(game + "vita.old"), "dropped once CR2 is back");
+        // a new setup's CR3 that can't all be removed for the copy aside: nothing merged into it, vita.old kept whole
+        check(cr3::vitaAside(g, game), "aside before a restore whose new CR3 can't be removed");
+        put(game + "vita.old/PCSG00457/CR3/locked/save.txt", "aside");
+        put(t + "CR3/locked/save.txt", "new");
+        const auto lockedDir = [&](bool on) { fs::permissions(fs::u8path(t + "CR3/locked"), on ? fs::perms::owner_all : fs::perms::owner_read | fs::perms::owner_exec, ec); };
+        lockedDir(false);
+        check(!cr3::vitaRestore(g, game) && text(game + "vita.old/PCSG00457/CR3/locked/save.txt") == "aside" &&
+                  has(game + "vita.old/PCSG00457/CR3/synthetic-release.txt"),
+              "a new CR3 that can't be removed: vita.old kept whole");
+        lockedDir(true);
+        check(cr3::vitaRestore(g, game) && text(t + "CR3/locked/save.txt") == "aside" && has(t + "CR3/synthetic-release.txt") && !has(game + "vita.old"),
+              "once it can be removed: the copy aside back");
+        fs::remove_all(fs::u8path(t + "CR3/locked"), ec);
     }
 #endif
     // a carried list there that can't be read (a folder in its place here): what was carried unknown - the .part and the

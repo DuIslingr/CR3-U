@@ -100,7 +100,8 @@ inline constexpr char kOwnTag[] = "cr3";
 // A run cut short's leftovers in the game folder `folder` gone - its staged copies, unpacked archives and picks; a copy
 // set aside as <name>.cr3.old put back where its new one isn't there, else gone - before a setup there, under its
 // cr3-prepare.lock (--prepare's). The trilogy's shared vita/: under the four ports' PCSG00457.lock, taken only where vita/
-// has something there to sweep - the other games' parts a Vita setup carried into its PCSG00457.part/ put back first (kept
+// has something there to sweep (nothing then: vita/ left whole - what appears there later is another port's, made under that
+// lock) - the other games' parts a Vita setup carried into its PCSG00457.part/ put back first (kept
 // with it if they can't be) -, and left alone (logged) while another port's setup holds it. Another port's leftovers, and
 // an earlier build's untagged ones that could be another's, are left as they are. False: the carried parts or a lone
 // PCSG00457.old couldn't be put back (vitaUncarry) - the .part kept, the setup better not go on

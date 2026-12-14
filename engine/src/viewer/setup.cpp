@@ -1107,7 +1107,9 @@ bool decryptVita(const std::string& from, const std::string& to, std::string* er
         });
     if (f == vitapfs::Failure::None) return true;
     SDL_Log("setup: %s: %s - %s", from.c_str(), vitapfs::failureName(f), image.detail().c_str());
-    // (a damaged file, or one that can't be read or written: the files; else the image itself - a wrong key, a part of it missing)
+    // (where it goes - no room, no access -: the folder's, not the dump's - a dropped dump's tried again, not listed as done)
+    if (f == vitapfs::Failure::WriteError) return fail(error, trf("{0}: can't be written", {to}), Failed::CantBeWritten);
+    // (a damaged file, or one that can't be read: the files; else the image itself - a wrong key, a part of it missing)
     if (f == vitapfs::Failure::Damaged || f == vitapfs::Failure::IoError) return fail(error, tr("its files don't decrypt (a part of the dump missing or damaged?)"));
     return fail(error, tr("its files can't be read with its own work.bin - not a whole NoNpDrm dump"));
 #else
@@ -1850,10 +1852,20 @@ bool vitaRestore(const SetupGame& g, const std::string& folder) {
         return !ec;
     }
     // (the copy aside takes this game's place: one there - a new setup's - out first; every other game's part stays)
-    if (*g.vitaId && present(old + g.vitaId)) removeTree(v + g.vitaId);
-    if (*g.trilogyDir && realDir(v + "PCSG00457/"))
-        for (const std::string& e : trilogyEntries(g.trilogyDir))
-            if (present(old + "PCSG00457/" + e)) removeTree(v + "PCSG00457/" + e);
+    // (each one there that couldn't be removed: nothing merged, vita.old/ kept whole - merged, its files would go into the one
+    // left, those of a name there skipped and lost with vita.old/, and those moved in removed with it by the next run's try)
+    bool cleared = true;
+    if (*g.vitaId && present(old + g.vitaId)) removeTree(v + g.vitaId), cleared = !present(v + g.vitaId);
+    if (*g.trilogyDir && present(old + "PCSG00457")) {
+        if (realDir(v + "PCSG00457/")) {
+            for (const std::string& e : trilogyEntries(g.trilogyDir))
+                if (present(old + "PCSG00457/" + e)) removeTree(v + "PCSG00457/" + e), cleared = cleared && !present(v + "PCSG00457/" + e);
+        } else if (present(v + "PCSG00457")) cleared = false; // (a link or a file there: the copy aside can't go back into it)
+    }
+    if (!cleared) {
+        SDL_Log("setup: this game's part of %s couldn't be removed for %s's - kept", v.c_str(), old.c_str());
+        return false;
+    }
     if (!mergeBack(fsPath(noSlash(old)), fsPath(noSlash(v)))) { // (what couldn't go back kept aside: put back by the next run)
         SDL_Log("setup: %s couldn't all be put back in %s - kept", old.c_str(), v.c_str());
         return false;
@@ -1975,10 +1987,12 @@ bool sweepLeftovers(const SetupGame& g, const std::string& folder) {
     // PCSG00457.old and a list that are no leftovers: vita/ left to it, the rest swept. vitaUncarry told it is held - a
     // second take, on a file of its own, would find it busy -; let go when this returns, before the setup, whose
     // installVita takes it)
+    // (what is decided from the look before the lock - nothing there to sweep - holds only for that look: vita/ is then left
+    // whole, as another port's setup starting meanwhile makes its staging there under the lock it now holds - its
+    // PCSG00457.part already holding the other games' parts, carried, that a sweep would delete)
     std::unique_ptr<FileLock> shared;
-    bool vitaFree = true;
+    bool vitaFree = true, staged = false;
     if (*g.trilogyDir) {
-        bool staged = false;
         for (const fs::directory_entry& e : fs::directory_iterator(fsPath(r + "vita"), ec)) {
             const std::string n = e.path().filename().u8string();
             std::string base;
@@ -1986,17 +2000,17 @@ bool sweepLeftovers(const SetupGame& g, const std::string& folder) {
         }
         if (staged) shared = std::make_unique<FileLock>(r + "vita/PCSG00457.lock"), vitaFree = !shared->busy;
     }
-    const bool uncarried = !vitaFree || vitaUncarry(g, r, shared && shared->held);
+    const bool uncarried = !vitaFree || (*g.trilogyDir && !staged) || vitaUncarry(g, r, shared && shared->held);
     for (const char* kind : {"ios", "android", "vita", "translation"}) {
         const bool vita = std::strcmp(kind, "vita") == 0;
-        if (vita && !vitaFree) continue;
+        if (vita && (!vitaFree || (*g.trilogyDir && !staged))) continue;
         std::vector<fs::path> gone;
         std::vector<std::pair<fs::path, std::string>> olds; // (each with the name it is put back as)
         for (const fs::directory_entry& e : fs::directory_iterator(fsPath(r + kind), ec)) {
             const std::string name = e.path().filename().u8string();
             std::string base;
-            if (vita && name == "PCSG00457.part") { // (the shared protocol's, untagged: its carried parts back first)
-                if (uncarried) gone.push_back(e.path());
+            if (vita && name == "PCSG00457.part") { // (the shared protocol's, untagged: its carried parts back first - under the lock)
+                if (uncarried && shared && shared->held) gone.push_back(e.path());
             } else if (const int w = what(kind, name, base); w == 1) gone.push_back(e.path());
             else if (w == 2) olds.emplace_back(e.path(), base);
         }

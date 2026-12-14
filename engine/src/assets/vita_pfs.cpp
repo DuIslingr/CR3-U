@@ -177,6 +177,7 @@ const char* failureName(Failure f) {
     case Failure::Incomplete: return "incomplete";
     case Failure::Damaged: return "damaged";
     case Failure::IoError: return "I/O error";
+    case Failure::WriteError: return "write error";
     }
     return "?";
 }
@@ -422,12 +423,12 @@ Failure Image::decryptAll(const fs::path& dest, const Progress& progress) {
     if (!mounted_) return fail(Failure::IoError, "not mounted");
     std::error_code ec;
     fs::create_directories(dest, ec);
-    if (!fs::is_directory(dest, ec)) return fail(Failure::IoError, "the destination can't be made");
+    if (!fs::is_directory(dest, ec)) return fail(Failure::WriteError, "the destination can't be made");
     for (const Entry& e : entries_) {
         if (!e.directory) continue;
         const fs::path d = dest / pathOf(e.disk);
         fs::create_directories(d, ec);
-        if (!fs::is_directory(d, ec)) return fail(Failure::IoError, e.path + " can't be made");
+        if (!fs::is_directory(d, ec)) return fail(Failure::WriteError, e.path + " can't be made");
     }
     uint64_t done = 0;
     for (const Entry& e : entries_) {
@@ -448,7 +449,7 @@ Failure Image::decryptFile(const Entry& e, const fs::path& to, uint64_t& done, c
     std::ifstream in(root_ / pathOf(e.disk), std::ios::binary);
     std::ofstream out(to, std::ios::binary | std::ios::trunc);
     if (!in) return fail(Failure::IoError, e.path + " can't be read");
-    if (!out) return fail(Failure::IoError, e.path + " can't be written");
+    if (!out) return fail(Failure::WriteError, e.path + " can't be written");
     uint8_t ik[20], mask[16];
     integrityKey(key_, imageSalt_, e.index, ik);
     if (e.tableVersion >= 2) ivMaskOfSeed(e.seed, mask);
@@ -466,12 +467,12 @@ Failure Image::decryptFile(const Entry& e, const fs::path& to, uint64_t& done, c
             if (std::memcmp(sig, signature(e, s), 20) != 0) return fail(Failure::Damaged, e.path + ": sector " + std::to_string(s) + " doesn't match its signature");
             if (!e.clear) decryptSector(key_, mask, s, buf.data() + off, len);
         }
-        if (!out.write(reinterpret_cast<const char*>(buf.data()), std::streamsize(n))) return fail(Failure::IoError, e.path + " can't be written");
+        if (!out.write(reinterpret_cast<const char*>(buf.data()), std::streamsize(n))) return fail(Failure::WriteError, e.path + " can't be written");
         done += n;
         if (progress) progress(done, total_, e.disk);
     }
     out.close();
-    if (!out) return fail(Failure::IoError, e.path + " can't be written");
+    if (!out) return fail(Failure::WriteError, e.path + " can't be written");
     return Failure::None;
 }
 
