@@ -1853,8 +1853,9 @@ std::string readPlaced(const std::string& dir, bool& listed) {
     }
     return text;
 }
-// whether `name` in `kind`/ is this game's copy where there is no list (an earlier build's setup): an Android release's
-// file (.apk, .apks, .xapk, .obb) or an iOS app (.app) no other port's name claims - a base.apk, split_config.*.apk
+// whether `name` in `kind`/ is this game's copy where there is no list (an earlier build's setup) and no other port's named
+// file beside it (ownIn): an Android release's file (.apk, .apks, .xapk, .obb) or an iOS app (.app) no other port's name
+// claims - a base.apk, split_config.*.apk
 bool unclaimed(const char* kind, const std::string& name) {
     const std::string k = kind;
     if (name.empty() || name[0] == '.' || othersName(name)) return false;
@@ -1862,18 +1863,24 @@ bool unclaimed(const char* kind, const std::string& name) {
     return k == "android" && (endsWith(name, ".apk") || endsWith(name, ".apks") || endsWith(name, ".xapk") || endsWith(name, ".obb"));
 }
 // this game's copy in the folder `dir` of `kind` (ios, android): its entries' names - ownCopy's, and those its list names
-// (no list there: unclaimed's) -, never one another port's name claims
+// (no list there: unclaimed's, but only where no other port's named file is there too - a base.apk beside CR1's OBB is
+// CR1's APK) -, never one another port's name claims
 std::vector<std::string> ownIn(const SetupGame& g, const char* kind, const std::string& dir) {
     namespace fs = std::filesystem;
     bool listed = false;
     const std::string list = "\n" + readPlaced(dir, listed) + "\n";
-    std::vector<std::string> out;
+    std::vector<std::string> names, out;
+    bool others = false;
     std::error_code ec;
     for (const fs::directory_entry& e : fs::directory_iterator(fsPath(noSlash(dir)), ec)) {
         const std::string n = e.path().filename().u8string();
-        if (n.empty() || n[0] == '.' || othersName(n)) continue;
+        if (n.empty() || n[0] == '.') continue;
+        if (othersName(n)) others = true;
+        else names.push_back(n);
+    }
+    for (const std::string& n : names) {
         const bool inList = listed && (list.find("\n" + n + "\n") != std::string::npos || list.find("\n" + n + "\r\n") != std::string::npos);
-        if (ownCopy(g, kind, n) || inList || (!listed && unclaimed(kind, n))) out.push_back(n);
+        if (ownCopy(g, kind, n) || inList || (!listed && !others && unclaimed(kind, n))) out.push_back(n);
     }
     return out;
 }
@@ -1915,6 +1922,37 @@ void dropEmptyLegacy(const std::string& old) {
     std::filesystem::remove(fsPath(noSlash(old)), ec);
     if (present(old)) SDL_Log("setup: %s holds what isn't this game's - left as it is", old.c_str());
 }
+// whether an earlier build's vita.old/ (`old`) holds another trilogy game's part (CR1's, CRO's, CR2's folder or programs)
+bool legacyOthers(const SetupGame& g, const std::string& old) {
+    if (!*g.trilogyDir || !realDir(old + "PCSG00457/")) return false;
+    for (const std::string& e : otherTrilogyEntries(g.trilogyDir))
+        if (present(old + "PCSG00457/" + e)) return true;
+    return false;
+}
+// the other trilogy games' parts in an earlier build's vita.old/ (`old`) - its whole vita/ aside took them with this game's -
+// back in vita/PCSG00457/ (`v`: vita/), under the shared lock the caller holds: each where vita/ lacks it (one vita/ has
+// already left in vita.old/); the whole PCSG00457/ back as it was where vita/ has none and this game's are out of it.
+// False: one couldn't go back (kept in vita.old/)
+bool handBackOthers(const SetupGame& g, const std::string& v, const std::string& old) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    const std::string ot = old + "PCSG00457/", vt = v + "PCSG00457/";
+    if (!legacyOthers(g, old)) return true;
+    if (!realDir(v)) return false; // (vita/ a link or a file, or not made: nowhere to put them - never entered)
+    bool mineLeft = false;
+    for (const std::string& e : trilogyEntries(g.trilogyDir)) mineLeft = mineLeft || present(ot + e);
+    if (!present(vt) && !mineLeft) return fs::rename(fsPath(noSlash(ot)), fsPath(noSlash(vt)), ec), !ec;
+    if (!present(vt)) fs::create_directory(fsPath(noSlash(vt)), ec);
+    if (!realDir(vt)) return false;
+    bool back = true;
+    for (const std::string& e : otherTrilogyEntries(g.trilogyDir))
+        if (present(ot + e) && !present(vt + e)) {
+            fs::rename(fsPath(ot + e), fsPath(vt + e), ec);
+            back = back && !ec;
+        }
+    if (!back) SDL_Log("setup: the other games' parts in %s couldn't all go back to %s - kept", ot.c_str(), vt.c_str());
+    return back;
+}
 } // namespace
 
 bool vitaAside(const SetupGame& g, const std::string& folder) {
@@ -1952,11 +1990,13 @@ bool vitaRestore(const SetupGame& g, const std::string& folder) {
     std::error_code ec;
     const std::vector<std::string> mine = realDir(legacy) ? legacyVitaParts(g, legacy) : std::vector<std::string>();
     const bool legacyTrilogy = std::any_of(mine.begin(), mine.end(), [](const std::string& p) { return p.compare(0, 10, "PCSG00457/") == 0; });
-    if (!present(old) && mine.empty()) return true;
+    const bool others = realDir(legacy) && legacyOthers(g, legacy); // (the other games' parts an earlier build's took with it)
+    if (!present(old) && mine.empty() && !others) return true;
+    if (others && !present(v)) SDL_CreateDirectory(v.c_str()); // (their way back - and the lock's file)
     // (the trilogy's folder shared: another port's setup in it now - nothing put back, vita.cr3.old/ kept for the next run.
     // No vita/ - no lock file can be made there -: none of it to wait for)
     std::unique_ptr<FileLock> shared;
-    if (*g.trilogyDir && isDir(v) && (trilogyThere(g, v) || present(old + "PCSG00457") || legacyTrilogy) &&
+    if (*g.trilogyDir && isDir(v) && (trilogyThere(g, v) || present(old + "PCSG00457") || legacyTrilogy || others) &&
         !sharedFree(v, shared, "vita.cr3.old/ kept, not put back"))
         return false;
     if (present(old)) {
@@ -1988,10 +2028,10 @@ bool vitaRestore(const SetupGame& g, const std::string& folder) {
             removeTree(old);
         }
     }
-    if (mine.empty()) return true;
-    // (an earlier build's whole vita/ aside, untagged: this game's entries in it back alone, each taking the place of this
-    // game's there - nothing moved where one of them can't be removed, or where vita/ or its PCSG00457 is a link or a file,
-    // never entered -; the rest left in it, gone once that empties it)
+    if (mine.empty() && !others) return true;
+    // (an earlier build's whole vita/ aside, untagged: this game's entries in it back, each taking the place of this game's
+    // there - nothing moved where one of them can't be removed, or where vita/ or its PCSG00457 is a link or a file, never
+    // entered -; the other games' parts back where vita/ lacks them; the rest left in it, gone once that empties it)
     bool cleared = present(v) ? realDir(v) : true;
     if (legacyTrilogy && present(v + "PCSG00457") && !realDir(v + "PCSG00457")) cleared = false;
     for (const std::string& p : mine)
@@ -2007,6 +2047,7 @@ bool vitaRestore(const SetupGame& g, const std::string& folder) {
         all = all && !ec;
     }
     if (!all) SDL_Log("setup: this game's copy in %s couldn't all be put back in %s - kept", legacy.c_str(), v.c_str());
+    all = handBackOthers(g, v, legacy) && all;
     dropEmptyLegacy(legacy);
     return all;
 }
@@ -2017,8 +2058,16 @@ bool vitaDropOld(const SetupGame& g, const std::string& folder) {
     std::error_code e;
     if (present(old)) fs::remove_all(fsPath(noSlash(old)), e); // (this game's part alone: vitaAside's, or vita/ as a link)
     bool gone = !present(old);
-    if (realDir(legacy)) { // (an earlier build's whole vita/: this game's entries in it alone, the rest left there)
+    if (realDir(legacy)) { // (an earlier build's whole vita/: this game's entries in it gone, the other games' parts back, the rest left there)
+        // (their parts go back into the shared folder: another port's setup in it now - nothing of vita.old/ touched, kept
+        // for the next run. vita/ made first, for the lock's file)
+        const std::string v = withSlash(folder) + "vita/";
+        const bool others = legacyOthers(g, legacy);
+        std::unique_ptr<FileLock> shared;
+        if (others && !present(v)) SDL_CreateDirectory(v.c_str());
+        if (others && !sharedFree(v, shared, "vita.old/ kept, its other games' parts not put back")) return false;
         for (const std::string& p : legacyVitaParts(g, legacy)) removeTree(legacy + p), gone = gone && !present(legacy + p);
+        gone = handBackOthers(g, v, legacy) && gone;
         dropEmptyLegacy(legacy);
     }
     return gone;

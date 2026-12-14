@@ -148,9 +148,10 @@ std::string findVitaGame(const std::string& picked, const SetupGame& game);
 //   vitaClear    this game's part of vita/ - a new setup's - removed (vita/ too, if that empties it)
 //   vitaRestore  vita.cr3.old/ back into vita/: its parts take this game's place, what vita/ lacks goes back, the rest stays
 //                (false: not all of it could go back - vita.cr3.old/ is then kept with what is left in it); an earlier build's
-//                untagged vita.old/ - its whole vita/ - gives this game's entries back alone (<id>/, PCSG00457/'s own folder
-//                and programs), the rest left in it
-//   vitaDropOld  vita.cr3.old/ gone, and this game's entries in an earlier build's vita.old/ (false: not all of it)
+//                untagged vita.old/ - its whole vita/ - gives this game's entries back (<id>/, PCSG00457/'s own folder and
+//                programs), and the other games' parts where vita/ lacks them; the rest left in it
+//   vitaDropOld  vita.cr3.old/ gone, and this game's entries in an earlier build's vita.old/ - the other games' parts there
+//                back where vita/ lacks them, first (false: not all of it; vita.old/ kept where one of them can't go back)
 //   vitaUncarry  a lone PCSG00457.old (a run cut short between its promote's renames) back in its place, then the other
 //                games' parts a trilogy setup carried into vita/PCSG00457.part/ (a run cut short) put back into
 //                PCSG00457/ before that is swept (false: not all, or its PCSG00457.carried there but unreadable, or
@@ -163,8 +164,9 @@ bool vitaDropOld(const SetupGame& game, const std::string& folder);
 bool vitaUncarry(const SetupGame& game, const std::string& folder, bool sharedLockHeld = false);
 // The same for ios/ and android/, which the other ports' copies can share too: this game's copy alone - what the setup put
 // there, as <kind>/.cr3.placed lists it, and by its name its iOS app (iosApp's <start>*.app) and its Android package's files
-// (<..package..>.apks, .apk, .xapk, .obb); no list there (an earlier build's setup): those and any app or Android file no
-// other port's name claims (a base.apk, but not main.212.com.square_enix.chaosrings2gp.obb or ChaosRingsOmegaHDeng.app) -
+// (<..package..>.apks, .apk, .xapk, .obb); no list there (an earlier build's setup): those and, where no other port's named
+// file is in that folder too, any app or Android file no other port's name claims (a base.apk, but not
+// main.212.com.square_enix.chaosrings2gp.obb or ChaosRingsOmegaHDeng.app) -
 // set aside in ios.cr3.old/ and android.cr3.old/; anything else there is never moved or removed, and a name another port's
 // claims never is this game's. The list follows each move. A link - ios/ or android/ itself - is set aside as one, as vita/'s is.
 //   phoneAside    this game's copy into <kind>.cr3.old/ (false: not all of it could go)
