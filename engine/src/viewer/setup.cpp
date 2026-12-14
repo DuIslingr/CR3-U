@@ -1860,18 +1860,36 @@ std::string readPlaced(const std::string& dir, bool& listed) {
     }
     return text;
 }
-// whether `name` in `kind`/ is this game's copy where there is no list (an earlier build's setup) and no other port's named
-// file beside it (ownIn): an Android release's file (.apk, .apks, .xapk, .obb) or an iOS app (.app) no other port's name
-// claims - a base.apk, split_config.*.apk
-bool unclaimed(const char* kind, const std::string& name) {
-    const std::string k = kind;
-    if (name.empty() || name[0] == '.' || othersName(name)) return false;
-    if (k == "ios") return endsWith(name, ".app");
-    return k == "android" && (endsWith(name, ".apk") || endsWith(name, ".apks") || endsWith(name, ".xapk") || endsWith(name, ".obb"));
+// the entry in the game folder's `kind`/ (`dir`) that the copy this game was set up from last - cr3-prepared.txt's source,
+// --prepare's - was put in as, named as the setup names it: an Android pick (.apk, .apks, .xapk) copied under its own name;
+// an .app copied under its own folder's name - the source itself, else the first in it or its Payload/, as --prepare hands
+// it over (a source gone: unknown). "" none: no record, one of another kind, an .ipa (unpacked under its own app's name,
+// ownCopy's already)
+std::string recordedEntry(const char* kind, const std::string& dir) {
+    namespace fs = std::filesystem;
+    std::string src;
+    if (std::FILE* f = std::fopen((fsPath(noSlash(dir)).parent_path() / kPreparedRecord).u8string().c_str(), "rb")) {
+        char buf[4096];
+        for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) src.append(buf, n);
+        std::fclose(f);
+    }
+    while (!src.empty() && (src.back() == '\n' || src.back() == '\r' || src.back() == '/' || src.back() == '\\')) src.pop_back();
+    if (src.empty()) return {};
+    const fs::path p = fsPath(src);
+    const std::string ext = lowered(p.extension().u8string()), k = kind;
+    if (k == "android") return ext == ".apk" || ext == ".apks" || ext == ".xapk" ? p.filename().u8string() : std::string();
+    if (k != "ios") return {};
+    if (ext == ".app") return p.filename().u8string();
+    std::error_code ec;
+    for (const fs::path& in : {p, p / "Payload"})
+        for (const fs::directory_entry& e : fs::directory_iterator(in, ec))
+            if (e.is_directory(ec) && e.path().extension() == ".app") return e.path().filename().u8string();
+    return {};
 }
 // this game's copy in the folder `dir` of `kind` (ios, android): its entries' names - ownCopy's, and those its list names
-// (no list there: unclaimed's, but only where no other port's named file is there too - a base.apk beside CR1's OBB is
-// CR1's APK) -, never one another port's name claims
+// (no list there - an earlier build's setup -: the one cr3-prepared.txt says this game was set up from, recordedEntry's,
+// and only where no other port's named file is there too; no other generic name - a base.apk, an .app - is this game's
+// without a list) -, never one another port's name claims
 std::vector<std::string> ownIn(const SetupGame& g, const char* kind, const std::string& dir) {
     namespace fs = std::filesystem;
     bool listed = false;
@@ -1879,6 +1897,7 @@ std::vector<std::string> ownIn(const SetupGame& g, const char* kind, const std::
     std::vector<std::string> names, out;
     bool others = false;
     std::error_code ec;
+    const std::string recorded = listed ? std::string() : recordedEntry(kind, dir);
     for (const fs::directory_entry& e : fs::directory_iterator(fsPath(noSlash(dir)), ec)) {
         const std::string n = e.path().filename().u8string();
         if (n.empty() || n[0] == '.') continue;
@@ -1887,7 +1906,7 @@ std::vector<std::string> ownIn(const SetupGame& g, const char* kind, const std::
     }
     for (const std::string& n : names) {
         const bool inList = listed && (list.find("\n" + n + "\n") != std::string::npos || list.find("\n" + n + "\r\n") != std::string::npos);
-        if (ownCopy(g, kind, n) || inList || (!listed && !others && unclaimed(kind, n))) out.push_back(n);
+        if (ownCopy(g, kind, n) || inList || (!listed && !others && !recorded.empty() && n == recorded)) out.push_back(n);
     }
     return out;
 }

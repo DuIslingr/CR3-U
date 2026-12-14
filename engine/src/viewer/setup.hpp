@@ -98,6 +98,9 @@ bool installDroppedPatch(const SetupGame& game, const std::string& folder, bool 
 // Earlier builds tagged none: their untagged <dir>/.unpacked, any port's, is read alone where this game's copy of that
 // kind is in place, and never written; sweepLeftovers takes their untagged leftovers only where the name is this game's)
 inline constexpr char kOwnTag[] = "cr3";
+// <game folder>/cr3-prepared.txt: the copy --prepare set up last (its source path, as given) - with no .cr3.placed in
+// ios/ or android/, what tells this game's copy there from a generic name another port's could have
+inline constexpr char kPreparedRecord[] = "cr3-prepared.txt";
 
 // A run cut short's leftovers in the game folder `folder` gone - its staged copies, unpacked archives and picks; a copy
 // set aside as <name>.cr3.old put back where its new one isn't there, else gone - before a setup there, under its
@@ -168,8 +171,8 @@ bool vitaUncarry(const SetupGame& game, const std::string& folder, bool sharedLo
 // The same for ios/ and android/, which the other ports' copies can share too: this game's copy alone - what the setup put
 // there, as <kind>/.cr3.placed lists it, and by its name its iOS app (iosApp's <start>*.app) and its Android package's files
 // (<..package..>.apks, .apk, .xapk, .obb); no list there (an earlier build's setup): those and, where no other port's named
-// file is in that folder too, any app or Android file no other port's name claims (a base.apk, but not
-// main.212.com.square_enix.chaosrings2gp.obb or ChaosRingsOmegaHDeng.app) -
+// file is in that folder too, the one entry cr3-prepared.txt says this game was set up from (its .apks / .apk / .xapk, its
+// .app, by the names the setup gives them) - no other generic name (a base.apk, an .app) without a list -
 // set aside in ios.cr3.old/ and android.cr3.old/; anything else there is never moved or removed, and a name another port's
 // claims never is this game's. The list follows each move. A link - ios/ or android/ itself - is set aside as one, as vita/'s is.
 //   phoneAside    this game's copy into <kind>.cr3.old/ (false: not all of it could go)

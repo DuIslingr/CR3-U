@@ -1437,18 +1437,22 @@ static int vitaSharedSelfTest() {
                   theirsKept(),
               "phones dropped: CR3's alone");
         // an earlier build's whole ios.old / android.old (untagged, no list): CR3's copy in it put back alone - its names, and
-        // those no other port's claims -, the rest left in it
+        // the one cr3-prepared.txt says it was set up from (a base.apk here) -, the rest left in it (a generic split it doesn't
+        // name too)
+        put(s + "cr3-prepared.txt", "/elsewhere/base.apk");
         put(s + "ios.old/ChaosRings3_FINAL_ENG.app/legacy.txt"), put(s + "ios.old/ChaosRingsHD.app/y");
         put(s + "android.old/com.square_enix.chaosrings3gp.apks", "legacy"), put(s + "android.old/split_config.arm64_v8a.apk", "legacy");
         put(s + "android.old/notes.txt", "legacy");
         put(s + app + "new.txt");
-        check(cr3::phoneRestore(g, s) && has(s + app + "legacy.txt") && !has(s + app + "new.txt") && text(s + apks) == "legacy" &&
-                  text(s + "android/split_config.arm64_v8a.apk") == "legacy",
+        check(cr3::phoneRestore(g, s) && has(s + app + "legacy.txt") && !has(s + app + "new.txt") && text(s + apks) == "legacy",
               "an earlier build's .old: CR3's copy put back");
         check(has(s + "ios.old/ChaosRingsHD.app/y") && text(s + "android.old/notes.txt") == "legacy" &&
+                  text(s + "android.old/split_config.arm64_v8a.apk") == "legacy" && !has(s + "android/split_config.arm64_v8a.apk") &&
                   !has(s + "ios.old/ChaosRings3_FINAL_ENG.app") && text(s + "android/base.apk") == "x",
-              "an earlier build's .old: the rest left in it");
-        check(text(s + "android/.cr3.placed").find("split_config.arm64_v8a.apk\n") != std::string::npos, "what came back from it listed");
+              "an earlier build's .old: the rest left in it, a generic split cr3-prepared.txt doesn't name too");
+        check(text(s + "android/.cr3.placed").find("com.square_enix.chaosrings3gp.apks\n") != std::string::npos &&
+                  text(s + "android/.cr3.placed").find("split_config") == std::string::npos,
+              "what came back from it listed");
         // (one by a name there that isn't CR3's - base.apk, not listed -: not put over it, both kept)
         put(s + "android.old/base.apk", "legacy");
         check(!cr3::phoneRestore(g, s) && text(s + "android/base.apk") == "x" && text(s + "android.old/base.apk") == "legacy",
@@ -1456,7 +1460,7 @@ static int vitaSharedSelfTest() {
         put(s + "ios.old/ChaosRings3_FINAL_ENG.app/legacy.txt");
         check(cr3::phoneDropOld(g, s) && !has(s + "ios.old/ChaosRings3_FINAL_ENG.app") && has(s + "ios.old/ChaosRingsHD.app/y") &&
                   has(s + app + "legacy.txt") && !has(s + "android.old/base.apk") && has(s + "android.old/notes.txt") &&
-                  text(s + "android/base.apk") == "x",
+                  has(s + "android.old/split_config.arm64_v8a.apk") && text(s + "android/base.apk") == "x",
               "an earlier build's .old dropped: CR3's copy in it alone");
 #if !defined(_WIN32)
         if (geteuid() != 0) { // (a new copy that can't be removed: nothing moved over it, the copy aside kept)
@@ -1472,8 +1476,8 @@ static int vitaSharedSelfTest() {
 #endif
     }
     // what the setup placed in android/ and ios/ - their .cr3.placed -: --prepare's copy aside takes it, whatever its names
-    // (a base.apk, a renamed .app); with no list (an earlier build's setup) every Android file and app no other port's name
-    // claims; another port's never, listed or not. A failed --prepare's put-back gives the listed ones back, listed
+    // (a base.apk, a renamed .app); with no list (an earlier build's setup) the one cr3-prepared.txt says it was set up from,
+    // no other generic name; another port's never, listed or not. A failed --prepare's put-back gives the listed ones back, listed
     {
         const std::string s = (root / "placed").u8string() + "/", a = s + "android/";
         const char* const others[] = {"main.212.com.square_enix.chaosrings2gp.obb", "main.110.com.square_enix.chaosringsomega.googleplay.obb",
@@ -1483,16 +1487,29 @@ static int vitaSharedSelfTest() {
             for (const char* f : others) kept = kept && text(a + f) == "theirs";
             return kept && has(s + "ios/ChaosRings2enHD.app/x");
         };
-        // (no list - an earlier build's setup - and no other port's named file there: a base.apk, an .apks and an app no other
-        // port's name claims are CR3's)
-        put(a + "base.apk", "older"), put(a + "Chaos Rings III_1.1.2.apks", "older"), put(s + "ios/My CR3.app/x");
-        check(cr3::phoneAside(g, s) && text(s + "android.cr3.old/base.apk") == "older" && text(s + "android.cr3.old/Chaos Rings III_1.1.2.apks") == "older" &&
-                  has(s + "ios.cr3.old/My CR3.app/x") && !has(a + "base.apk"),
-              "no list: a base.apk, an .apks and an app no other port's name claims aside");
+        // (no list - an earlier build's setup - and no other port's named file there: the copy cr3-prepared.txt says this game
+        // was set up from is CR3's - an .apks under its own name, then an .app under its folder's -; a generic base.apk it
+        // doesn't name is left alone, and no record names nothing)
+        put(a + "base.apk", "older"), put(a + "Chaos Rings III_1.1.2.apks", "older");
+        {
+            const std::string n = (root / "unrecorded").u8string() + "/";
+            put(n + "android/base.apk", "theirs"), put(n + "android/Chaos Rings III_1.1.2.apks", "theirs"), put(n + "ios/My CR3.app/x");
+            check(cr3::phoneAside(g, n) && text(n + "android/base.apk") == "theirs" && text(n + "android/Chaos Rings III_1.1.2.apks") == "theirs" &&
+                      has(n + "ios/My CR3.app/x") && !has(n + "android.cr3.old") && !has(n + "ios.cr3.old"),
+                  "no list, no cr3-prepared.txt: no generic file or app moved");
+        }
+        put(s + "cr3-prepared.txt", "/elsewhere/Chaos Rings III_1.1.2.apks");
+        check(cr3::phoneAside(g, s) && text(s + "android.cr3.old/Chaos Rings III_1.1.2.apks") == "older" && text(a + "base.apk") == "older" &&
+                  !has(s + "android.cr3.old/base.apk"),
+              "no list: the .apks cr3-prepared.txt names aside, a generic base.apk it doesn't name left");
         check(has(a + ".cr3.placed") && text(a + ".cr3.placed").empty(), "no list: one written, naming nothing there now");
-        check(cr3::phoneRestore(g, s) && text(a + "base.apk") == "older" && has(s + "ios/My CR3.app/x") && !has(s + "android.cr3.old") &&
-                  text(a + ".cr3.placed").find("base.apk\n") != std::string::npos && text(s + "ios/.cr3.placed") == "My CR3.app\n",
-              "no list: put back, and listed");
+        check(cr3::phoneRestore(g, s) && text(a + "Chaos Rings III_1.1.2.apks") == "older" && !has(s + "android.cr3.old") &&
+                  text(a + ".cr3.placed") == "Chaos Rings III_1.1.2.apks\n",
+              "no list: put back, and listed - the base.apk not");
+        put(s + "ios/My CR3.app/x"), put(s + "cr3-prepared.txt", "/elsewhere/My CR3.app/");
+        check(cr3::phoneAside(g, s) && has(s + "ios.cr3.old/My CR3.app/x") && !has(s + "ios/My CR3.app"), "no list: the .app cr3-prepared.txt names aside");
+        check(cr3::phoneRestore(g, s) && has(s + "ios/My CR3.app/x") && text(s + "ios/.cr3.placed") == "My CR3.app\n" && text(a + "base.apk") == "older",
+              "no list: the .app put back, and listed");
         for (const char* f : others) put(a + f, "theirs");
         put(s + "ios/ChaosRings2enHD.app/x");
         // (no list, but another port's named file there - CR1's OBB, CR2's app -: a generic base.apk or app beside it is
@@ -1501,6 +1518,7 @@ static int vitaSharedSelfTest() {
             const std::string c = (root / "claimed").u8string() + "/";
             put(c + "android/main.100.com.square_enix.chaosrings.googleplay.obb", "theirs"), put(c + "android/base.apk", "theirs");
             put(c + "android/com.square_enix.chaosrings3gp.apks", "mine"), put(c + "ios/ChaosRingsHD.app/x"), put(c + "ios/Chaos.app/x");
+            put(c + "cr3-prepared.txt", "/elsewhere/base.apk"); // (even the copy it names: beside another port's file, not CR3's)
             check(cr3::phoneAside(g, c) && text(c + "android/base.apk") == "theirs" && has(c + "ios/Chaos.app/x") &&
                       text(c + "android/main.100.com.square_enix.chaosrings.googleplay.obb") == "theirs" && has(c + "ios/ChaosRingsHD.app/x") &&
                       text(c + "android.cr3.old/com.square_enix.chaosrings3gp.apks") == "mine" && !has(c + "android.cr3.old/base.apk"),
@@ -1763,7 +1781,7 @@ static int prepareGame(int argc, char** argv) {
     if (!cr3::sweepLeftovers(setup, folder))
         return failWith("What a setup cut short left in " + folder + "vita/ (PCSG00457.old, PCSG00457.part) can't be put back: is a game running?");
     // (the copy this set up from, written once it's in place: a later run from the same copy - every new release's - has nothing to do)
-    const std::string marker = folder + "cr3-prepared.txt";
+    const std::string marker = folder + cr3::kPreparedRecord;
     // (a run from another copy: the one set up before kept aside - this game's copy in ios/ and android/ (what their
     // .cr3.placed lists, and its names) in ios.cr3.old, android.cr3.old, this game's part of vita/ in vita.cr3.old, then the marker as cr3-prepared.txt.old - while the new one is
     // set up; put back where it doesn't read. The folders can be shared - the other ports' copies in ios/, android/ and the
