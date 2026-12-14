@@ -1670,8 +1670,11 @@ int installVita(const SetupGame& g, const VitaInstall& in, const std::string& r,
     // back if it doesn't take the place. A link there is replaced as a link: what it points to is left as it is)
     bool carried = true;
     if (in.trilogy) {
-        std::string names; // (what goes, said first: a run cut short in the middle leaves it for the next to put back)
-        if (realDir(done))
+        // (what goes, said first: a run cut short in the middle leaves it for the next to put back. A link there: nothing
+        // carried out of what it points to - listed or moved -, the link replaced alone)
+        const bool shared = realDir(done);
+        std::string names;
+        if (shared)
             for (const std::string& e : otherTrilogyEntries(tri))
                 if (present(done + e)) names += e + "\n";
         if (names.empty()) // (one a run left - its removal failed - never speaks for this run's .part)
@@ -1682,7 +1685,7 @@ int installVita(const SetupGame& g, const VitaInstall& in, const std::string& r,
             if (f) carried = SDL_CloseIO(f) && carried;
         }
         for (const std::string& e : otherTrilogyEntries(tri))
-            if (carried && present(done + e)) {
+            if (carried && shared && present(done + e)) {
                 if (present(part + e)) removeTree(part + e); // (never the dump's: the copy set up there is that game's)
                 carried = SDL_RenamePath((done + e).c_str(), (part + e).c_str());
             }
@@ -1805,6 +1808,10 @@ bool sharedFree(const std::string& v, std::unique_ptr<FileLock>& lock, const cha
     return false;
 }
 
+// whether `p` (ownVitaParts') is in the trilogy's shared folder - PCSG00457/ or an entry of it. One that wasn't there when
+// --prepare looked, its lock not taken then, is left alone: there now, it is another port's setup's, which holds the lock
+bool trilogyPart(const std::string& p) { return p.compare(0, 9, "PCSG00457") == 0; }
+
 std::string lowered(std::string s) {
     for (char& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
     return s;
@@ -1905,6 +1912,17 @@ namespace {
 // other games' parts in the trilogy's folder with it - is read for this game's entries in it alone (legacyVitaParts)
 std::string vitaAsideOf(const std::string& folder) { return oldOf(withSlash(folder) + "vita/"); }
 std::string vitaLegacyOf(const std::string& folder) { return withSlash(folder) + "vita.old/"; }
+// whether a vita/ folder (`v`) holds anything but the four ports' lock file and this port's own records (.cr3.*), or can't be
+// listed: a link aside never goes back in its place then - what is in it isn't this game's, its part cleared already
+bool vitaHolds(const std::string& v) {
+    std::error_code ec;
+    const std::string own = std::string(".") + kOwnTag + ".";
+    for (const std::filesystem::directory_entry& e : std::filesystem::directory_iterator(fsPath(noSlash(v)), ec)) {
+        const std::string n = e.path().filename().u8string();
+        if (n != "PCSG00457.lock" && n.compare(0, own.size(), own) != 0) return true;
+    }
+    return bool(ec);
+}
 // this game's entries in an earlier build's vita.old/ (`old`), relative to it: its <id>/, and in PCSG00457/ its folder and
 // programs - all else there (the other games' parts, the trilogy's sce_sys/) maybe another's, never moved or removed
 std::vector<std::string> legacyVitaParts(const SetupGame& g, const std::string& old) {
@@ -1964,7 +1982,7 @@ bool vitaAside(const SetupGame& g, const std::string& folder) {
     if (trilogyThere(g, v) && !sharedFree(v, shared, "this game's part of it, not set aside")) return false;
     if (!realDir(v)) return fs::rename(fsPath(noSlash(v)), fsPath(noSlash(old)), ec), !ec; // (a link: aside as one)
     for (const std::string& p : ownVitaParts(g, v)) {
-        if (!present(v + p)) continue;
+        if (!present(v + p) || (!shared && trilogyPart(p))) continue;
         fs::create_directories(fsPath(old + p).parent_path(), ec);
         fs::rename(fsPath(v + p), fsPath(old + p), ec);
         if (ec) return false;
@@ -1980,7 +1998,8 @@ void vitaClear(const SetupGame& g, const std::string& folder) {
     std::unique_ptr<FileLock> shared; // (the trilogy's folder shared: another port's setup in it now - nothing removed)
     if (trilogyThere(g, v) && !sharedFree(v, shared, "this game's part of it, not cleared")) return;
     if (!realDir(v)) return removeTree(v); // (a link: removed as one)
-    for (const std::string& p : ownVitaParts(g, v)) removeTree(v + p);
+    for (const std::string& p : ownVitaParts(g, v))
+        if (shared || !trilogyPart(p)) removeTree(v + p);
     fs::remove(fsPath(noSlash(v)), ec); // (empty now: gone too - one with anything else in it stays)
 }
 
@@ -1991,7 +2010,8 @@ bool vitaRestore(const SetupGame& g, const std::string& folder) {
     const std::vector<std::string> mine = realDir(legacy) ? legacyVitaParts(g, legacy) : std::vector<std::string>();
     const bool legacyTrilogy = std::any_of(mine.begin(), mine.end(), [](const std::string& p) { return p.compare(0, 10, "PCSG00457/") == 0; });
     const bool others = realDir(legacy) && legacyOthers(g, legacy); // (the other games' parts an earlier build's took with it)
-    if (!present(old) && mine.empty() && !others) return true;
+    const bool legacyLink = fs::is_symlink(fs::symlink_status(fsPath(noSlash(legacy)), ec)); // (an earlier build's vita/ aside, a link)
+    if (!present(old) && mine.empty() && !others && !legacyLink) return true;
     if (others && !present(v)) SDL_CreateDirectory(v.c_str()); // (their way back - and the lock's file)
     // (the trilogy's folder shared: another port's setup in it now - nothing put back, vita.cr3.old/ kept for the next run.
     // No vita/ - no lock file can be made there -: none of it to wait for)
@@ -2001,6 +2021,12 @@ bool vitaRestore(const SetupGame& g, const std::string& folder) {
         return false;
     if (present(old)) {
         if (!realDir(old) || !realDir(v)) { // (a link aside, or no folder - a link - where it goes back: the folder back as it was)
+            // (a link aside, a folder at vita/ now - this game's part cleared from it, what is left another's -: never removed
+            // for it, the link kept aside)
+            if (!realDir(old) && realDir(v) && vitaHolds(v)) {
+                SDL_Log("setup: %s holds what isn't this game's - %s kept, not put back as it", v.c_str(), old.c_str());
+                return false;
+            }
             removeTree(v);
             fs::rename(fsPath(noSlash(old)), fsPath(noSlash(v)), ec);
             if (ec) return false;
@@ -2026,6 +2052,14 @@ bool vitaRestore(const SetupGame& g, const std::string& folder) {
                 return false;
             }
             removeTree(old);
+        }
+    }
+    if (legacyLink) { // (an earlier build's vita/ aside as a link: back as one where vita/ isn't - never over a vita/ there now, kept then)
+        if (realDir(v) && !vitaHolds(v)) removeTree(v);
+        if (!present(v)) fs::rename(fsPath(noSlash(legacy)), fsPath(noSlash(v)), ec);
+        if (present(legacy)) {
+            SDL_Log("setup: %s couldn't be put back as %s - kept", legacy.c_str(), v.c_str());
+            return false;
         }
     }
     if (mine.empty() && !others) return true;
@@ -2058,6 +2092,8 @@ bool vitaDropOld(const SetupGame& g, const std::string& folder) {
     std::error_code e;
     if (present(old)) fs::remove_all(fsPath(noSlash(old)), e); // (this game's part alone: vitaAside's, or vita/ as a link)
     bool gone = !present(old);
+    if (fs::is_symlink(fs::symlink_status(fsPath(noSlash(legacy)), e))) // (an earlier build's vita/ aside as a link: the link alone)
+        fs::remove(fsPath(noSlash(legacy)), e), gone = gone && !present(legacy);
     if (realDir(legacy)) { // (an earlier build's whole vita/: this game's entries in it gone, the other games' parts back, the rest left there)
         // (their parts go back into the shared folder: another port's setup in it now - nothing of vita.old/ touched, kept
         // for the next run. vita/ made first, for the lock's file)
@@ -2445,7 +2481,9 @@ bool runSetup(const SetupGame& g, const std::string& folder, const std::string& 
                 const std::string listBefore = readPlaced(a, listedBefore);
                 std::vector<std::string> placing;
                 for (const std::string& f : files) placing.push_back(baseName(f));
-                notePlaced(g, "android", a, placing);
+                // (a list that can't be written - its place a folder, no room -: nothing put in, as android/ can't be written. In a
+                // link none is kept - never entered -: the link is set aside whole)
+                if (!notePlaced(g, "android", a, placing) && realDir(a)) return 0;
                 const auto undo = [&] {
                     for (const auto& [m, from] : made)
                         if (from.empty() || !SDL_RenamePath(m.c_str(), from.c_str())) SDL_RemovePath(m.c_str());
@@ -2489,10 +2527,13 @@ bool runSetup(const SetupGame& g, const std::string& folder, const std::string& 
                     notGame = true;
                     return -1;
                 }
-                for (const std::string& k : kept) SDL_RemovePath(oldOf(k).c_str());
                 std::vector<std::string> names; // (the list: these with what was this game's there before)
                 for (const auto& m : made) names.push_back(baseName(m.first));
-                notePlaced(g, "android", a, names);
+                if (!notePlaced(g, "android", a, names) && realDir(a)) { // (not written: taken out again, the ones before kept)
+                    undo();
+                    return 0;
+                }
+                for (const std::string& k : kept) SDL_RemovePath(oldOf(k).c_str());
                 dest = a;
                 return 1;
             });

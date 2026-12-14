@@ -1084,9 +1084,16 @@ static int vitaSharedSelfTest() {
     // copy aside with what the setup placed: a new base.apk, one that isn't the game and Quit, a renamed .app)
     const std::string pick1 = (root / "pick1" / "base.apk").u8string(), pick2 = (root / "pick2" / "base.apk").u8string();
     const std::string pick3 = (root / "pick3" / "base.apk").u8string(), pick4 = (root / "pick4" / "base.apk").u8string();
-    const std::string pick5 = (root / "pick5" / "My Copy.app").u8string();
+    const std::string pick5 = (root / "pick5" / "My Copy.app").u8string(), pick6 = (root / "pick6" / "base.apk").u8string();
+    // (then, at the end: the dump once more into a game folder whose trilogy folder is a link - POSIX -, and an Android pick
+    // where android/'s list can't be written, then Quit)
+#if !defined(_WIN32)
+    const std::string linked = ";" + once;
+#else
+    const std::string linked;
+#endif
     const std::string answers = once + ";" + once + ";" + once + ";0;" + once + ";0;2;" + pick1 + "|" + pick2 + ";0;2;" + pick3 + ";2;" + pick4 +
-                                ";0;1;" + pick5;
+                                ";0;1;" + pick5 + linked + ";2;" + pick6 + ";0";
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "CRU_SETUP_ANSWERS", answers.c_str(), true);
     cr3::SetupResult out;
     check(cr3::runSetup(g, game, "", out), "the Vita setup from the dump");
@@ -1554,6 +1561,56 @@ static int vitaSharedSelfTest() {
         g.patchOk = {};
 #endif
     }
+#if !defined(_WIN32)
+    // a game folder whose trilogy folder is a link (to an install shared some other way): the setup replaces the link alone -
+    // nothing carried out of what it points to, the other games' parts there left where they are
+    {
+        const std::string lk = (root / "linked").u8string() + "/", sh = (root / "linked-trilogy").u8string() + "/";
+        put(sh + "CR1/marker.txt"), put(sh + "CR1.self"), put(sh + "CR3/old.txt");
+        fs::create_directories(fs::u8path(lk + "vita"), ec);
+        fs::create_directory_symlink(fs::u8path(noSlashPath(sh)), fs::u8path(lk + "vita/PCSG00457"), ec);
+        check(!ec && cr3::runSetup(g, lk, "", out) && has(lk + "vita/PCSG00457/CR3/synthetic-release.txt") &&
+                  !fs::is_symlink(fs::u8path(lk + "vita/PCSG00457")),
+              "a linked trilogy folder: the setup's copy in the link's place");
+        check(has(sh + "CR1/marker.txt") && has(sh + "CR1.self") && has(sh + "CR3/old.txt") && !has(lk + "vita/PCSG00457/CR1") &&
+                  !has(lk + "vita/PCSG00457.carried"),
+              "a linked trilogy folder: nothing carried out of what it points to");
+    }
+    // an earlier build's vita.old that is a link (its vita/ was one): put back as one where vita/ isn't there, never over a
+    // vita/ holding another's; dropped as a link. A link in vita.cr3.old the same
+    {
+        const std::string ll = (root / "legacy-link").u8string() + "/", lt = (root / "legacy-target").u8string() + "/";
+        put(lt + "PCSG00457/CR3/x");
+        fs::create_directories(fs::u8path(ll), ec);
+        fs::create_directory_symlink(fs::u8path(noSlashPath(lt)), fs::u8path(ll + "vita.old"), ec);
+        check(!ec && cr3::vitaRestore(g, ll) && fs::is_symlink(fs::u8path(ll + "vita")) && has(ll + "vita/PCSG00457/CR3/x") && !has(ll + "vita.old"),
+              "an earlier build's vita.old link: back as vita/");
+        fs::rename(fs::u8path(ll + "vita"), fs::u8path(ll + "vita.old"), ec);
+        put(ll + "vita/PCSG00457/CR1/marker.txt"); // (another port's vita/ there now)
+        check(!cr3::vitaRestore(g, ll) && fs::is_symlink(fs::u8path(ll + "vita.old")) && has(ll + "vita/PCSG00457/CR1/marker.txt"),
+              "an earlier build's vita.old link: not put back over another's vita/, both kept");
+        fs::remove_all(fs::u8path(ll + "vita/PCSG00457"), ec); // (the lock file alone left in vita/)
+        check(cr3::vitaRestore(g, ll) && fs::is_symlink(fs::u8path(ll + "vita")) && !has(ll + "vita.old"),
+              "an earlier build's vita.old link: back once vita/ holds nothing of another's");
+        fs::rename(fs::u8path(ll + "vita"), fs::u8path(ll + "vita.old"), ec);
+        check(cr3::vitaDropOld(g, ll) && !has(ll + "vita.old") && has(lt + "PCSG00457/CR3/x"), "an earlier build's vita.old link dropped: the link alone");
+        fs::create_directory_symlink(fs::u8path(noSlashPath(lt)), fs::u8path(ll + "vita.cr3.old"), ec);
+        put(ll + "vita/PCSG00457/CR2/marker.txt");
+        check(!cr3::vitaRestore(g, ll) && fs::is_symlink(fs::u8path(ll + "vita.cr3.old")) && has(ll + "vita/PCSG00457/CR2/marker.txt"),
+              "a link in vita.cr3.old: not put back over another's vita/, both kept");
+        fs::remove_all(fs::u8path(ll + "vita/PCSG00457"), ec);
+        check(cr3::vitaRestore(g, ll) && fs::is_symlink(fs::u8path(ll + "vita")) && !has(ll + "vita.cr3.old") && has(lt + "PCSG00457/CR3/x"),
+              "a link in vita.cr3.old: back once vita/ holds nothing of another's");
+    }
+#endif
+    // an Android pick where android/'s list of what the setup placed can't be written (a folder in its place): nothing put in
+    {
+        const std::string pl = (root / "list-unwritable").u8string() + "/";
+        fs::create_directories(fs::u8path(pl + "android/.cr3.placed"), ec);
+        put(pick6, "good-6");
+        check(!cr3::runSetup(g, pl, "", out) && !has(pl + "android/base.apk") && text(pick6) == "good-6",
+              "a list that can't be written: the pick not put in");
+    }
     fs::remove_all(root, ec);
     std::printf("vita shared: %d problems\n", problems);
     return problems ? 1 : 0;
@@ -1686,13 +1743,17 @@ static int prepareGame(int argc, char** argv) {
     // removed: cr3::phoneAside, cr3::vitaAside and the rest)
     const fs::path markerOld = fs::u8path(marker + ".old");
     // (false: vita.cr3.old/ not all back - kept, with what is left in it, for the next run's putBack: the marker is back, so it
-    // does that first)
+    // does that first. A marker that can't be put back: nothing put back - the copy aside kept whole, as the marker still says
+    // it is: put back, the next run would take it for the new setup's and clear it)
     const auto putBack = [&](bool clear) { // (clear: what the new setup put of this game's in ios/, android/ and vita/ taken out first)
         if (clear) {
             cr3::phoneClear(setup, folder);
             cr3::vitaClear(setup, folder);
         }
-        if (fs::exists(markerOld, ec)) fs::rename(markerOld, fs::u8path(marker), ec);
+        if (fs::exists(markerOld, ec)) {
+            fs::rename(markerOld, fs::u8path(marker), ec);
+            if (ec || fs::exists(markerOld, ec)) return SDL_Log("%s: not put back as %s - the copy aside kept", markerOld.u8string().c_str(), marker.c_str()), false;
+        }
         const bool phone = cr3::phoneRestore(setup, folder);
         return cr3::vitaRestore(setup, folder) && phone;
     };
@@ -1701,14 +1762,20 @@ static int prepareGame(int argc, char** argv) {
     // (the copy before gone, the new one in place: its .old folders, then its marker last - only once every folder is
     // gone, so a run that can't remove one - a file the system holds - leaves the marker and its .old both, and the next
     // run removes them again rather than put a half-removed copy back)
+    // (false: some of it left - the marker's .old with it -, so no other copy is set aside beside it: a put-back would bring
+    // both back)
     const auto dropOld = [&] {
         const bool phone = cr3::phoneDropOld(setup, folder);
         if (cr3::vitaDropOld(setup, folder) && phone) fs::remove(markerOld, ec);
+        return !fs::exists(markerOld, ec);
     };
+    const std::string notGone = "The copy set up before can't all be removed from " + folder + " (is a game running?) - what is left of it "
+                                "is in vita.cr3.old/, ios.cr3.old/ or android.cr3.old/, removed by the next run.";
     // (a run cut short there: the new copy marked set up - the marker and its .old both -, the .old folders go; else the
     // copy before is put back, as a failed setup puts it, so a run killed while it sets up never loses the copy that
     // played. The marker is moved aside last and put back first: cr3-prepared.txt.old alone, the folders are all aside)
-    if (fs::exists(fs::u8path(marker), ec) && fs::exists(markerOld, ec)) dropOld();
+    bool stale = false; // (the copy before the one set up still partly there: no other copy set up beside it this run)
+    if (fs::exists(fs::u8path(marker), ec) && fs::exists(markerOld, ec)) stale = !dropOld();
     else if (!putBack(fs::exists(markerOld, ec))) return failWith(notBack);
     std::string madeFrom;
     const bool marked = [&] {
@@ -1753,6 +1820,7 @@ static int prepareGame(int argc, char** argv) {
     answers += ";0;0";
     // (another copy: the one set up before aside - the first of vita/, android/, ios/ is the game -, the player's own untouched)
     if (marked) {
+        if (stale) return failWith(notGone);
         bool aside = cr3::phoneAside(setup, folder); // (this game's copy in ios/ and android/ alone)
         if (aside) aside = cr3::vitaAside(setup, folder); // (this game's part of vita/ alone)
         if (aside) fs::rename(fs::u8path(marker), markerOld, ec), aside = !ec;
@@ -1785,7 +1853,7 @@ static int prepareGame(int argc, char** argv) {
                                           : "The setup can't be recorded in " + folder + " (" + error + "). " + notBack);
         return progress(1, "Set up"), 0; // (none before it: the copy reads, and the next run sets it up again)
     }
-    dropOld(); // (the copy before: gone now)
+    if (!dropOld()) failWith(notGone); // (the copy before: gone now - else told, the new one set up all the same)
     return progress(1, "Set up"), 0;
 }
 

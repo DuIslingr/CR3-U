@@ -144,14 +144,17 @@ std::string findVitaGame(const std::string& picked, const SetupGame& game);
 // A link - vita/ itself, PCSG00457/ - is moved or removed as a link, never entered.
 // In the trilogy's shared folder each takes vita/PCSG00457.lock first, only where it has something there to move: another
 // port's setup or recovery holding it now, nothing is touched (vitaAside, vitaRestore, vitaDropOld: false; vitaClear: logged).
+// Where PCSG00457/ wasn't there when they looked (no lock taken), it is left alone: there now, it is another port's setup's.
 //   vitaAside    that part into vita.cr3.old/ (false: not all of it could go)
 //   vitaClear    this game's part of vita/ - a new setup's - removed (vita/ too, if that empties it)
 //   vitaRestore  vita.cr3.old/ back into vita/: its parts take this game's place, what vita/ lacks goes back, the rest stays
 //                (false: not all of it could go back - vita.cr3.old/ is then kept with what is left in it); an earlier build's
 //                untagged vita.old/ - its whole vita/ - gives this game's entries back (<id>/, PCSG00457/'s own folder and
-//                programs), and the other games' parts where vita/ lacks them; the rest left in it
+//                programs), and the other games' parts where vita/ lacks them; the rest left in it. A link aside (vita.cr3.old/,
+//                or an earlier build's vita.old/) goes back as vita/ only where no vita/ holding another's is there (false, kept)
 //   vitaDropOld  vita.cr3.old/ gone, and this game's entries in an earlier build's vita.old/ - the other games' parts there
-//                back where vita/ lacks them, first (false: not all of it; vita.old/ kept where one of them can't go back)
+//                back where vita/ lacks them, first (false: not all of it; vita.old/ kept where one of them can't go back);
+//                an earlier build's vita.old/ that is a link: the link alone
 //   vitaUncarry  a lone PCSG00457.old (a run cut short between its promote's renames) back in its place, then the other
 //                games' parts a trilogy setup carried into vita/PCSG00457.part/ (a run cut short) put back into
 //                PCSG00457/ before that is swept (false: not all, or its PCSG00457.carried there but unreadable, or
