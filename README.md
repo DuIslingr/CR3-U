@@ -152,7 +152,7 @@ archive in `translation/` is unpacked when the app starts.
   don't matter.
 - A still-encrypted Vita dump in `vita/` (its `app/`, and `addcont/` for the Prequel Trilogy) is decrypted when it is
   found, on a phone too, once there is room for the decrypted copy. Delete the dump afterwards. A dump packed as
-  `.zip`, `.rar`, `.7z` or `.vpk` in `vita/` is unpacked first (once: `vita/.unpacked` lists those done), then the
+  `.zip`, `.rar`, `.7z` or `.vpk` in `vita/` is unpacked first (once: `vita/.cr3.unpacked` lists those done), then the
   archive can go too.
 - The release downloads already contain these folders, each with a `README.txt` saying what goes in it.
 - Older layouts still work: `ipad/`, `PCSG00500/`, `PCSG00457/`, `ChaosRings3_FINAL_ENG.app/`, `Payload/` or `data/`

@@ -78,7 +78,17 @@ std::string resolveArchive(const std::string& path) { return path; } // (Databas
 // alone, or a dot file, are none; nor the Prequel Trilogy's PCSG00457/ without CR3 in it - the other
 // ports' copies, CR1-U's, CRO-U's, CR2-U's, where the game folder is shared: an AppImage's, /Applications - nor what a
 // trilogy setup leaves beside it: PCSG00457.lock, the four ports' setup lock, never removed; a carry's PCSG00457.carried
-// list; a staged PCSG00457.part - any port's, none a copy; a promote's PCSG00457.old as PCSG00457)
+// list; a promote's PCSG00457.old as PCSG00457 - nor a setup's staged copy, any port's (<name>.part, <name>.<tag>.part),
+// nor one another port set aside (<name>.<tag>.old; an earlier build's untagged <name>.old but where the name is CR3's
+// alone: viewer/setup.hpp's names) - CR3's own set aside (<name>.cr3.old) is its copy, put back by the next setup)
+static bool ownOld(const std::string& n) { // (`n` lower-cased, a <name>.old)
+    const auto ends = [&](const std::string& s, const char* t) { const size_t k = std::strlen(t); return s.size() >= k && s.compare(s.size() - k, k, t) == 0; };
+    if (ends(n, ".cr3.old")) return true;
+    const std::string b = n.substr(0, n.size() - 4);
+    // (an earlier build's: the Vita id's, the iOS app's, a file of the Android package's - main.cpp's cr3SetupGame)
+    return b == "pcsg00500" || (b.compare(0, 11, "chaosrings3") == 0 && ends(b, ".app")) ||
+           (b.find("com.square_enix.chaosrings3gp") != std::string::npos && (ends(b, ".obb") || ends(b, ".apk") || ends(b, ".apks") || ends(b, ".xapk")));
+}
 static bool holdsCopy(const std::string& dir) {
     std::error_code ec;
     for (const fs::directory_entry& e : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
@@ -87,7 +97,9 @@ static bool holdsCopy(const std::string& dir) {
         std::error_code fe;
         // (a promote's PCSG00457.old - cut short, PCSG00457 itself gone - read as PCSG00457: a copy where CR3's in it, put back by the next setup)
         if ((n == "pcsg00457" || n == "pcsg00457.old") && e.is_directory(fe) && !fs::exists(e.path() / "CR3", fe) && !fs::exists(e.path() / "CR3.self", fe)) continue;
-        if (n == "pcsg00457.lock" || n == "pcsg00457.carried" || n == "pcsg00457.part") continue;
+        if (n == "pcsg00457.lock" || n == "pcsg00457.carried") continue;
+        const bool part = n.size() > 5 && n.compare(n.size() - 5, 5, ".part") == 0, old = n.size() > 4 && n.compare(n.size() - 4, 4, ".old") == 0;
+        if (part || (old && n != "pcsg00457.old" && !ownOld(n))) continue;
         if (n != "readme.txt" && !n.empty() && n[0] != '.') return true;
     }
     return false;

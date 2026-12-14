@@ -36,6 +36,8 @@ struct SetupGame {
     const char* trilogyAddon = ""; // the trilogy's add-on with its data (ux0/addcont/PCSG00457/"DIESEL1000ADDCON"; "" none - CR3's in the app)
     const char* obbHint = "";    // the expansion file's name ("main.100.com...obb"; or a hint, for the message)
     const char* package = "";    // the Android package ("com.square_enix.chaosrings"; "" none): APKs beside a pick that carry it go along
+    const char* iosApp = "";     // the iOS release's app's name, its start ("ChaosRings3": ChaosRings3_FINAL_ENG.app; "" unknown):
+                                 // an earlier build's untagged leftovers of that name in ios/ are this port's own (sweepLeftovers)
     bool oneRelease = false;     // (CR2-U, CR3-U: one copy is the game; the others aren't added to it)
     bool vitaProgram = false;    // (CR2-U: the Vita program read too - an encrypted one decrypted beside it, <name>.elf)
     // whether a folder holds the release (the .app's / its data folder; an Android folder or OBB; a Vita game folder)
@@ -65,20 +67,44 @@ bool runSetup(const SetupGame& game, const std::string& folder, const std::strin
 // its folder as it was dumped (app/, addcont/ beside it), the app folder or ux0 -, its files still
 // encrypted: decrypted into vita/<id>/ (the trilogy's PCSG00457/) as runSetup would, with a progress
 // window; what went wrong said in a message (`quiet`: logged alone). With no dump folder there, a dump's
-// archive (.zip, .rar, .7z, .vpk) copied in is unpacked first - once: vita/.unpacked lists those done -
+// archive (.zip, .rar, .7z, .vpk) copied in is unpacked first - once: vita/.cr3.unpacked lists those done -
 // and installed the same way (decrypted, or copied when it was packed decrypted). Nothing to do - no
 // dump there, or one decrypted already -: false at once. `out.vita`: this game's folder in it
 bool installDroppedVita(const SetupGame& game, const std::string& folder, SetupResult& out, bool quiet = false);
 
 // An iOS release's .ipa copied by hand into the game folder's ios/: its Payload/<name>.app unpacked
-// there (as the setup's iOS button does), with a progress window, once - ios/.unpacked lists those
+// there (as the setup's iOS button does), with a progress window, once - ios/.cr3.unpacked lists those
 // done. Nothing to do (no .ipa there, one unpacked already, or an unpacked .app there): false at once
 bool installDroppedIpa(const SetupGame& game, const std::string& folder, bool quiet = false);
 
 // (CR3-U) The fan translation's archive - the .rar or .zip it comes in - copied by hand into the
-// game folder's translation/: unpacked into translation/<id>/, with a progress window. Nothing to do
+// game folder's translation/: unpacked into translation/<id>/, with a progress window, once - translation/.cr3.unpacked
+// lists those done. Nothing to do
 // (no archive there, or a translation unpacked already; a game without one): false at once
 bool installDroppedPatch(const SetupGame& game, const std::string& folder, bool quiet = false);
+
+// What a setup leaves in the game folder for a while - staged, set aside, recorded - carries the port's tag (kOwnTag),
+// so that the four ports in one game folder (an AppImage's, /Applications) never sweep, put back or read another's:
+//   <game folder>/.cr3.picked/   the picks handed over as URIs, copied in (a phone's)
+//   <dir>/<name>.cr3.part        a copy being made (a folder or a file), renamed to <name> once whole
+//   <dir>/<name>.cr3.old         the copy there before, set aside till the new one is in
+//   <dir>/.cr3.unpack/           an archive unpacked (vita/, translation/), gone after
+//   vita/.cr3.addon.part/        the trilogy's add-on decrypted, merged into the staged copy
+//   <dir>/.cr3.unpacked          the files dropped into ios/, vita/, translation/ that were dealt with
+// (but the trilogy's shared vita/PCSG00457.part/, .old/, .carried, .lock - the four ports' one protocol - stay untagged,
+// as all take them; the game folder's cr3-prepare.lock and cr3-prepared.txt are this port's by their names already.
+// Earlier builds tagged none: their untagged <dir>/.unpacked, any port's, is read alone where this game's copy of that
+// kind is in place, and never written; sweepLeftovers takes their untagged leftovers only where the name is this game's)
+inline constexpr char kOwnTag[] = "cr3";
+
+// A run cut short's leftovers in the game folder `folder` gone - its staged copies, unpacked archives and picks; a copy
+// set aside as <name>.cr3.old put back where its new one isn't there, else gone - before a setup there, under its
+// cr3-prepare.lock (--prepare's). The trilogy's shared vita/: under the four ports' PCSG00457.lock, taken only where vita/
+// has something there to sweep - the other games' parts a Vita setup carried into its PCSG00457.part/ put back first (kept
+// with it if they can't be) -, and left alone (logged) while another port's setup holds it. Another port's leftovers, and
+// an earlier build's untagged ones that could be another's, are left as they are. False: the carried parts or a lone
+// PCSG00457.old couldn't be put back (vitaUncarry) - the .part kept, the setup better not go on
+bool sweepLeftovers(const SetupGame& game, const std::string& folder);
 
 // whether CRU_SETUP_ANSWERS answers it (a test's run: no windows)
 bool setupScripted();
