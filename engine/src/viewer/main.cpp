@@ -767,6 +767,19 @@ static void runOnly(Viewer& v, const std::string& key) {
     v.settingsOverride[key] = value;
 }
 
+// one --set key=value (or a window flag's) over settings.ini for this run: the key tracked as settingLine reads it - spaces
+// around it dropped -, and fullscreen_kind with display=, which sets it too (--borderless's pair). False: not key=value
+static bool setForRun(Viewer& v, const std::string& kv) {
+    const size_t eq = kv.find('=');
+    const size_t from = kv.find_first_not_of(" \t\r\n"), to = eq == std::string::npos ? eq : kv.find_last_not_of(" \t\r\n", eq - 1);
+    if (eq == std::string::npos || from >= eq || to == std::string::npos || to < from) return false;
+    const std::string key = kv.substr(from, to - from + 1);
+    v.settingLine(kv.c_str());
+    runOnly(v, key);
+    if (key == "display") runOnly(v, "fullscreen_kind");
+    return true;
+}
+
 // --set key=value and the window flags (the r/decomps standards' "a flag for everything"): over settings.ini for one run -
 // saveSettings writes the file's own line back while the setting is still at --set's value, the player's change in the
 // Options kept; a key the file didn't have stays out of it
@@ -857,6 +870,21 @@ int setOverrideSelfTest() {
         check(has("vsync=0"), "the Cheats' Reset: --set vsync=1 still for the run alone");
         v.campOptions.tab = Viewer::kTabGraphics, v.cr3OptionsReset();
         check(v.settings.vsync && has("vsync=1") && !has("vsync=0"), "the Graphics' Reset: its default saved, not the file's vsync=0");
+    }
+    { // (--set's key as settingLine reads it - spaces around it -, and display=, which sets fullscreen_kind too: both for the run)
+        Viewer v;
+        auto check = [&](bool ok, const char* what) {
+            if (!ok) { ++problems; std::printf("--set FAILED: %s\n", what); }
+        };
+        auto has = [&v](const char* line) { return v.settingsText().find(std::string("\n") + line + "\n") != std::string::npos; };
+        v.settingLine("vsync=1"), v.settingsFileLines["vsync"] = "vsync=1";
+        v.settingLine("display=0"), v.settingsFileLines["display"] = "display=0";
+        v.settingLine("fullscreen_kind=1"), v.settingsFileLines["fullscreen_kind"] = "fullscreen_kind=1";
+        check(setForRun(v, " vsync = 0") && setForRun(v, "display=2"), "' vsync = 0' and display=2 taken");
+        check(!v.settings.vsync && v.settings.display == 2 && v.settings.fullscreenKind == 2, "the run takes them");
+        check(has("vsync=1") && !has("vsync=0"), "--set ' vsync = 0': a save keeps the file's vsync=1");
+        check(has("display=0") && has("fullscreen_kind=1") && !has("fullscreen_kind=2"), "--set display=2: a save keeps the file's fullscreen_kind=1");
+        check(!setForRun(v, " =1") && !setForRun(v, "vsync"), "not key=value: refused");
     }
     SDL_Quit();
     std::printf("--set: %d problems\n", problems);
@@ -2283,15 +2311,8 @@ int main(int argc, char** argv) {
             v.settingsPersist = true;
             v.loadSettings();
         }
-        for (const std::string& kv : setArgs) { // (--set and the window flags: over settings.ini, for this run)
-            const size_t eq = kv.find('=');
-            if (eq == std::string::npos || eq == 0) {
-                std::fprintf(stderr, "--set %s: key=value (a settings.ini line)\n", kv.c_str());
-                continue;
-            }
-            v.settingLine(kv.c_str());
-            runOnly(v, kv.substr(0, eq));
-        }
+        for (const std::string& kv : setArgs) // (--set and the window flags: over settings.ini, for this run)
+            if (!setForRun(v, kv)) std::fprintf(stderr, "--set %s: key=value (a settings.ini line)\n", kv.c_str());
         if (capture.empty() && !exportTextures && !exportModels) {
             if (!given("--page")) page = 0; // (played: a page waits for a tap, as the game's - --page n turns them by themselves, its voice heard out)
             if (!given("--renderer")) renderer = s.renderer ? "opengl" : "vulkan";
@@ -2360,7 +2381,12 @@ int main(int argc, char** argv) {
         cr3::Language want = cr3::Language::FanEnglish;
         if (!languageArg.empty() && !cr3::parseLanguage(languageArg, want)) SDL_Log("--language %s: ja, en, fan-en or fan-es", languageArg.c_str());
         else if (languageArg.empty() && v.settings.language > 0) want = cr3::Language(v.settings.language - 1);
-        else if (!languageArg.empty()) v.languageForRun = true; // (README: for a run - not the saves' options)
+        else if (!languageArg.empty()) { // (README: for a run - not the saves' options)
+            // (what the saves' options are written with until a save or system.txt says: the language without --language - a
+            // fresh profile's first save not given the run's)
+            v.languageForRun = true;
+            v.languageSaved = cr3::applyLanguage(v.archive, v.settings.language > 0 ? cr3::Language(v.settings.language - 1) : cr3::Language::FanEnglish).slot;
+        }
         const cr3::LanguageChoice l = cr3::applyLanguage(v.archive, want);
         v.languages = cr3::releaseLanguages(v.archive);
         for (size_t i = 0; i < v.languages.size(); ++i)
