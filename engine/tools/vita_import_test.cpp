@@ -494,6 +494,14 @@ int main(int argc, char **argv) {
             check(fromArchive.slots == 1 && fromArchive.files.at("save1.txt").find("area d0502") != std::string::npos,
                   "Archive import prepared");
             check(leftovers(profile) == 0, "Archive import folder left behind");
+            { // (another run's preparation under way - the profile's import lock held, its folder there -: refused, its folder kept)
+                const ImportLock other(profile);
+                check(other.held, "The import lock taken");
+                fs::create_directories(profile / ".vita-import-archive-another-run");
+                rejects([&] { prepareArchive(zipped.u8string(), profile.u8string(), "cr3"); });
+                check(fs::exists(profile / ".vita-import-archive-another-run"), "Another run's archive preparation swept");
+            }
+            fs::remove_all(profile / ".vita-import-archive-another-run");
             Session ui;
             ui.game = "cr3";
             ui.scratch = profile.u8string();
