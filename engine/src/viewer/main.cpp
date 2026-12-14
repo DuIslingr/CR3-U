@@ -1080,9 +1080,13 @@ static int vitaSharedSelfTest() {
     const std::string once = "3;" + dump;
 #endif
     // (read once a run: the second setup's - after a lone .old - too; the one an unreadable carried list stops, then Quit;
-    // the one the shared folder's lock stops, then Quit; then an Android pick of two base.apk, and Quit)
+    // the one the shared folder's lock stops, then Quit; then an Android pick of two base.apk, and Quit; then --prepare's
+    // copy aside with what the setup placed: a new base.apk, one that isn't the game and Quit, a renamed .app)
     const std::string pick1 = (root / "pick1" / "base.apk").u8string(), pick2 = (root / "pick2" / "base.apk").u8string();
-    const std::string answers = once + ";" + once + ";" + once + ";0;" + once + ";0;2;" + pick1 + "|" + pick2 + ";0";
+    const std::string pick3 = (root / "pick3" / "base.apk").u8string(), pick4 = (root / "pick4" / "base.apk").u8string();
+    const std::string pick5 = (root / "pick5" / "My Copy.app").u8string();
+    const std::string answers = once + ";" + once + ";" + once + ";0;" + once + ";0;2;" + pick1 + "|" + pick2 + ";0;2;" + pick3 + ";2;" + pick4 +
+                                ";0;1;" + pick5;
     SDL_SetEnvironmentVariable(SDL_GetEnvironment(), "CRU_SETUP_ANSWERS", answers.c_str(), true);
     cr3::SetupResult out;
     check(cr3::runSetup(g, game, "", out), "the Vita setup from the dump");
@@ -1094,17 +1098,17 @@ static int vitaSharedSelfTest() {
     check(!has(v + "PCSG00457.part") && !has(v + "PCSG00457.old") && !has(v + "PCSG00457.carried"), "nothing staged left");
     // --prepare: CR3's part aside, a new setup's cleared, the one before put back
     check(cr3::vitaAside(g, game), "aside");
-    check(!has(t + "CR3") && !has(t + "CR3.self") && has(game + "vita.old/PCSG00457/CR3/synthetic-release.txt"), "CR3's part aside");
+    check(!has(t + "CR3") && !has(t + "CR3.self") && has(game + "vita.cr3.old/PCSG00457/CR3/synthetic-release.txt"), "CR3's part aside");
     check(has(t + "CR1/marker.txt") && has(t + "CRO/marker.txt") && has(t + "sce_sys/param.txt"), "aside: the others where they were");
     put(t + "CR3/new.txt");
     cr3::vitaClear(g, game);
     check(!has(t + "CR3") && has(t + "CR1/marker.txt"), "clear: CR3's alone");
     cr3::vitaRestore(g, game);
-    check(has(t + "CR3/synthetic-release.txt") && has(t + "CR3.self") && !has(game + "vita.old"), "put back");
+    check(has(t + "CR3/synthetic-release.txt") && has(t + "CR3.self") && !has(game + "vita.cr3.old"), "put back");
     check(has(t + "CR1/marker.txt") && has(t + "CR1.elf") && has(t + "CRO/marker.txt"), "put back: the others kept");
     // a copy of another kind set up: CR3's Vita part dropped alone, and the shared vita/ not taken for CR3's copy
     check(cr3::vitaAside(g, game) && cr3::vitaDropOld(g, game), "aside, then dropped");
-    check(!has(t + "CR3") && !has(game + "vita.old") && has(t + "CR1/marker.txt") && has(t + "CRO/marker.txt"), "dropped: CR3's alone");
+    check(!has(t + "CR3") && !has(game + "vita.cr3.old") && has(t + "CR1/marker.txt") && has(t + "CRO/marker.txt"), "dropped: CR3's alone");
     put(game + "android/synthetic.apks");
     SDL_unsetenv_unsafe("CR3_DATA");
     check(cr3::defaultArchive(std::vector<std::string>{game}) == game + "android", "the other games' trilogy folder isn't CR3's copy");
@@ -1121,9 +1125,25 @@ static int vitaSharedSelfTest() {
     check(cr3::defaultArchive(std::vector<std::string>{game}) == game + "vita", "a lone .old holding CR3's is CR3's copy");
     fs::remove_all(fs::u8path(v + "PCSG00457.old/CR3"), ec);
     fs::rename(fs::u8path(v + "PCSG00457.old"), fs::u8path(noSlashPath(t)), ec);
-    // an older run's whole vita/ aside: the other games' parts in it back, CR3's dropped
-    put(game + "vita.old/PCSG00457/CR2/marker.txt"), put(game + "vita.old/PCSG00457/CR3/old.txt");
-    check(cr3::vitaDropOld(g, game) && has(t + "CR2/marker.txt") && !has(t + "CR3"), "an older whole vita.old: the others back");
+    // an earlier build's untagged vita.old/ (its whole vita/ aside): CR3's entries in it put back or dropped alone - its
+    // PCSG00500/ and its trilogy folder and programs -, everything else there left in it
+    put(game + "vita.old/PCSG00457/CR2/marker.txt"), put(game + "vita.old/PCSG00457/CR3/legacy.txt"), put(game + "vita.old/PCSG00457/CR3.self");
+    put(game + "vita.old/PCSG00457/sce_sys/legacy.txt"), put(game + "vita.old/PCSG00500/legacy.txt"), put(game + "vita.old/PCSG00502/x");
+    check(cr3::vitaRestore(g, game) && has(t + "CR3/legacy.txt") && has(t + "CR3.self") && has(v + "PCSG00500/legacy.txt"),
+          "an earlier build's vita.old: CR3's entries put back");
+    check(has(game + "vita.old/PCSG00457/CR2/marker.txt") && has(game + "vita.old/PCSG00457/sce_sys/legacy.txt") && has(game + "vita.old/PCSG00502/x") &&
+              !has(t + "CR2") && !has(game + "vita.old/PCSG00457/CR3") && !has(game + "vita.old/PCSG00500") && has(t + "CR1/marker.txt"),
+          "an earlier build's vita.old: the rest left in it");
+    for (const char* e : {"CR3", "CR3.self"}) fs::rename(fs::u8path(t + e), fs::u8path(game + "vita.old/PCSG00457/" + e), ec);
+    fs::rename(fs::u8path(v + "PCSG00500"), fs::u8path(game + "vita.old/PCSG00500"), ec);
+    check(cr3::vitaDropOld(g, game) && !has(game + "vita.old/PCSG00457/CR3") && !has(game + "vita.old/PCSG00457/CR3.self") &&
+              !has(game + "vita.old/PCSG00500") && has(game + "vita.old/PCSG00457/CR2/marker.txt") && has(game + "vita.old/PCSG00502/x") &&
+              !has(t + "CR3") && !has(t + "CR2"),
+          "an earlier build's vita.old dropped: CR3's entries in it alone");
+    fs::remove_all(fs::u8path(game + "vita.old/PCSG00457/CR2"), ec), fs::remove_all(fs::u8path(game + "vita.old/PCSG00457/sce_sys"), ec);
+    fs::remove_all(fs::u8path(game + "vita.old/PCSG00502"), ec);
+    check(cr3::vitaDropOld(g, game) && !has(game + "vita.old"), "an earlier build's vita.old: gone once nothing is left in it");
+    put(t + "CR2/marker.txt"); // (CR2's part in the trilogy's folder, for what follows)
     // a trilogy setup cut short with the others carried into its staged copy: put back before the sweep
     fs::create_directories(fs::u8path(v + "PCSG00457.part"), ec);
     fs::rename(fs::u8path(t + "CRO"), fs::u8path(v + "PCSG00457.part/CRO"), ec);
@@ -1159,7 +1179,7 @@ static int vitaSharedSelfTest() {
         }
         return out;
     };
-    // --prepare cut short in a trilogy setup's promote - CR3's part aside in vita.old, CR1's carried into the .part, the live
+    // --prepare cut short in a trilogy setup's promote - CR3's part aside in vita.cr3.old, CR1's carried into the .part, the live
     // folder renamed PCSG00457.old -: the next run's recovery puts the live folder back before the copy aside, CR1 in it
     check(cr3::vitaAside(g, game), "aside before a cut-short promote");
     fs::create_directories(fs::u8path(v + "PCSG00457.part/CR3"), ec);
@@ -1172,35 +1192,38 @@ static int vitaSharedSelfTest() {
     fs::remove_all(fs::u8path(v + "PCSG00457.part"), ec); // (--prepare's sweep)
     cr3::vitaClear(g, game);
     check(cr3::vitaRestore(g, game) && has(t + "CR3/synthetic-release.txt") && has(t + "CR1/marker.txt") && has(t + "CRO/marker.txt") &&
-              !has(v + "PCSG00457.old") && !has(game + "vita.old"),
+              !has(v + "PCSG00457.old") && !has(game + "vita.cr3.old"),
           "a cut-short promote: CR3's copy aside back beside CR1's");
 #if !defined(_WIN32)
     if (geteuid() != 0) { // (a folder that won't take an entry: its mode - not for root, which it doesn't stop)
         const auto writable = [&](bool on) { fs::permissions(fs::u8path(noSlashPath(t)), on ? fs::perms::owner_all : fs::perms::owner_read | fs::perms::owner_exec, ec); };
-        // --prepare's copy aside not all put back: kept in vita.old, put back by the next try
+        // --prepare's copy aside not all put back: kept in vita.cr3.old, put back by the next try
         check(cr3::vitaAside(g, game), "aside before a restore that can't finish");
         writable(false);
-        check(!cr3::vitaRestore(g, game) && has(game + "vita.old/PCSG00457/CR3/synthetic-release.txt"), "a restore that can't finish: vita.old kept");
+        check(!cr3::vitaRestore(g, game) && has(game + "vita.cr3.old/PCSG00457/CR3/synthetic-release.txt"), "a restore that can't finish: vita.cr3.old kept");
         writable(true);
-        check(cr3::vitaRestore(g, game) && has(t + "CR3/synthetic-release.txt") && !has(game + "vita.old"), "the next restore: CR3 back");
-        // an older run's whole vita.old with another game's part that can't go back: kept, not dropped
-        fs::create_directories(fs::u8path(game + "vita.old/PCSG00457"), ec);
-        fs::rename(fs::u8path(t + "CR2"), fs::u8path(game + "vita.old/PCSG00457/CR2"), ec);
+        check(cr3::vitaRestore(g, game) && has(t + "CR3/synthetic-release.txt") && !has(game + "vita.cr3.old"), "the next restore: CR3 back");
+        // an earlier build's vita.old whose CR3 can't go back (the trilogy's folder won't take it): kept, CR3's there too
+        put(game + "vita.old/PCSG00457/CR3/legacy.txt"), put(game + "vita.old/PCSG00457/CR2.self");
         writable(false);
-        check(!cr3::vitaDropOld(g, game) && has(game + "vita.old/PCSG00457/CR2/marker.txt"), "an older vita.old's CR2 that can't go back: kept");
+        check(!cr3::vitaRestore(g, game) && has(game + "vita.old/PCSG00457/CR3/legacy.txt") && has(t + "CR3"),
+              "an earlier build's vita.old that can't go back: kept");
         writable(true);
-        check(cr3::vitaDropOld(g, game) && has(t + "CR2/marker.txt") && !has(game + "vita.old"), "dropped once CR2 is back");
-        // a new setup's CR3 that can't all be removed for the copy aside: nothing merged into it, vita.old kept whole
+        check(cr3::vitaRestore(g, game) && has(t + "CR3/legacy.txt") && !has(t + "CR3/synthetic-release.txt") && !has(t + "CR2.self") &&
+                  has(game + "vita.old/PCSG00457/CR2.self") && has(t + "CR2/marker.txt"),
+              "once it can: CR3's back, the other game's left in vita.old");
+        fs::remove_all(fs::u8path(game + "vita.old"), ec), put(t + "CR3/synthetic-release.txt");
+        // a new setup's CR3 that can't all be removed for the copy aside: nothing merged into it, vita.cr3.old kept whole
         check(cr3::vitaAside(g, game), "aside before a restore whose new CR3 can't be removed");
-        put(game + "vita.old/PCSG00457/CR3/locked/save.txt", "aside");
+        put(game + "vita.cr3.old/PCSG00457/CR3/locked/save.txt", "aside");
         put(t + "CR3/locked/save.txt", "new");
         const auto lockedDir = [&](bool on) { fs::permissions(fs::u8path(t + "CR3/locked"), on ? fs::perms::owner_all : fs::perms::owner_read | fs::perms::owner_exec, ec); };
         lockedDir(false);
-        check(!cr3::vitaRestore(g, game) && text(game + "vita.old/PCSG00457/CR3/locked/save.txt") == "aside" &&
-                  has(game + "vita.old/PCSG00457/CR3/synthetic-release.txt"),
-              "a new CR3 that can't be removed: vita.old kept whole");
+        check(!cr3::vitaRestore(g, game) && text(game + "vita.cr3.old/PCSG00457/CR3/locked/save.txt") == "aside" &&
+                  has(game + "vita.cr3.old/PCSG00457/CR3/synthetic-release.txt"),
+              "a new CR3 that can't be removed: vita.cr3.old kept whole");
         lockedDir(true);
-        check(cr3::vitaRestore(g, game) && text(t + "CR3/locked/save.txt") == "aside" && has(t + "CR3/synthetic-release.txt") && !has(game + "vita.old"),
+        check(cr3::vitaRestore(g, game) && text(t + "CR3/locked/save.txt") == "aside" && has(t + "CR3/synthetic-release.txt") && !has(game + "vita.cr3.old"),
               "once it can be removed: the copy aside back");
         fs::remove_all(fs::u8path(t + "CR3/locked"), ec);
     }
@@ -1228,16 +1251,17 @@ static int vitaSharedSelfTest() {
         check(!cr3::runSetup(g, game, "", out) && has(v + "PCSG00457.part/CR1/marker.txt") && has(t + "CR3/kept.txt"),
               "no setup while another port's runs");
         // --prepare's moves in the shared folder wait for it too: nothing set aside, cleared, put back or dropped
-        check(!cr3::vitaAside(g, game) && has(t + "CR3/kept.txt") && !has(game + "vita.old"), "no copy aside while another port's setup runs");
+        check(!cr3::vitaAside(g, game) && has(t + "CR3/kept.txt") && !has(game + "vita.cr3.old"), "no copy aside while another port's setup runs");
         cr3::vitaClear(g, game);
         check(has(t + "CR3/kept.txt"), "no clear while another port's setup runs");
-        put(game + "vita.old/PCSG00457/CR3/aside.txt"), put(game + "vita.old/PCSG00457/CR2.elf");
-        check(!cr3::vitaRestore(g, game) && has(t + "CR3/kept.txt") && !has(t + "CR3/aside.txt") && !has(t + "CR2.elf") &&
-                  has(game + "vita.old/PCSG00457/CR3/aside.txt") && has(game + "vita.old/PCSG00457/CR2.elf"),
-              "no put back while another port's setup runs: vita.old kept");
-        check(!cr3::vitaDropOld(g, game) && !has(t + "CR2.elf") && has(game + "vita.old/PCSG00457/CR3/aside.txt") &&
-                  has(game + "vita.old/PCSG00457/CR2.elf"),
-              "no drop while another port's setup runs: vita.old kept");
+        put(game + "vita.cr3.old/PCSG00457/CR3/aside.txt"), put(game + "vita.old/PCSG00457/CR3.elf"), put(game + "vita.old/PCSG00457/CR2.elf");
+        check(!cr3::vitaRestore(g, game) && has(t + "CR3/kept.txt") && !has(t + "CR3/aside.txt") && !has(t + "CR3.elf") && !has(t + "CR2.elf") &&
+                  has(game + "vita.cr3.old/PCSG00457/CR3/aside.txt") && has(game + "vita.old/PCSG00457/CR3.elf"),
+              "no put back while another port's setup runs: vita.cr3.old and an earlier build's vita.old kept");
+        // (a drop doesn't touch the shared folder: CR3's aside gone, the other game's in vita.old left, the shared folder as it was)
+        check(cr3::vitaDropOld(g, game) && !has(game + "vita.cr3.old") && !has(game + "vita.old/PCSG00457/CR3.elf") &&
+                  has(game + "vita.old/PCSG00457/CR2.elf") && !has(t + "CR2.elf") && has(t + "CR3/kept.txt"),
+              "a drop while another port's setup runs: CR3's alone, the shared folder untouched");
         check(has(v + "PCSG00457.part/CR1/marker.txt") && has(v + "PCSG00457.carried"), "the running setup's .part still left to it");
         fs::remove_all(fs::u8path(game + "vita.old"), ec);
     }
@@ -1272,6 +1296,7 @@ static int vitaSharedSelfTest() {
     check(!cr3::runSetup(g, game, "", out), "two picks of one name, neither the game: not set up");
     check(text(game + "android/base.apk") == "original" && !has(game + "android/base.apk.cr3.old") && !has(game + "android/base.apk.old"),
           "two picks of one name: the APK before kept");
+    check(!has(game + "android/.cr3.placed"), "two picks of one name: no list of what the setup placed, as there was none");
     // a copy staged or set aside in vita/ (viewer/setup.hpp's names): any port's staged one, and another's set aside, isn't
     // CR3's copy; CR3's own set aside is (put back by the next setup)
     {
@@ -1348,6 +1373,7 @@ static int vitaSharedSelfTest() {
         };
         for (const char* f : theirs) put(s + f);
         put(s + app + "old.txt"), put(s + apks, "old");
+        put(s + "android/.cr3.placed", "com.square_enix.chaosrings3gp.apks\n"); // (what the setup placed: base.apk not - another's)
         check(cr3::phoneAside(g, s) && !has(s + app) && !has(s + apks) && has(s + "ios.cr3.old/ChaosRings3_FINAL_ENG.app/old.txt") &&
                   text(s + "android.cr3.old/com.square_enix.chaosrings3gp.apks") == "old",
               "phones aside: CR3's app and package file in <kind>.cr3.old");
@@ -1365,18 +1391,27 @@ static int vitaSharedSelfTest() {
         check(cr3::phoneAside(g, s) && cr3::phoneDropOld(g, s) && !has(s + "ios.cr3.old") && !has(s + "android.cr3.old") && !has(s + app) &&
                   theirsKept(),
               "phones dropped: CR3's alone");
-        // an earlier build's whole ios.old / android.old (untagged - maybe another port's): CR3's copy in it put back alone
+        // an earlier build's whole ios.old / android.old (untagged, no list): CR3's copy in it put back alone - its names, and
+        // those no other port's claims -, the rest left in it
         put(s + "ios.old/ChaosRings3_FINAL_ENG.app/legacy.txt"), put(s + "ios.old/ChaosRingsHD.app/y");
-        put(s + "android.old/com.square_enix.chaosrings3gp.apks", "legacy"), put(s + "android.old/base.apk", "legacy");
+        put(s + "android.old/com.square_enix.chaosrings3gp.apks", "legacy"), put(s + "android.old/split_config.arm64_v8a.apk", "legacy");
+        put(s + "android.old/main.212.com.square_enix.chaosrings2gp.obb", "legacy");
         put(s + app + "new.txt");
-        check(cr3::phoneRestore(g, s) && has(s + app + "legacy.txt") && !has(s + app + "new.txt") && text(s + apks) == "legacy",
+        check(cr3::phoneRestore(g, s) && has(s + app + "legacy.txt") && !has(s + app + "new.txt") && text(s + apks) == "legacy" &&
+                  text(s + "android/split_config.arm64_v8a.apk") == "legacy",
               "an earlier build's .old: CR3's copy put back");
-        check(has(s + "ios.old/ChaosRingsHD.app/y") && text(s + "android.old/base.apk") == "legacy" && !has(s + "ios.old/ChaosRings3_FINAL_ENG.app") &&
-                  text(s + "android/base.apk") == "x",
+        check(has(s + "ios.old/ChaosRingsHD.app/y") && text(s + "android.old/main.212.com.square_enix.chaosrings2gp.obb") == "legacy" &&
+                  !has(s + "ios.old/ChaosRings3_FINAL_ENG.app") && text(s + "android/base.apk") == "x",
               "an earlier build's .old: the rest left in it");
+        check(text(s + "android/.cr3.placed").find("split_config.arm64_v8a.apk\n") != std::string::npos, "what came back from it listed");
+        // (one by a name there that isn't CR3's - base.apk, not listed -: not put over it, both kept)
+        put(s + "android.old/base.apk", "legacy");
+        check(!cr3::phoneRestore(g, s) && text(s + "android/base.apk") == "x" && text(s + "android.old/base.apk") == "legacy",
+              "an earlier build's .old: not put back over a file that isn't CR3's");
         put(s + "ios.old/ChaosRings3_FINAL_ENG.app/legacy.txt");
         check(cr3::phoneDropOld(g, s) && !has(s + "ios.old/ChaosRings3_FINAL_ENG.app") && has(s + "ios.old/ChaosRingsHD.app/y") &&
-                  has(s + app + "legacy.txt"),
+                  has(s + app + "legacy.txt") && !has(s + "android.old/base.apk") && has(s + "android.old/main.212.com.square_enix.chaosrings2gp.obb") &&
+                  text(s + "android/base.apk") == "x",
               "an earlier build's .old dropped: CR3's copy in it alone");
 #if !defined(_WIN32)
         if (geteuid() != 0) { // (a new copy that can't be removed: nothing moved over it, the copy aside kept)
@@ -1390,6 +1425,70 @@ static int vitaSharedSelfTest() {
                   "once it can be removed: put back");
         }
 #endif
+    }
+    // what the setup placed in android/ and ios/ - their .cr3.placed -: --prepare's copy aside takes it, whatever its names
+    // (a base.apk, a renamed .app); with no list (an earlier build's setup) every Android file and app no other port's name
+    // claims; another port's never, listed or not. A failed --prepare's put-back gives the listed ones back, listed
+    {
+        const std::string s = (root / "placed").u8string() + "/", a = s + "android/";
+        const char* const others[] = {"main.212.com.square_enix.chaosrings2gp.obb", "main.110.com.square_enix.chaosringsomega.googleplay.obb",
+                                      "05818-chaos-rings-1.1.1.apk", "Chaos Rings II.apk"};
+        const auto othersKept = [&] {
+            bool kept = true;
+            for (const char* f : others) kept = kept && text(a + f) == "theirs";
+            return kept && has(s + "ios/ChaosRings2enHD.app/x");
+        };
+        for (const char* f : others) put(a + f, "theirs");
+        put(s + "ios/ChaosRings2enHD.app/x");
+        // (no list: an earlier build's setup)
+        put(a + "base.apk", "older"), put(a + "Chaos Rings III_1.1.2.apks", "older"), put(s + "ios/My CR3.app/x");
+        check(cr3::phoneAside(g, s) && text(s + "android.cr3.old/base.apk") == "older" && text(s + "android.cr3.old/Chaos Rings III_1.1.2.apks") == "older" &&
+                  has(s + "ios.cr3.old/My CR3.app/x") && !has(a + "base.apk"),
+              "no list: a base.apk, an .apks and an app no other port's name claims aside");
+        check(othersKept(), "no list: the other ports' named files and app left");
+        check(has(a + ".cr3.placed") && text(a + ".cr3.placed").empty(), "no list: one written, naming nothing there now");
+        check(cr3::phoneRestore(g, s) && text(a + "base.apk") == "older" && has(s + "ios/My CR3.app/x") && !has(s + "android.cr3.old") &&
+                  text(a + ".cr3.placed").find("base.apk\n") != std::string::npos && text(s + "ios/.cr3.placed") == "My CR3.app\n",
+              "no list: put back, and listed");
+        // (a list: what it names, a generic base.apk too, moves; a generic file it doesn't name stays - and another port's
+        // file, named in it or not, never moves)
+        put(a + ".cr3.placed", "base.apk\nmain.212.com.square_enix.chaosrings2gp.obb\nChaos Rings III_1.1.2.apks\n"), put(a + "other.apk", "theirs");
+        check(cr3::phoneAside(g, s) && text(s + "android.cr3.old/base.apk") == "older" && text(s + "android.cr3.old/Chaos Rings III_1.1.2.apks") == "older",
+              "a list: the generic base.apk it names aside");
+        check(othersKept() && text(a + "other.apk") == "theirs" && !has(s + "android.cr3.old/other.apk") &&
+                  !has(s + "android.cr3.old/main.212.com.square_enix.chaosrings2gp.obb"),
+              "a list: one it doesn't name, and another port's it names, left");
+        // (--prepare's new setup: a new base.apk placed and listed; a pick that isn't the game leaves the list as it was)
+        g.androidOk = [](const std::string& dir) {
+            std::string t;
+            if (std::FILE* f = std::fopen((dir + "base.apk").c_str(), "rb")) {
+                char buf[16];
+                t.assign(buf, std::fread(buf, 1, sizeof buf, f)), std::fclose(f);
+            }
+            return t.compare(0, 4, "good") == 0;
+        };
+        put(pick3, "good-new"), put(pick4, "bad");
+        check(cr3::runSetup(g, s, "", out) && text(a + "base.apk") == "good-new" && text(a + ".cr3.placed") == "base.apk\n", "a new setup's base.apk listed");
+        check(!cr3::runSetup(g, s, "", out) && text(a + "base.apk") == "good-new" && text(a + ".cr3.placed") == "base.apk\n",
+              "a pick that isn't the game: the list as it was");
+        // (the setup failed - --prepare's putBack(true) -: the new one cleared, the listed ones before back and listed)
+        cr3::phoneClear(g, s);
+        check(!has(a + "base.apk") && othersKept() && text(a + "other.apk") == "theirs", "a failed --prepare: the new base.apk cleared alone");
+        check(cr3::phoneRestore(g, s) && text(a + "base.apk") == "older" && text(a + "Chaos Rings III_1.1.2.apks") == "older" &&
+                  !has(s + "android.cr3.old") && text(a + ".cr3.placed").find("base.apk\n") != std::string::npos &&
+                  text(a + ".cr3.placed").find("Chaos Rings III_1.1.2.apks\n") != std::string::npos &&
+                  text(a + ".cr3.placed").find("main.212") == std::string::npos && othersKept(),
+              "a failed --prepare: the listed files before put back, listed");
+        // (an .app copied in under its own name: listed, and so set aside)
+        g.iosOk = [](const std::string& p) { return fs::exists(fs::u8path(p) / "synthetic-ios.txt"); };
+        put(pick5 + "/synthetic-ios.txt");
+        check(cr3::runSetup(g, s, "", out) && has(s + "ios/My Copy.app/synthetic-ios.txt") &&
+                  text(s + "ios/.cr3.placed").find("My Copy.app\n") != std::string::npos,
+              "an .app copied in under its own name listed");
+        check(cr3::phoneAside(g, s) && has(s + "ios.cr3.old/My Copy.app/synthetic-ios.txt") && has(s + "ios.cr3.old/My CR3.app/x") && othersKept(),
+              "a listed app aside, the other port's left");
+        check(cr3::phoneDropOld(g, s) && !has(s + "ios.cr3.old") && !has(s + "android.cr3.old") && othersKept() && text(a + "other.apk") == "theirs",
+              "dropped: CR3's alone");
     }
     // the records of files dropped in: this port's own (.cr3.unpacked); the untagged .unpacked - any port's - honoured
     // alone where CR3's copy of that kind is in place, never written
@@ -1557,13 +1656,13 @@ static int prepareGame(int argc, char** argv) {
         return failWith("What a setup cut short left in " + folder + "vita/ (PCSG00457.old, PCSG00457.part) can't be put back: is a game running?");
     // (the copy this set up from, written once it's in place: a later run from the same copy - every new release's - has nothing to do)
     const std::string marker = folder + "cr3-prepared.txt";
-    // (a run from another copy: the one set up before kept aside - this game's copy in ios/ and android/ in ios.cr3.old,
-    // android.cr3.old, this game's part of vita/ in vita.old, then the marker as cr3-prepared.txt.old - while the new one is
+    // (a run from another copy: the one set up before kept aside - this game's copy in ios/ and android/ (what their
+    // .cr3.placed lists, and its names) in ios.cr3.old, android.cr3.old, this game's part of vita/ in vita.cr3.old, then the marker as cr3-prepared.txt.old - while the new one is
     // set up; put back where it doesn't read. The folders can be shared - the other ports' copies in ios/, android/ and the
     // Prequel Trilogy's PCSG00457/, the game folder one: an AppImage's, /Applications -, so theirs are never moved aside or
     // removed: cr3::phoneAside, cr3::vitaAside and the rest)
     const fs::path markerOld = fs::u8path(marker + ".old");
-    // (false: vita.old/ not all back - kept, with what is left in it, for the next run's putBack: the marker is back, so it
+    // (false: vita.cr3.old/ not all back - kept, with what is left in it, for the next run's putBack: the marker is back, so it
     // does that first)
     const auto putBack = [&](bool clear) { // (clear: what the new setup put of this game's in ios/, android/ and vita/ taken out first)
         if (clear) {
@@ -1575,7 +1674,7 @@ static int prepareGame(int argc, char** argv) {
         return cr3::vitaRestore(setup, folder) && phone;
     };
     const std::string notBack = "The copy set up before can't all be put back in " + folder + " (is a game running?) - what is left of it is "
-                                "kept in vita.old/, ios.cr3.old/ or android.cr3.old/, put back by the next run.";
+                                "kept in vita.cr3.old/, ios.cr3.old/ or android.cr3.old/, put back by the next run.";
     // (the copy before gone, the new one in place: its .old folders, then its marker last - only once every folder is
     // gone, so a run that can't remove one - a file the system holds - leaves the marker and its .old both, and the next
     // run removes them again rather than put a half-removed copy back)

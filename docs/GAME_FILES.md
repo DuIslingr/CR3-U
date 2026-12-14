@@ -35,7 +35,9 @@ folder's if that one can't be written), the same layout as putting them there by
 
 - **iOS** - the `.ipa` (or any file in its unpacked `.app`): unpacked into `ios/`;
 - **Android** - the `.apks` (or the `base.apk` with its asset packs, all at once): copied into `android/`
-  (an APK beside them that carries the game's package goes along; another game's is refused);
+  (an APK beside them that carries the game's package goes along; another game's is refused). `android/.cr3.placed`
+  (and `ios/.cr3.placed`) list what the setup put there, so that `--prepare` from another copy sets aside this game's
+  files alone, not another port's in the same folder;
 - **Vita** - Vita3K's folder with the game installed (its own, the folder its `config.yml` names as
   `pref-path`, or `ux0`), or the game's own `PCSG00500` folder: copied into `vita/PCSG00500/` as Vita3K installs
   it (`eboot.bin`, `sce_sys/`, the game's folder); the Prequel Trilogy's `PCSG00457` too (into `vita/PCSG00457/`,
