@@ -76,6 +76,7 @@ void Viewer::stepLanguage(int by) {
     if (languages.size() < 2) return;
     const size_t n = languages.size();
     useLanguage((languageIndex + n + size_t(by % int(n) + int(n))) % n, true);
+    languageForRun = false; // (the player's choice: saved with the options from now on, --language's or not)
     settings.language = int(languages[languageIndex].id) + 1; // (kept for the next start)
     saveSettings();
 }
@@ -83,6 +84,7 @@ void Viewer::stepLanguage(int by) {
 // the save's slot (the options it stores): the language with it, the one in use if it has it
 void Viewer::languageFromSlot() {
     if (languages.empty()) return;
+    if (languageForRun) return (void)(languageSaved = optionLanguage, optionLanguage = languages[languageIndex].slot); // (--language's: kept for the run)
     if (languages[languageIndex].slot == optionLanguage) return;
     for (size_t i = 0; i < languages.size(); ++i)
         if (languages[i].slot == optionLanguage) return useLanguage(i, dev != nullptr);
@@ -4766,8 +4768,10 @@ void Viewer::cr3OptionsReset() {
         audio.setVolumes(1, 1, 1);
     } else if (co.tab == 1) co.hands = 0;
     else if (co.tab == 2) optionQuality = 0;
-    else if (co.tab == kTabCheats) { // (Cheats: every one off)
+    else if (co.tab == kTabCheats) { // (Cheats: every one off - the command line's for this run too: the reset saved as it is)
         settings.cheats = Settings::Cheats();
+        for (auto o = settingsOverride.begin(); o != settingsOverride.end();)
+            o = o->first.compare(0, 6, "cheat_") == 0 ? settingsOverride.erase(o) : std::next(o);
         saveSettings();
     } else { // (the window's type - F11's fullscreen kind with it, the saved one and this session's - and resolution kept; the cheats their own tab's,
              // the game's language Other's)
@@ -4777,6 +4781,13 @@ void Viewer::cr3OptionsReset() {
         settings = Settings();
         settings.display = display, settings.savedDisplay = saved, settings.fullscreenKind = kind, settings.toggleKind = toggle;
         settings.resolution = resolution, settings.cheats = cheats, settings.language = language;
+        // (the command line's for this run of those reset too: the defaults saved, not settings.ini's lines again - the
+        // ones kept above keep theirs)
+        for (auto o = settingsOverride.begin(); o != settingsOverride.end();) {
+            const std::string& k = o->first;
+            const bool kept = k == "display" || k == "fullscreen_kind" || k == "resolution" || k == "language" || k == "ui_lang" || k.compare(0, 6, "cheat_") == 0;
+            o = kept ? std::next(o) : settingsOverride.erase(o);
+        }
         applySettings();
         saveSettings();
     }

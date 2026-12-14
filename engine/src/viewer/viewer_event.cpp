@@ -284,6 +284,7 @@ void Viewer::readSystem() {
             // The hands last, an older record's without them)
             int o[6] = {-1, -1, -1, -1, -1, -1}, n = 0;
             while (n < 6 && l >> o[n]) ++n;
+            o[1] = std::clamp(o[1], 0, 2); // (the quality: 0 High, 1 Middle, 2 Low - a damaged one would overflow its arrows' steps)
             if (n >= 5) std::memcpy(systemOptions, o, sizeof o);
         }
     }
@@ -310,7 +311,7 @@ bool Viewer::writeSystem() {
     systemFlags.clear();
     for (int n = 0; n < kSystemFlags; ++n)
         if (game.flag(n)) systemFlags.push_back(n);
-    const int o[6] = {optionLanguage, optionQuality, optionVolume[0], optionVolume[1], optionVolume[2], campOptions.hands};
+    const int o[6] = {languageToSave(), optionQuality, optionVolume[0], optionVolume[1], optionVolume[2], campOptions.hands};
     std::memcpy(systemOptions, o, sizeof o);
     std::string text = "CR3-U system 1\nflags";
     for (int n : systemFlags) text += " " + std::to_string(n);
@@ -2567,7 +2568,7 @@ bool Viewer::writeSave(const char* file) {
     extra["map"] = field.info().name, extra["place"] = pos;
     extra["saved"] = std::to_string(static_cast<long long>(std::time(nullptr))); // (the calendar's: cr3_savedata's time)
     extra["playtime"] = std::to_string(static_cast<long>(playSeconds * 20.0)); // (+0x10: frames of 0.05 s)
-    extra["options"] = std::to_string(optionLanguage) + " " + std::to_string(optionQuality) + " " + std::to_string(optionVolume[0]) + " " +
+    extra["options"] = std::to_string(languageToSave()) + " " + std::to_string(optionQuality) + " " + std::to_string(optionVolume[0]) + " " +
                        std::to_string(optionVolume[1]) + " " + std::to_string(optionVolume[2]);
     const std::string text = game.save(extra), path = savePath(file);
     std::string error;
@@ -2591,7 +2592,7 @@ bool Viewer::writeCr3Save() {
     extra["area"] = area.name, extra["place"] = pos;
     extra["saved"] = std::to_string(static_cast<long long>(std::time(nullptr)));
     extra["playtime"] = std::to_string(static_cast<long>(playSeconds * 20.0));
-    extra["options"] = std::to_string(optionLanguage) + " " + std::to_string(optionQuality) + " " + std::to_string(optionVolume[0]) + " " +
+    extra["options"] = std::to_string(languageToSave()) + " " + std::to_string(optionQuality) + " " + std::to_string(optionVolume[0]) + " " +
                        std::to_string(optionVolume[1]) + " " + std::to_string(optionVolume[2]);
     const std::string text = game.save(extra), path = savePath(cr3SaveFile().c_str());
     std::string error;
@@ -2632,7 +2633,8 @@ bool Viewer::loadCr3Save() {
         return SDL_Log("continue: %s (%s)", err.empty() ? "no area saved" : err.c_str(), savePath(cr3SaveFile().c_str()).c_str()), false;
     int o[5] = {optionLanguage, optionQuality, optionVolume[0], optionVolume[1], optionVolume[2]};
     if (std::sscanf(extra["options"].c_str(), "%d %d %d %d %d", &o[0], &o[1], &o[2], &o[3], &o[4]) == 5)
-        optionLanguage = o[0], optionQuality = o[1], optionVolume[0] = o[2], optionVolume[1] = o[3], optionVolume[2] = o[4], languageFromSlot();
+        optionLanguage = o[0], optionQuality = std::clamp(o[1], 0, 2), optionVolume[0] = o[2], optionVolume[1] = o[3], optionVolume[2] = o[4],
+        languageFromSlot();
     // CR3 keeps story flags in each slot; system.txt may belong to a different slot.
     applySystem(false);
     playSeconds = double(std::atol(extra["playtime"].c_str())) / 20.0;
@@ -2670,7 +2672,8 @@ bool Viewer::continueSave(const std::string& binary, const std::string& dataPath
     if (!game.load(text, &extra, &err)) return SDL_Log("continue: %s (%s)", err.c_str(), savePath().c_str()), false;
     int o[5] = {optionLanguage, optionQuality, optionVolume[0], optionVolume[1], optionVolume[2]};
     if (std::sscanf(extra["options"].c_str(), "%d %d %d %d %d", &o[0], &o[1], &o[2], &o[3], &o[4]) == 5)
-        optionLanguage = o[0], optionQuality = o[1], optionVolume[0] = o[2], optionVolume[1] = o[3], optionVolume[2] = o[4], languageFromSlot();
+        optionLanguage = o[0], optionQuality = std::clamp(o[1], 0, 2), optionVolume[0] = o[2], optionVolume[1] = o[3], optionVolume[2] = o[4],
+        languageFromSlot();
     applySystem(); // (the system data's flags and options over the save's)
     const std::string map = extra["map"].empty() ? "d1020" : extra["map"];
     playSeconds = double(std::atol(extra["playtime"].c_str())) / 20.0;
@@ -3308,7 +3311,7 @@ bool Viewer::createSavePlus(int source, int destination) {
         extra["saved"] = std::to_string(static_cast<long long>(std::time(nullptr)));
         extra["playtime"] = oldExtra.count("playtime") ? oldExtra["playtime"] : "0";
         extra["options"] = oldExtra.count("options") ? oldExtra["options"] :
-            std::to_string(optionLanguage) + " " + std::to_string(optionQuality) + " " +
+            std::to_string(languageToSave()) + " " + std::to_string(optionQuality) + " " +
             std::to_string(optionVolume[0]) + " " + std::to_string(optionVolume[1]) + " " + std::to_string(optionVolume[2]);
         vitaimport::Plan plan;
         plan.slots = 1;

@@ -4721,10 +4721,15 @@ void Viewer::vsAutoSave(const char* from) {
     // (SyncProperty: the offline save written now - the VS top is no field idle, and the player may quit from here. This
     // is only reached on the way back to the VS top, never mid-tournament, so the field's own save is the one written. A
     // failed write stays pending with its 5 s retry, and the field's idle moment after VS takes it over)
-    if (cr3SavePending && areaMode && !eventMode && !battleMode && !cr3BattleMode && !cr3BattleRequest.active &&
-        !(areaEvents && areaEvents->running()) && uiClock >= cr3SaveRetryAt)
-        writeCr3Save();
+    if (vsSaveAllowed()) writeCr3Save();
     SDL_Log("vs: back from %s - SyncProperty, the autosave icon for 2 s", from);
+}
+
+// (a pending save - one that failed, its 5 s retry due - written from here as from the field's idle moment: the VS top is no
+// field idle, and the player may quit from it)
+bool Viewer::vsSaveAllowed() const {
+    return cr3SavePending && areaMode && !eventMode && !battleMode && !cr3BattleMode && !cr3BattleRequest.active &&
+           !(areaEvents && areaEvents->running()) && uiClock >= cr3SaveRetryAt;
 }
 
 void Viewer::stepVsScript(float dt) {
@@ -4751,6 +4756,9 @@ void Viewer::stepVsScript(float dt) {
         vsAutoSave("the gene lab");
         if (vs.screen != 0 && !vsScriptRunning()) runVsScript("VS_Top");
     }
+    // (the VS top - no tournament in course, the camp and the lab shut -: a failed save's retry, as the field's idle moment
+    // takes it, which the VS menu over it never is)
+    if (vs.screen == 1 && cr3Camp.stage == 0 && !(areaEvents && areaEvents->geneLab().open) && vsSaveAllowed()) writeCr3Save();
     if (!vsEvents || !vsEvents->running()) return;
     vsEventClock = std::min(vsEventClock + dt, 0.25f);
     for (; vsEventClock >= cr3::EventRuntime::kTick && vsEvents->running(); vsEventClock -= cr3::EventRuntime::kTick)

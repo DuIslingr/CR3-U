@@ -2794,6 +2794,11 @@ struct Viewer {
     // Japanese, 1 English, 2 French, 3 German, 4 Spanish, 5 / 6 simplified / traditional Chinese,
     // 7 Korean) and the quality (+0x11, SetOffScreenMode: 0 High, 1 Middle, 2 Low - labels 143..145)
     int optionLanguage = 1, optionQuality = 0;
+    // (--language: the run's language - a save's or system.txt's options don't change it, languageFromSlot, and what they
+    // held, languageSaved, is what they are written with; the Options' own Language still changes it, the player's from then on)
+    bool languageForRun = false;
+    int languageSaved = -1;
+    int languageToSave() const { return languageForRun && languageSaved >= 0 ? languageSaved : optionLanguage; }
     // The languages to pick from (cr3::releaseLanguages: the release's own, then each fan
     // translation over it - English's, Spanish's) and the one in use. The Vita's had no language
     // option: CR3-U's steps through these, the options' slots (two in the iPhone's and Android's
@@ -4502,6 +4507,7 @@ struct Viewer {
     // ProvisionalDraw 0xb62ac4 - while the request is 0x80 / 0x84 and for 2 s after: offline the request is over at once)
     float vsAutoSaveAt = -1e9f;
     void vsAutoSave(const char* from);
+    bool vsSaveAllowed() const;
     bool vsBattleHookPending = false; // (VS_BattleIn running: its battles once it's over)
     void vsEnter();               // (VSMain: evt000, then the vista it reserved or the menu)
     void openVsMenu();

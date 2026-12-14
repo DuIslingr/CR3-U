@@ -838,6 +838,26 @@ int setOverrideSelfTest() {
         v.settings.fieldSpeed = 2, v.saveSettings();
         check(has("field_speed=2"), "back to the run's 2 in the Options: 2 saved, not the file's 1");
     }
+    { // (a tab's Reset confirmed: its run-only settings reset too - the defaults saved, not settings.ini's lines again; the
+      // other tabs' kept for the run)
+        Viewer v;
+        auto check = [&](bool ok, const char* what) {
+            if (!ok) { ++problems; std::printf("--set FAILED: %s\n", what); }
+        };
+        auto has = [&v](const char* line) { return v.settingsText().find(std::string("\n") + line + "\n") != std::string::npos; };
+        v.settingLine("cheat_hp=1"), v.settingsFileLines["cheat_hp"] = "cheat_hp=1";
+        v.settingLine("vsync=0"), v.settingsFileLines["vsync"] = "vsync=0";
+        for (const char* kv : {"cheat_hp=0", "vsync=1"}) {
+            v.settingLine(kv);
+            const std::string s = kv;
+            runOnly(v, s.substr(0, s.find('=')));
+        }
+        v.campOptions.tab = Viewer::kTabCheats, v.cr3OptionsReset();
+        check(!v.settings.cheats.hp && !has("cheat_hp=1"), "the Cheats' Reset: all off saved, not the file's cheat_hp=1");
+        check(has("vsync=0"), "the Cheats' Reset: --set vsync=1 still for the run alone");
+        v.campOptions.tab = Viewer::kTabGraphics, v.cr3OptionsReset();
+        check(v.settings.vsync && has("vsync=1") && !has("vsync=0"), "the Graphics' Reset: its default saved, not the file's vsync=0");
+    }
     SDL_Quit();
     std::printf("--set: %d problems\n", problems);
     return problems ? 1 : 0;
@@ -1918,7 +1938,10 @@ int main(int argc, char** argv) {
         const vitaimport::Resumed r = vitaimport::resume(std::filesystem::path(Viewer::savePath()).parent_path().u8string());
         if (r.outcome == vitaimport::Resumed::Finished) SDL_Log("vita import: an interrupted import finished: %s", r.detail.c_str());
         else if (r.outcome == vitaimport::Resumed::Failed)
-            SDL_Log("vita import: an interrupted import can't be finished, nothing changed and its marker kept: %s", r.detail.c_str());
+            // (not "nothing changed": a staged file that couldn't be put in place stops it after those before it - checked,
+            // the import's own - are in place; the next start goes on from the stage)
+            SDL_Log("vita import: an interrupted import can't be finished now (some of its files may be in place already); its marker, "
+                    "stage and backup kept: %s", r.detail.c_str());
     }
     if (resW || resH) {
         if (resW < 320 || resH < 180 || resW > kMaxResW || resH > kMaxResH)
@@ -2132,6 +2155,7 @@ int main(int argc, char** argv) {
         cr3::Language want = cr3::Language::FanEnglish;
         if (!languageArg.empty() && !cr3::parseLanguage(languageArg, want)) SDL_Log("--language %s: ja, en, fan-en or fan-es", languageArg.c_str());
         else if (languageArg.empty() && v.settings.language > 0) want = cr3::Language(v.settings.language - 1);
+        else if (!languageArg.empty()) v.languageForRun = true; // (README: for a run - not the saves' options)
         const cr3::LanguageChoice l = cr3::applyLanguage(v.archive, want);
         v.languages = cr3::releaseLanguages(v.archive);
         for (size_t i = 0; i < v.languages.size(); ++i)
