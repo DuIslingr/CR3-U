@@ -473,6 +473,28 @@ int main() {
                       cr3::unpackedApkName("../base.apk", {"../base.apk", "base.apk"}).empty() &&
                       cr3::unpackedApkName("c:/base.apk", {"c:/base.apk", "base.apk"}).empty(),
                   "unpacked APK names: a lone one by its file name, none leaving unpacked/");
+            check(cr3::unpackedApkName("C:base.apk", {"C:base.apk"}).empty() && cr3::unpackedApkName("x/..", {"x/.."}).empty(),
+                  "unpacked APK names: a lone one's drive-relative name (C:base.apk) leaving unpacked/");
+        }
+        // a folder opened (the walk finds what's under it): an APK an earlier layout left in unpacked/ - two same-named APKs'
+        // one copy, unpacked/base.apk, before each had its own - isn't taken as the release's; the bundle's own copy is
+        {
+            const char mainName[] = "main.1.com.square_enix.chaosrings3.android.mvgl";
+            const Bytes oldMain(64, 0x22);
+            const Bytes inner = zipOf({{mainName, 0, mainData, uint32_t(crc32(0L, mainData.data(), uInt(mainData.size()))),
+                                        uint32_t(mainData.size())}});
+            const Bytes stale = zipOf({{mainName, 0, oldMain, uint32_t(crc32(0L, oldMain.data(), uInt(oldMain.size()))),
+                                        uint32_t(oldMain.size())}});
+            const fs::path left = root / "left";
+            fs::create_directories(left / "unpacked");
+            put((left / "game.xapk").string(),
+                zipOf({{"x/base.apk", 8, deflated(inner), uint32_t(crc32(0L, inner.data(), uInt(inner.size()))), uint32_t(inner.size())},
+                       {"y/base.apk", 8, otherPacked, otherCrc, uint32_t(other.size())}}));
+            put((left / "unpacked" / "base.apk").string(), stale);
+            cr3::Database db;
+            std::string why; // (no release in either: the open fails on the main archive it took - named in the error)
+            check(!db.open(left.string(), &why) && why.find("unpacked/x/base.apk") != std::string::npos,
+                  "unpacked APKs: a copy an earlier layout left in unpacked/ taken as the release's");
         }
         // an empty main archive in a .zip, MDB1 bytes after it: no release (its size 0 isn't "to the file's end")
         {

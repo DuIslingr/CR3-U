@@ -330,7 +330,10 @@ std::string unpackedApkName(const std::string& member, const std::vector<std::st
         const std::string n = lowered(fileName(m));
         sharing += n == own && n.size() >= 4 && n.compare(n.size() - 4, 4, ".apk") == 0;
     }
-    if (sharing <= 1) return fileName(member);
+    if (sharing <= 1) { // (its file name alone - a drive's "C:base.apk" too would leave unpacked/: none)
+        const std::string n = fileName(member);
+        return n.empty() || n == "." || n == ".." || n.find(':') != std::string::npos ? std::string() : n;
+    }
     std::string path;
     for (size_t from = 0;;) {
         const size_t to = member.find_first_of("/\\", from);

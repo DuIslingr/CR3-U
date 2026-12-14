@@ -432,6 +432,12 @@ bool Database::open(const std::string& path, std::string* error) {
     // the asset packs
     {
         std::vector<std::string> unpacked;
+        // (a bundle's unpacked/ listed as its own copies alone - those taken or unpacked now -: an APK left there by an
+        // earlier layout - two same-named APKs' one copy, unpacked/base.apk, before each had its own -, by another
+        // bundle once there, or a copy whose unpacking failed, isn't found by the walk as if it were the release's)
+        auto norm = [](const fs::path& p) { return p.lexically_normal().generic_string(); };
+        std::vector<std::string> ownedDirs;
+        std::set<std::string> owned;
         for (const std::string& f : files) {
             if (!(endsWith(f, ".apks") || endsWith(f, ".xapk"))) continue;
             std::FILE* zf = std::fopen(f.c_str(), "rb");
@@ -450,6 +456,8 @@ bool Database::open(const std::string& path, std::string* error) {
                     if (es[k].method == 8 && endsWith(es[k].name, ".apk") && !in.empty() && taken.insert(lower(in)).second)
                         target[k] = fs::path(f).parent_path() / "unpacked" / fs::path(in);
                 }
+                if (std::any_of(target.begin(), target.end(), [](const fs::path& t) { return !t.empty(); }))
+                    ownedDirs.push_back(norm(fs::path(f).parent_path() / "unpacked") + "/");
                 // (a copy there is taken only if it is this member: its size and its stamp - or, with none or
                 // another's, its CRC-32 once -; unpackedCopyMatches, release.cpp's reads' too)
                 std::vector<char> have(es.size(), 0);
@@ -475,11 +483,20 @@ bool Database::open(const std::string& path, std::string* error) {
                         }
                         stampUnpackedCopy(to.string(), f, e.crc, e.packed, e.size); // (if it can't be: CRC-checked next time)
                     }
+                    owned.insert(norm(to));
                     if (std::find(files.begin(), files.end(), to.string()) == files.end()) unpacked.push_back(to.string());
                 }
             }
             std::fclose(zf);
         }
+        files.erase(std::remove_if(files.begin(), files.end(),
+                                   [&](const std::string& f) {
+                                       const std::string n = norm(f);
+                                       return endsWith(f, ".apk") && !owned.count(n) &&
+                                              std::any_of(ownedDirs.begin(), ownedDirs.end(),
+                                                          [&](const std::string& d) { return n.compare(0, d.size(), d) == 0; });
+                                   }),
+                    files.end());
         files.insert(files.end(), unpacked.begin(), unpacked.end());
     }
     // which release: the main archive found nearest the top decides
