@@ -4,8 +4,10 @@ Vita3K's own hashes) to CR3-U's HD textures (<hash>.png, named by the hash of th
 pixels) - matched by what the pictures show, not by their names.
 
   1. cr3view --data <the Vita copy> --export-textures <export folder>   (the originals, upright)
-  2. tools/vita3k_pack.py <the pack's folder> <export folder> [<out>]   (default out: textures/hd
-     beside the export folder - where the game looks)
+  2. tools/vita3k_pack.py <the pack's folder> <export folder> [<out>]   (default out: hd/ beside
+     the export folder - textures/hd/ for the game folder's textures/export/, where the game looks;
+     for an export folder elsewhere, give <the game folder>/textures/hd as <out>, or point
+     CR3_HD_TEXTURES at the out folder)
 
 How it matches: each export (w x h) takes the pack's pictures of the same shape at a scale s >= 1
 (W = s w, H = s h; --max-scale, default 32, and within --aspect of one scale across and down) as
@@ -19,21 +21,26 @@ premultiplied by alpha already: each file is read both ways where it has alpha, 
 counts, and a premultiplied file is divided back out when written. The Vita's U8 masks (alpha-only
 exports) are compared with the pack file's one channel, alpha, or brightness (Vita3K dumps them grey).
 
-A match is under --threshold and under --relative times the export's own contrast (its standard
-deviation: a nearly empty export would match half the pack; a flat fill matches nothing). A pack
-file goes to the exports it matches within --tie of its own best: several sizes of one picture, or
-identical ones, take a copy each; look-alikes (a portrait's expressions, a title in two languages)
-are compared only where they differ from each other, and one closer there by --decisive wins. An
-export takes the best pack file that matches it - several that are one picture (--dup) are
-duplicates; different pictures about equally close are settled the same way, where they differ,
-or else it is ambiguous: left out and logged, never guessed. A match that is the original itself
-(1x, all but identical) isn't written.
+A match is under --threshold and under --relative times the export's own contrast (how far its
+pixels are from its mean colour, RMS like the scores: a nearly empty export would match half the
+pack; a flat fill matches nothing). A pack file goes to the exports it matches within --tie of its
+own best: several sizes of one picture, or identical ones, take a copy each; look-alikes (a
+portrait's expressions, a title in two languages) are compared only where they differ from each
+other, and one closer there by --decisive wins. An export takes the best pack file that matches it
+- several that are one picture (--dup) are duplicates; different pictures about equally close are
+settled the same way, where they differ, or else it is ambiguous (no place they differ is no
+evidence either): left out and logged, never guessed. A match that is the original itself (1x, all
+but identical) isn't written.
 
 Outputs: <out>/<hash>.png - upright, the export's shape (one scale across and down, resized
 slightly where the pack's size isn't exactly that, at most 8192 a side), alpha-only pictures in the
 alpha channel. <out>/vita3k_pack.csv lists every export and pack file - the match, its score, the
 runner-up, what was written - and vita3k_pack.json the totals; vita3k_pack_matches.jsonl keeps the
-comparisons, so --reuse decides again (other --threshold, --relative, --dup, --flip) in seconds.
+comparisons, so --reuse decides again (other --threshold, --relative, --dup, --flip) in seconds
+(comparing again only the pack files whose look-alike verdicts the new limits change).
+vita3k_pack_written.json lists the pictures written: a later run (of the same --log) removes those
+its own decision no longer writes - the game would still draw them - unless changed since; other
+pictures in <out> are left alone (so start from an empty <out> for one this tool hasn't tracked).
 Pack files that match nothing are mostly ones the game draws at run time (the text strips, 16:1
 and wider: the port draws its own text) and the other language's pictures.
 
@@ -61,6 +68,8 @@ Image.MAX_IMAGE_PIXELS = None
 FP = 8          # the fingerprint's largest side
 DUP = 32        # the side two pack files are compared at for "one picture"
 MAX_HD = 8192   # hdShapeFits' largest side
+CACHE_V = 2     # the comparisons' format (<log>_matches.jsonl): an older one is compared again
+LIMITS = ('threshold', 'relative', 'tie', 'tie_abs', 'decisive')  # what the look-alike comparisons depend on
 
 
 # -- the game's rules -------------------------------------------------------------------------
@@ -170,9 +179,11 @@ def index_export(path):
     w, h = im.size
     pim = premul(im)
     fw, fh = fp_size(w, h)
-    arr = np.asarray(pim, dtype=np.float32)
+    arr = np.asarray(pim, dtype=np.float32).reshape(-1, 4)
+    # (its contrast: each channel's spread over the picture, as an RMS like the scores - not the
+    # spread between channels, which gives a flat opaque fill, (0, 0, 0, 255), 110)
     return os.path.basename(path)[:-4], dict(w=w, h=h, alpha=alpha, fp=box(pim, fw, fh),
-                                             std=float(arr.std()), mean=arr.reshape(-1, 4).mean(0).tolist()), None
+                                             std=float(np.sqrt(arr.var(0).mean())), mean=arr.mean(0).tolist()), None
 
 
 # -- step 2: the pack, a worker per file -------------------------------------------------------
@@ -234,11 +245,13 @@ def match_pack(rel):
     try:
         im, single = read_pack(path)
     except Exception as e:  # noqa: BLE001
-        return dict(pack=rel, error=str(e))
+        return dict(pack=rel, error=str(e), v=CACHE_V)
     W, H = im.size
     opaque = im.getchannel('A').getextrema()[0] >= 255
     views = {False: premul(im)}  # (False: as a picture; True: as a mask, for the alpha-only exports)
-    res = dict(pack=rel, W=W, H=H, single=single, cands=[])
+    if not opaque:  # ('pm': its bytes read as premultiplied already - some of the pack's files are)
+        views['pm'] = Image.frombytes('RGBa', im.size, im.tobytes())
+    res = dict(pack=rel, W=W, H=H, single=single, cands=[], v=CACHE_V, limits={k: getattr(args, k) for k in LIMITS})
     # the pack file at DUP x DUP (its own shape squeezed), to tell duplicates apart from look-alikes
     dup = box(views[False], DUP, DUP)
     res['dup'] = dup
@@ -260,11 +273,13 @@ def match_pack(rel):
             sel = np.nonzero(alpha == m)[0]
             if not len(sel):
                 continue
-            if (fw, fh, m) not in fps:
-                f = box(views[m], fw, fh)
-                fps[(fw, fh, m)] = (f, f[::-1])
-            f, ff = fps[(fw, fh, m)]
-            d[sel] = np.minimum(np.abs(arr[sel] - f).mean(axis=(1, 2, 3)), np.abs(arr[sel] - ff).mean(axis=(1, 2, 3)))
+            for v in (m, 'pm') if not m and 'pm' in views else (m,):  # (a see-through picture: both readings)
+                if (fw, fh, v) not in fps:
+                    f = box(views[v], fw, fh)
+                    fps[(fw, fh, v)] = (f, f[::-1])
+                f, ff = fps[(fw, fh, v)]
+                d[sel] = np.minimum(d[sel], np.minimum(np.abs(arr[sel] - f).mean(axis=(1, 2, 3)),
+                                                       np.abs(arr[sel] - ff).mean(axis=(1, 2, 3))))
         keep = np.nonzero(d < args.coarse)[0]
         coarse.extend((float(d[i]), names[i], w, h, bool(alpha[i])) for i in keep)
     coarse.sort()
@@ -272,7 +287,6 @@ def match_pack(rel):
     coarse = [c for c in coarse if c[0] <= best_d + args.coarse_window][:args.candidates]
     # fine: the full size, both row orders
     downs, arrs = {}, {}
-    raw = None
     for d, name, w, h, m in coarse:
         if m and not maskish(im, single):
             continue  # (a coloured picture is no U8 mask's upscale)
@@ -287,9 +301,7 @@ def match_pack(rel):
             # the pack's colour already multiplied by its alpha (some of its files are): its bytes
             # read as premultiplied; the better reading counts, and is undone when written
             if (w, h, 'pm') not in downs:
-                if raw is None:
-                    raw = Image.frombytes('RGBa', im.size, im.tobytes())
-                downs[(w, h, 'pm')] = box(raw, w, h)
+                downs[(w, h, 'pm')] = box(views['pm'], w, h)
             pd = downs[(w, h, 'pm')]
             for o, dd in (('asis', pd), ('flip', pd[::-1])):
                 sp = rmse(dd, e)
@@ -300,16 +312,14 @@ def match_pack(rel):
     # look-alikes (a portrait's expressions, a title in two languages): of the exports this file
     # matches about equally, compared only where they differ from each other
     for o in ('asis', 'flip'):
-        ok = [c for c in res['cands'] if acceptable(c[o], c['export'], args)]
-        if not ok:
+        tied = look_alikes(res['cands'], o, args, G['index']['exports'])
+        if not tied:
             continue
-        s1 = min(c[o] for c in ok)
-        tied = sorted((c for c in ok if c[o] <= s1 * args.tie + args.tie_abs), key=lambda c: c[o])
 
         def against(ca, cb):
             if (ca['w'], ca['h'], ca['mask']) != (cb['w'], cb['h'], cb['mask']):
                 return  # (one picture at two sizes: a copy each)
-            down = downs[(ca['w'], ca['h'], 'pm' if tied[0].get('premul_' + o) else ca['mask'])]
+            down = downs[(ca['w'], ca['h'], 'pm' if tied[0].get('premul_' + o) and not ca['mask'] else ca['mask'])]
             r = where_they_differ(down[::-1] if o == 'flip' else down, arrs[ca['export']], arrs[cb['export']])
             if r is None:
                 return  # (the same picture: a copy each)
@@ -350,6 +360,32 @@ def acceptable(score, export, args, std=None):
     return score <= args.threshold and score <= args.relative * std
 
 
+def look_alikes(cands, o, lim, exports):
+    """the candidates (row order o) compared where they differ: acceptable under lim's limits, and
+    within its tie window of the best"""
+    ok = [c for c in cands if acceptable(c[o], c['export'], lim, exports[c['export']]['std'])]
+    if not ok:
+        return []
+    s1 = min(c[o] for c in ok)
+    return sorted((c for c in ok if c[o] <= s1 * lim.tie + lim.tie_abs), key=lambda c: c[o])
+
+
+def stale(r, args, exports):
+    """must a cached pack file's comparisons be made again for these limits: an older cache's, or
+    its look-alike verdicts (beaten_*) made among other candidates or with another --decisive"""
+    if r.get('v') != CACHE_V:
+        return True
+    if not r.get('cands'):
+        return False
+    old = argparse.Namespace(**r['limits'])
+    for o in ('asis', 'flip'):
+        a = [c['export'] for c in look_alikes(r['cands'], o, old, exports)]
+        b = [c['export'] for c in look_alikes(r['cands'], o, args, exports)]
+        if (len(a) > 1 or len(b) > 1) and (a != b or old.decisive != args.decisive):
+            return True
+    return False
+
+
 def where_they_differ(down, ea, eb, at=24):
     """(error against a, against b) over the pixels where a and b differ, or None if they don't"""
     diff = np.abs(ea - eb).max(axis=2) > at
@@ -367,9 +403,9 @@ def settle(job):
     args = G['args']
     e = np.asarray(premul(read_export(os.path.join(args.export, name + '.png'))[0]), dtype=np.float32)
     downs = []
-    for rel in packs:
+    for rel, pm in packs:  # (pm: its colour premultiplied already - read as match_pack chose)
         im, single = read_pack(os.path.join(args.pack, rel))
-        v = premul(as_mask(im, single) if alpha else im)
+        v = Image.frombytes('RGBa', im.size, im.tobytes()) if pm else premul(as_mask(im, single) if alpha else im)
         d = box(v, w, h)
         downs.append(d[::-1] if flip else d)
     for i, di in enumerate(downs):
@@ -378,11 +414,11 @@ def settle(job):
             if i == j:
                 continue
             r = where_they_differ(e, di, dj)
-            if r is not None and not r[0] <= args.decisive * r[1]:
+            if r is None or not r[0] <= args.decisive * r[1]:  # (no place they differ: no evidence either way)
                 wins = False
                 break
         if wins:
-            return name, packs[i]
+            return name, packs[i][0]
     return name, None
 
 
@@ -492,15 +528,17 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('pack', help='the Vita3K pack: its folder of .dds files (any subfolders)')
     ap.add_argument('export', help='the exports: cr3view --export-textures <folder> of the Vita copy')
-    ap.add_argument('out', nargs='?', help='where the HD textures go (default: hd/ beside the export folder - textures/hd)')
+    ap.add_argument('out', nargs='?', help="where the HD textures go (default: hd/ beside the export folder - textures/hd "
+                                           "for textures/export; the game reads <game folder>/textures/hd or CR3_HD_TEXTURES)")
     ap.add_argument('--workers', type=int, default=4, help='processes (default 4; each holds ~4 copies of a pack file)')
     ap.add_argument('--threshold', type=float, default=20.0,
                     help='the largest RMS error (0..255, premultiplied RGBA) that counts as a match (default 20)')
     ap.add_argument('--tie', type=float, default=1.5,
                     help='scores within best x TIE + TIE_ABS of the best are "about equal" (default 1.5)')
     ap.add_argument('--tie-abs', type=float, default=1.0, help='(default 1)')
-    ap.add_argument('--relative', type=float, default=0.5,
-                    help="... and at most this times the export's own contrast (its standard deviation; default 0.5)")
+    ap.add_argument('--relative', type=float, default=0.9,
+                    help="... and at most this times the export's own contrast (its pixels' RMS distance from its mean "
+                         "colour - a flat fill's error; default 0.9)")
     ap.add_argument('--decisive', type=float, default=0.75,
                     help='where look-alikes differ, a match closer by this factor wins (default 0.75)')
     ap.add_argument('--dup', type=float, default=3.0,
@@ -513,11 +551,11 @@ def main():
     ap.add_argument('--coarse-window', type=float, default=12.0, help='fingerprints within this of the best go on (default 12)')
     ap.add_argument('--candidates', type=int, default=24, help='at most this many go on to the full compare (default 24)')
     ap.add_argument('--compress', type=int, default=6, help='PNG compression level (default 6)')
-    ap.add_argument('--dry-run', action='store_true', help='match and log, write no pictures')
+    ap.add_argument('--dry-run', action='store_true', help='match and log, write (and remove) no pictures')
     ap.add_argument('--limit', type=int, help='only the first N pack files (tests)')
     ap.add_argument('--reuse', action='store_true',
                     help="decide again from the last run's comparisons (<log>_matches.jsonl): other --threshold, "
-                         "--relative, --dup or --flip")
+                         "--relative, --dup or --flip (the pack files whose look-alike verdicts change compared again)")
     ap.add_argument('--log', help='the mapping CSV (default <out>/vita3k_pack.csv; the totals beside it as .json)')
     args = ap.parse_args()
     args.workers = max(1, args.workers)
@@ -556,7 +594,7 @@ def main():
     packs.sort()
     if args.limit:
         packs = packs[:args.limit]
-    results = []
+    results, redo, cached = [], packs, {}
     cache = os.path.splitext(log)[0] + '_matches.jsonl'
     if args.reuse and os.path.exists(cache):  # (the last run's comparisons: only the decision again)
         with open(cache) as f:
@@ -564,18 +602,30 @@ def main():
                 r = json.loads(line)
                 if 'dup' in r:
                     r['dup'] = np.array(r['dup'], np.float32).reshape(DUP, DUP, 4)
-                results.append(r)
+                cached[r['pack']] = r
+        # (except where the new limits change which look-alikes are compared, a file new to the pack, or an older cache)
+        results = [cached[p] for p in packs if p in cached and not stale(cached[p], args, exports)]
+        done = {r['pack'] for r in results}
+        redo = [p for p in packs if p not in done]
+        print('  %d pack files\' comparisons from %s, %d to compare again' % (len(results), cache, len(redo)), flush=True)
+
+    def line(r):
+        return json.dumps(dict(r, dup=np.rint(r['dup']).astype(int).ravel().tolist()) if 'dup' in r else r) + '\n'
+    with open(cache + '.part', 'w') as f:
+        for r in results:
+            f.write(line(r))
         want = set(packs)
-        results = [r for r in results if r['pack'] in want]
-        print('  %d pack files\' comparisons from %s' % (len(results), cache), flush=True)
-    else:
-        with ctx.Pool(args.workers, worker_init, (index, args), maxtasksperchild=200) as pool, open(cache + '.part', 'w') as f:
-            for i, r in enumerate(pool.imap_unordered(match_pack, packs, chunksize=1), 1):
-                results.append(r)
-                f.write(json.dumps(dict(r, dup=np.rint(r['dup']).astype(int).ravel().tolist()) if 'dup' in r else r) + '\n')
-                if i % 100 == 0 or i == len(packs):
-                    print('  %d / %d pack files, %.0fs' % (i, len(packs), time.time() - t0), flush=True)
-        os.replace(cache + '.part', cache)
+        for p, r in cached.items():  # (the other pack files' - a --limit run's cache keeps them)
+            if p not in want:
+                f.write(line(r))
+        if redo:
+            with ctx.Pool(args.workers, worker_init, (index, args), maxtasksperchild=200) as pool:
+                for i, r in enumerate(pool.imap_unordered(match_pack, redo, chunksize=1), 1):
+                    results.append(r)
+                    f.write(line(r))
+                    if i % 100 == 0 or i == len(redo):
+                        print('  %d / %d pack files, %.0fs' % (i, len(redo), time.time() - t0), flush=True)
+    os.replace(cache + '.part', cache)
 
     # 3. decide
     flip, votes, decisions, pack_note = decide(index, results, args)
@@ -584,7 +634,12 @@ def main():
           ('bottom row first - flipped' if flip else 'top row first - as is', votes['flip'], votes['asis']), flush=True)
 
     # 3b. exports matched about equally by different pictures: the decisively closest where they differ, else ambiguous
-    todo = [(n, exports[n]['w'], exports[n]['h'], exports[n]['alpha'], flip, [d['pack']] + [p for _, p in d['rivals']])
+    pm_of = {}  # (each candidate's reading: its colour premultiplied already or not)
+    for n, d in decisions.items():
+        for _, p, c in d.get('cands', ()):
+            pm_of[(n, p)] = bool(c.get('premul_' + key))
+    todo = [(n, exports[n]['w'], exports[n]['h'], exports[n]['alpha'], flip,
+             [(p, pm_of[(n, p)]) for p in [d['pack']] + [p for _, p in d['rivals']]])
             for n, d in decisions.items() if d['status'] == 'rivals']
     if todo:
         with ctx.Pool(args.workers, worker_init, (None, args), maxtasksperchild=200) as pool:
@@ -594,6 +649,9 @@ def main():
                     d['status'] = 'ambiguous'
                     continue
                 s, p, c = next(t for t in d['cands'] if t[1] == winner)
+                if p != d['pack']:  # (a rival won: the closest overall is the one it won over now)
+                    beat = sorted([(d['score'], d['pack'])] + [t for t in d['rivals'] if t[1] != p])
+                    d.update(rivals=beat, second=beat[0])
                 d.update(status='matched', settled=True, pack=p, score=s, cand=c)
         print('%d exports had look-alike rivals: %d settled, %d ambiguous' %
               (len(todo), sum(1 for d in decisions.values() if d.get('settled')),
@@ -617,6 +675,42 @@ def main():
                 for name, what in done:
                     written[name] = what
 
+    # 4b. what an earlier run (of this log) wrote that this decision doesn't: removed - the game would
+    # still draw it - unless changed since; <log>_written.json lists this run's (other HD textures untouched)
+    manifest = os.path.splitext(log)[0] + '_written.json'
+    out_real = os.path.realpath(args.out)
+    try:
+        with open(manifest) as f:
+            m = json.load(f)
+        before = m['files'] if os.path.realpath(m['out']) == out_real else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        before = {}
+    now = {t[0] for ts in jobs.values() for t in ts} if args.dry_run else \
+          {n for n, w in written.items() if not w.startswith('failed')}
+    gone, n_removed, n_kept = {}, 0, 0
+    for name, stamp in sorted(before.items()):
+        if name in now:
+            continue
+        path = os.path.join(args.out, name + '.png')
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        if [st.st_size, st.st_mtime_ns] != stamp:
+            gone[name], n_kept = 'kept: an earlier run wrote it, changed since', n_kept + 1
+            continue
+        if not args.dry_run:
+            os.remove(path)
+        gone[name], n_removed = ('would be removed' if args.dry_run else 'removed') + ': an earlier run wrote it', n_removed + 1
+    if not args.dry_run:
+        files = {}
+        for name in sorted(now):
+            st = os.stat(os.path.join(args.out, name + '.png'))
+            files[name] = [st.st_size, st.st_mtime_ns]
+        with open(manifest + '.part', 'w') as f:
+            json.dump(dict(out=out_real, files=files), f)
+        os.replace(manifest + '.part', manifest)
+
     # 5. the log
     used = collections.Counter(d['pack'] for d in decisions.values() if d['status'] == 'matched')
     with open(log, 'w', newline='') as f:
@@ -627,7 +721,7 @@ def main():
             d, e = decisions[name], exports[name]
             size = '%dx%d' % (e['w'], e['h'])
             if d['status'] == 'unmatched':
-                wr.writerow(['export', name, size, 'unmatched', '', '', '', '', '', '', '', '', '',
+                wr.writerow(['export', name, size, 'unmatched', '', '', '', '', '', '', '', '', gone.get(name, ''),
                              'a flat fill: nothing to upscale' if e['std'] < 1 else ''])
                 continue
             r = res_by_pack[d['pack']]
@@ -636,7 +730,8 @@ def main():
             wr.writerow(['export', name, size, d['status'], d['pack'], '%dx%d' % (r['W'], r['H']),
                          '%.3f' % (r['W'] / e['w']), '%.3f' % d['score'], '%.3f' % c['asis' if flip else 'flip'],
                          sec[1] if sec else '', '%.3f' % sec[0] if sec else '', ' '.join(d['dups']),
-                         written.get(name, '') or ('not written: the original itself' if d.get('same') else ''),
+                         written.get(name, '') or ('not written: the original itself' if d.get('same') else '') +
+                         ('; ' if d.get('same') and name in gone else '') + gone.get(name, ''),
                          ('%s rivals: ' % ('won over' if d.get('settled') else 'no clear winner among') +
                           ' '.join('%s=%.2f' % (p, s) for s, p in d.get('rivals', []))) if d.get('rivals') else
                          ('flat' if e['std'] < 1 else '')])
@@ -665,7 +760,8 @@ def main():
                    exports_flat=sum(1 for e in exports.values() if e['std'] < 1), exports_matched=st['matched'], exports_ambiguous=st['ambiguous'], exports_unmatched=st['unmatched'],
                    pack_files_used=pack_st['used'], pack_files_matched_not_best=pack_st['matched, not best'],
                    pack_files_unmatched=pack_st['unmatched'], pack_files_unreadable=pack_st['error'],
-                   written=len(written), matched_original_itself=sum(1 for d in decisions.values() if d.get('same')),
+                   written=len(written), **{'would_remove' if args.dry_run else 'removed': n_removed},
+                   kept_changed_since=n_kept, matched_original_itself=sum(1 for d in decisions.values() if d.get('same')),
                    row_order='flipped' if flip else 'as is', row_order_votes=dict(votes),
                    pack_files_premultiplied=premul_files,
                    score_quantiles={q: round(float(np.quantile(scores, q / 100)), 3) for q in (5, 25, 50, 75, 95, 99)} if len(scores) else {},
