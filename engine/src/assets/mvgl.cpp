@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <set>
 #include <system_error>
 
 namespace cr3 {
@@ -115,7 +116,11 @@ void storedArchives(std::FILE* f, uint64_t base, uint64_t size, int depth, std::
     if (!zipEntries(f, base, size, es)) return;
     for (const ZipEntry& e : es) {
         if (e.method != 0 || e.size != e.packed) continue;
-        if (endsWith(e.name, ".mvgl")) out.push_back({e.data, e.size, e.name});
+        if (endsWith(e.name, ".mvgl")) {
+            // (one too short for an MDB1's header - an empty one - is none: its size 0 would be read as "to the host file's
+            // end", and the bytes after it taken for its table)
+            if (e.size >= 0x14) out.push_back({e.data, e.size, e.name});
+        }
         else if (depth > 0 && (endsWith(e.name, ".apk") || endsWith(e.name, ".zip") || e.name == "data"))
             storedArchives(f, e.data, e.size, depth - 1, out);
     }
@@ -167,6 +172,9 @@ bool inflateTo(std::FILE* f, const ZipEntry& e, const fs::path& to, const std::f
     }
     inflateEnd(&s);
     ok = std::fclose(o) == 0 && ok && written == e.size && (!checkCrc || uint32_t(crc) == e.crc);
+    // (the old copy's stamp gone before these bytes take its place - or they don't: a stamp left over them, the
+    // stamping after this failing or cut short, would vouch for a member they aren't. With none they are CRC-checked)
+    if (ok) fs::remove(to.string() + ".stamp", ec), ok = !ec;
     if (ok) fs::rename(part, to, ec), ok = !ec;
     if (!ok) fs::remove(part, ec);
     return ok;
@@ -430,19 +438,29 @@ bool Database::open(const std::string& path, std::string* error) {
             if (!zf) continue;
             std::vector<ZipEntry> es;
             if (zipEntries(zf, 0, fileSize(zf), es)) {
-                const auto target = [&](const ZipEntry& e) { return fs::path(f).parent_path() / "unpacked" / baseName(e.name); };
+                // (each APK its own copy - two of one file name in the bundle, a/base.apk and b/base.apk, under their
+                // paths: unpackedApkName, as release.cpp's reads find them -, so what's found there before any is unpacked
+                // still holds when it's used. One whose path would leave unpacked/ isn't unpacked)
+                std::vector<std::string> names;
+                for (const ZipEntry& e : es) names.push_back(e.name);
+                std::vector<fs::path> target(es.size());
+                std::set<std::string> taken; // (a name listed twice: its first entry's)
+                for (size_t k = 0; k < es.size(); ++k) {
+                    const std::string in = unpackedApkName(es[k].name, names);
+                    if (es[k].method == 8 && endsWith(es[k].name, ".apk") && !in.empty() && taken.insert(lower(in)).second)
+                        target[k] = fs::path(f).parent_path() / "unpacked" / fs::path(in);
+                }
                 // (a copy there is taken only if it is this member: its size and its stamp - or, with none or
                 // another's, its CRC-32 once -; unpackedCopyMatches, release.cpp's reads' too)
                 std::vector<char> have(es.size(), 0);
                 uint64_t total = 0, done = 0; // (the progress: of the APKs still to unpack)
                 for (size_t k = 0; k < es.size(); ++k)
-                    if (es[k].method == 8 && endsWith(es[k].name, ".apk") &&
-                        !(have[k] = unpackedCopyMatches(target(es[k]).string(), f, es[k].crc, es[k].packed, es[k].size)))
+                    if (!target[k].empty() && !(have[k] = unpackedCopyMatches(target[k].string(), f, es[k].crc, es[k].packed, es[k].size)))
                         total += es[k].size;
                 for (size_t k = 0; k < es.size(); ++k) {
                     const ZipEntry& e = es[k];
-                    if (e.method != 8 || !endsWith(e.name, ".apk")) continue;
-                    const fs::path to = target(e);
+                    if (target[k].empty()) continue;
+                    const fs::path to = target[k];
                     if (!have[k]) {
                         const std::string name = baseName(e.name);
                         auto told = [&](uint64_t n) {

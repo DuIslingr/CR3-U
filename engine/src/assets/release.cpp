@@ -268,9 +268,11 @@ bool readFromBundle(const std::string& bundle, const std::string& name, std::vec
         for (const ZipItem& a : apks) {
             if (a.name.size() < 4 || a.name.compare(a.name.size() - 4, 4, ".apk") != 0) continue;
             if (a.method != 0 || a.packed != a.unpacked) {
-                const size_t slash = a.name.find_last_of("/\\");
-                const std::string copy = folderOf(bundle) + "/unpacked/" + (slash == std::string::npos ? a.name : a.name.substr(slash + 1));
-                if (a.method == 8 && unpackedCopyMatches(copy, bundle, a.crc, a.packed, a.unpacked) && readFromAndroidApk(copy, name, out)) {
+                std::vector<std::string> names;
+                for (const ZipItem& m : apks) names.push_back(m.name);
+                const std::string in = unpackedApkName(a.name, names), copy = folderOf(bundle) + "/unpacked/" + in;
+                if (a.method == 8 && !in.empty() && unpackedCopyMatches(copy, bundle, a.crc, a.packed, a.unpacked) &&
+                    readFromAndroidApk(copy, name, out)) {
                     ok = true;
                     break;
                 }
@@ -311,6 +313,33 @@ bool stampUnpackedCopy(const std::string& copy, const std::string& bundle, uint3
     if (ok) fs::rename(part, stamp, ec), ok = !ec;
     if (!ok) fs::remove(part, ec);
     return ok;
+}
+
+std::string unpackedApkName(const std::string& member, const std::vector<std::string>& members) {
+    auto fileName = [](const std::string& n) {
+        const size_t slash = n.find_last_of("/\\");
+        return slash == std::string::npos ? n : n.substr(slash + 1);
+    };
+    auto lowered = [](std::string n) {
+        std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        return n;
+    };
+    const std::string own = lowered(fileName(member));
+    size_t sharing = 0; // (APKs of that file name - a case-blind file system's copy is one for "Base.apk" and "base.apk")
+    for (const std::string& m : members) {
+        const std::string n = lowered(fileName(m));
+        sharing += n == own && n.size() >= 4 && n.compare(n.size() - 4, 4, ".apk") == 0;
+    }
+    if (sharing <= 1) return fileName(member);
+    std::string path;
+    for (size_t from = 0;;) {
+        const size_t to = member.find_first_of("/\\", from);
+        const std::string part = member.substr(from, to == std::string::npos ? std::string::npos : to - from);
+        if (part.empty() || part == "." || part == ".." || part.find(':') != std::string::npos) return {};
+        path += (path.empty() ? "" : "/") + part;
+        if (to == std::string::npos) return path;
+        from = to + 1;
+    }
 }
 
 bool unpackedCopyMatches(const std::string& copy, const std::string& bundle, uint32_t crc, uint64_t packed, uint64_t size) {

@@ -422,6 +422,72 @@ int main() {
         fs::remove(pack + ".stamp");
         openPacks();
         check(bytes(pack) == apk && bytes(pack + ".stamp") == packStamp, "asset pack: no stamp, a wrong copy - unpacked again");
+
+        const auto deflated = [](const Bytes& in) {
+            Bytes out(compressBound(uLong(in.size())) + 64);
+            z_stream s{};
+            deflateInit2(&s, 6, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY);
+            s.next_in = const_cast<uint8_t*>(in.data()), s.avail_in = uInt(in.size()), s.next_out = out.data(), s.avail_out = uInt(out.size());
+            deflate(&s, Z_FINISH);
+            out.resize(s.total_out);
+            deflateEnd(&s);
+            return out;
+        };
+        const Bytes otherPacked = deflated(other);
+        const uint32_t otherCrc = uint32_t(crc32(0L, other.data(), uInt(other.size())));
+        // a copy replaced by another bundle's member of that name (unpacked/ shared side by side), its stamping failing (the
+        // stamp's .part a folder): the first bundle's stamp went before the new bytes came, so they're CRC-checked, not taken
+        {
+            const std::string second = (folder / "second.xapk").string();
+            put(second, zipOf({{"base.apk", 8, otherPacked, otherCrc, uint32_t(other.size())}}));
+            put(copy, apk);
+            cr3::stampUnpackedCopy(copy, bundle, crc, packed.size(), apk.size());
+            fs::create_directories(copy + ".stamp.part");
+            {
+                cr3::Database db;
+                db.open(second);
+            }
+            check(bytes(copy) == other, "unpacked APK: another bundle's member unpacked over the copy");
+            check(!cr3::unpackedCopyMatches(copy, bundle, crc, packed.size(), apk.size()),
+                  "unpacked APK: replaced, its new stamp not written - the old stamp vouched for the new bytes");
+            fs::remove_all(copy + ".stamp.part");
+        }
+        // two APKs of one file name in a bundle (a/base.apk, b/base.apk): each its own copy, both kept when opened again
+        {
+            const fs::path two = root / "two";
+            fs::create_directories(two);
+            const std::string twoBundle = (two / "game.xapk").string(), a = (two / "unpacked" / "a" / "base.apk").string(),
+                              b = (two / "unpacked" / "b" / "base.apk").string();
+            put(twoBundle, zipOf({{"a/base.apk", 8, packed, crc, uint32_t(apk.size())},
+                                  {"b/base.apk", 8, otherPacked, otherCrc, uint32_t(other.size())}}));
+            for (int k = 0; k < 2; ++k) {
+                cr3::Database db;
+                db.open(twoBundle);
+                check(bytes(a) == apk && bytes(b) == other && db.unpackFailed().empty(),
+                      "unpacked APKs of one file name: each its own copy");
+                check(cr3::unpackedCopyMatches(a, twoBundle, crc, packed.size(), apk.size()) &&
+                          cr3::unpackedCopyMatches(b, twoBundle, otherCrc, otherPacked.size(), other.size()),
+                      "unpacked APKs of one file name: each stamped as its member");
+            }
+            check(cr3::unpackedApkName("x/base.apk", {"x/base.apk"}) == "base.apk" &&
+                      cr3::unpackedApkName("../base.apk", {"../base.apk", "base.apk"}).empty() &&
+                      cr3::unpackedApkName("c:/base.apk", {"c:/base.apk", "base.apk"}).empty(),
+                  "unpacked APK names: a lone one by its file name, none leaving unpacked/");
+        }
+        // an empty main archive in a .zip, MDB1 bytes after it: no release (its size 0 isn't "to the file's end")
+        {
+            const char mainName[] = "main.1.com.square_enix.chaosrings3.android.mvgl";
+            Bytes z = zipOf({{mainName, 0, {}, 0, 0}});
+            Bytes header(0x14, 0);
+            std::memcpy(header.data(), "MDB1", 4);
+            const size_t after = 30 + sizeof mainName - 1; // (its local header and name: its data, none, ends there)
+            z.insert(z.begin() + std::ptrdiff_t(after), header.begin(), header.end());
+            le32(z, z.size() - 22 + 16, uint32_t(after + header.size())); // (the directory, moved on by them)
+            const std::string empty = (root / "empty-main.zip").string();
+            put(empty, z);
+            cr3::Database db;
+            check(!db.open(empty), "an empty main archive in a .zip: the bytes after it read as its table");
+        }
     }
 #endif
     std::error_code ec;
