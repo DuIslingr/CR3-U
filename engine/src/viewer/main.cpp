@@ -1933,15 +1933,23 @@ int main(int argc, char** argv) {
         }
     }
 #endif
-    { // an import of Vita saves the app was stopped in (Options' Import, Android's picker): finished from its
-      // stage before any save is read - or, if it can't be, left as it is (its backup holds the previous saves)
-        const vitaimport::Resumed r = vitaimport::resume(std::filesystem::path(Viewer::savePath()).parent_path().u8string());
-        if (r.outcome == vitaimport::Resumed::Finished) SDL_Log("vita import: an interrupted import finished: %s", r.detail.c_str());
-        else if (r.outcome == vitaimport::Resumed::Failed)
-            // (not "nothing changed": a staged file that couldn't be put in place stops it after those before it - checked,
-            // the import's own - are in place; the next start goes on from the stage)
-            SDL_Log("vita import: an interrupted import can't be finished now (some of its files may be in place already); its marker, "
-                    "stage and backup kept: %s", r.detail.c_str());
+    // an import of Vita saves the app was stopped in (Options' Import, Android's picker): finished from its stage before
+    // any save is read - or, if it can't be, left as it is (its backup holds the previous saves). One left half done -
+    // some of its saves in place, the others the previous ones - is told to the player too (below, once the setup's
+    // window can show it)
+    const vitaimport::Resumed resumed = vitaimport::resume(std::filesystem::path(Viewer::savePath()).parent_path().u8string());
+    switch (resumed.outcome) {
+    case vitaimport::Resumed::Finished: SDL_Log("vita import: an interrupted import finished: %s", resumed.detail.c_str()); break;
+    case vitaimport::Resumed::Partial:
+        SDL_Log("vita import: an interrupted import can't be finished now, %zu of its files in place; its marker, stage and backup "
+                "kept: %s", resumed.placed, resumed.detail.c_str());
+        break;
+    case vitaimport::Resumed::Failed:
+        SDL_Log("vita import: an interrupted import can't be finished now, none of its files in place; its marker, stage and "
+                "backup kept: %s", resumed.detail.c_str());
+        break;
+    case vitaimport::Resumed::MarkerLeft: SDL_Log("vita import: an interrupted import finished, but %s", resumed.detail.c_str()); break;
+    case vitaimport::Resumed::None: break;
     }
     if (resW || resH) {
         if (resW < 320 || resH < 180 || resW > kMaxResW || resH > kMaxResH)
@@ -2118,6 +2126,13 @@ int main(int argc, char** argv) {
         s.hdTextures = hdArg == 1;
     }
     cr3::showSetupNotes(cr3SetupGame()); // (what the setup told on its way - an archive it unpacked can go -: once, now it is through)
+    if (resumed.outcome == vitaimport::Resumed::Partial && capture.empty() && !exportTextures && !exportModels &&
+        !std::getenv("CR3_PAD_SCRIPT")) // (before the title: its slots are a mix of the import's and the previous saves)
+        cr3::setupTell(cr3SetupGame(), tr("An import of Vita saves was cut short and could only be partly finished: some saves are "
+                                          "the imported ones, the others are still the ones from before. The game tries to finish "
+                                          "it at the next start.") +
+                                           (resumed.backup.empty() ? std::string()
+                                                                   : "\n\n" + trf("The saves from before the import are in\n{0}", {resumed.backup})));
     std::string err;
     // (a repacked .apks: its asset packs - ~1.3 GB - unpacked on the first start before any window; a progress
     // window over it, else the game seems to hang - GitHub issue 6. Not for captures and exports: logged)

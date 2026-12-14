@@ -3316,7 +3316,9 @@ bool Viewer::createSavePlus(int source, int destination) {
         vitaimport::Plan plan;
         plan.slots = 1;
         plan.files[cr3SaveFile(destination + 1)] = fresh.save(extra);
-        vitaimport::install(plan, std::filesystem::path(savePath()).parent_path().u8string());
+        std::string leftover;
+        vitaimport::install(plan, std::filesystem::path(savePath()).parent_path().u8string(), {}, &leftover);
+        if (!leftover.empty()) SDL_Log("New Game Plus: %s", leftover.c_str());
         SDL_Log("title: New Game Plus %d from file %d into file %d", fresh.cr3NewGamePlus, source + 1, destination + 1);
         return true;
     } catch (const std::exception& e) {
