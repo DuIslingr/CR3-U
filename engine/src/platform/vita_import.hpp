@@ -1034,6 +1034,7 @@ inline std::string install(const Plan &plan, const std::string &destination,
     std::set<std::string> existing;
     std::vector<std::string> written;
     bool marked = false;
+    fs::path aside; // (an earlier import's marker kept beside: back in its place if this one is taken back whole)
     try {
         for (const auto &[name, data] : plan.files) {
             if (!plainName(name) || name == kPending || name == kLock || name == kDone)
@@ -1053,8 +1054,11 @@ inline std::string install(const Plan &plan, const std::string &destination,
         const std::string record = pendingRecord(stage.filename().u8string(),
                                                  existing.empty() ? std::string() : backup.filename().u8string(), plan.files);
         write(stage / kPending, record);
-        if (std::error_code had; fs::symlink_status(pending, had).type() != fs::file_type::not_found)
-            fs::rename(pending, dest / (".vita-import-pending-" + unique() + ".json")); // (throws: nothing placed yet, undone)
+        if (std::error_code had; fs::symlink_status(pending, had).type() != fs::file_type::not_found) {
+            const fs::path to = dest / (".vita-import-pending-" + unique() + ".json");
+            fs::rename(pending, to); // (throws: nothing placed yet, undone)
+            aside = to;
+        }
         fs::rename(stage / kPending, pending);
         marked = true;
         std::error_code stale; // (an earlier import's finished record, its marker replaced: never this one's - another stage)
@@ -1098,6 +1102,9 @@ inline std::string install(const Plan &plan, const std::string &destination,
             if (marked)
                 fs::remove(pending, ignored);
             fs::remove_all(stage, ignored);
+            // (the earlier import's marker back in its place: the next start's resume sees it again)
+            if (!aside.empty() && fs::symlink_status(pending, ignored).type() == fs::file_type::not_found)
+                fs::rename(aside, pending, ignored);
         }
         if (!restored)
             throw Error("Import failed. Restore your previous saves from " + backup.u8string());

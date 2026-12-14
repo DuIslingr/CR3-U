@@ -430,6 +430,26 @@ int main(int argc, char **argv) {
                 keptEarlier = keptEarlier || (e.path().filename().u8string().rfind(".vita-import-pending-", 0) == 0 && content(e.path()) == earlier);
             check(keptEarlier && content(over / "save2.txt") == "new 2" && !fs::exists(over / kPending),
                   "A new import lost the record of an earlier unfinished one, or didn't finish");
+            { // a new import over an earlier marker, taken back whole (it fails partway): that marker back in its place
+                const fs::path back = root / "taken-back-over-marker";
+                fs::create_directories(back);
+                const std::string tools = "{\"backup\": null, \"outputs\": [\"save1.txt\"]}";
+                write(back / kPending, tools);
+                write(back / "save1.txt", "old");
+                rejects([&] {
+                    install(interruptedPlan(), back.u8string(), [](size_t n) {
+                        if (n == 2)
+                            throw std::runtime_error("stop");
+                    });
+                });
+                size_t left = 0;
+                for (const fs::directory_entry &e : fs::directory_iterator(back)) {
+                    const std::string n = e.path().filename().u8string();
+                    left += n.rfind(".vita-import-pending-", 0) == 0 || (n.rfind(".vita-import-", 0) == 0 && e.is_directory());
+                }
+                check(content(back / "save1.txt") == "old" && !fs::exists(back / "save2.txt") && content(back / kPending) == tools && left == 0,
+                      "A failed import over an earlier marker didn't put that marker back, or left something");
+            }
 #ifndef _WIN32
             // a stage whose files can't be moved out (its folder read-only): the slot keeps the previous save - it's
             // replaced in one step, never removed first
