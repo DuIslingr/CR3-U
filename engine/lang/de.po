@@ -120,6 +120,20 @@ msgid "Quit"
 msgstr "Beenden"
 
 #: src/viewer/main.cpp
+msgid ""
+"An import of Vita saves was cut short and could only be partly finished: some saves are the imported ones, the others are still the ones from before. The game tries to finish it at the next start."
+msgstr ""
+"Ein Import von Vita-Spielständen wurde unterbrochen und konnte nur teilweise abgeschlossen werden: Einige Spielstände sind die importierten, die anderen noch die bisherigen. Das Spiel versucht beim nächsten Start, ihn abzuschließen."
+
+#: src/viewer/main.cpp
+msgid ""
+"The saves from before the import are in\n"
+"{0}"
+msgstr ""
+"Die Spielstände von vor dem Import liegen in\n"
+"{0}"
+
+#: src/viewer/main.cpp
 msgid "First start - unpacking"
 msgstr "Erster Start – Entpacken"
 
@@ -304,6 +318,12 @@ msgstr "ohne zlib gebaut"
 #: src/viewer/setup.cpp
 msgid "this build can't decrypt the Vita's programs"
 msgstr "dieser Build kann die Programme der Vita nicht entschlüsseln"
+
+#: src/viewer/setup.cpp
+msgid ""
+"Another Chaos Rings port is setting up the Vita trilogy in this folder. Let it finish, then try again."
+msgstr ""
+"Ein anderer Chaos-Rings-Port richtet gerade die Vita-Trilogie in diesem Ordner ein. Lass ihn fertig werden und versuche es dann erneut."
 
 #: src/viewer/setup.cpp
 msgid "it needs about {0} GB free in {1}, and there is {2} GB"

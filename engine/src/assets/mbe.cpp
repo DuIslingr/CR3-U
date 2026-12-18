@@ -56,6 +56,10 @@ bool MbeFile::parseAs(bool wide, std::string* error) {
         p += 8;
         if (wide && p % 8) p += 4;
         for (uint32_t r = 0; r < rows; ++r) {
+            if (p + t.rowSize > d_.size()) { // (the wide layout's padding past the end the check above allowed)
+                if (error) *error = "table " + std::to_string(k) + " past the file's end";
+                return false;
+            }
             t.rows.push_back(p);
             p += t.rowSize;
             if (wide && p % 8) p += 4;
@@ -164,6 +168,7 @@ bool MbeFile::appendRow(const std::string& name, int like, int id, const char* l
         if (tables_[k].name == name) ti = k;
     if (ti == tables_.size()) return fail("no such table");
     const Table& t = tables_[ti];
+    if (t.rowSize < 4) return fail("rows too short for an id"); // (put(0, id) writes 4 bytes)
     bool found = false;
     for (size_t r : t.rows)
         if (!found && int32_t(u32(d_, r)) == like) from = r, found = true;

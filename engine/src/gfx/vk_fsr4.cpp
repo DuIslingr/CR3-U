@@ -171,7 +171,10 @@ bool Fsr4::init(VkInstance, VkPhysicalDevice gpu, VkDevice device) {
     fn_ = fn;
     // which FSR the SDK offers here: a small context's provider (4.x only with the driver's DLL)
     problem_.clear();
-    if (!createContext(128, 72, 256, 144)) return false;
+    if (!createContext(128, 72, 256, 144)) {
+        problem_ = "FSR 4 couldn't start (" + failure_ + ")"; // (the probe's: FSR 4 can't run here at all)
+        return false;
+    }
     ffxQueryGetProviderVersion pv{};
     pv.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
     const ffxReturnCode_t r = fn->query(static_cast<ffxContext*>(&context_), &pv.header);
@@ -208,11 +211,14 @@ bool Fsr4::createContext(int renderW, int renderH, int outW, int outH) {
     ffxContext ctx = nullptr;
     const ffxReturnCode_t r = fn->createContext(&ctx, &up.header, nullptr);
     if (r != FFX_API_RETURN_OK || !ctx) {
-        problem_ = "FSR 4 couldn't start (code " + std::to_string(r) + ") at " + std::to_string(renderW) + "x" + std::to_string(renderH) + " -> " +
-                   std::to_string(outW) + "x" + std::to_string(outH);
-        SDL_Log("%s", problem_.c_str());
+        // (not problem_ here: a size it can't start at leaves that size to the plain scaling, init's probe says the rest)
+        failure_ = "code " + std::to_string(r) + " at " + std::to_string(renderW) + "x" + std::to_string(renderH) + " -> " + std::to_string(outW) + "x" +
+                   std::to_string(outH);
+        failedW_ = renderW, failedH_ = renderH, failedOutW_ = outW, failedOutH_ = outH;
+        SDL_Log("FSR 4 couldn't start (%s)", failure_.c_str());
         return false;
     }
+    failedW_ = failedH_ = failedOutW_ = failedOutH_ = 0;
     context_ = ctx;
     ctxRenderW_ = renderW, ctxRenderH_ = renderH, ctxOutW_ = outW, ctxOutH_ = outH;
     return true;
@@ -235,6 +241,7 @@ void Fsr4::shutdown() {
 bool Fsr4::evaluate(VkCommandBuffer cmd, const Fsr4Inputs& in) {
     if (!problem_.empty() || !fn_) return false;
     if (!context_ || ctxRenderW_ != in.renderW || ctxRenderH_ != in.renderH || ctxOutW_ != in.outW || ctxOutH_ != in.outH) {
+        if (failedAt(in.renderW, in.renderH, in.outW, in.outH)) return false; // (tried: not each frame)
         if (context_) {
             vkDeviceWaitIdle(device_);
             destroyContext();

@@ -41,6 +41,7 @@ from the game's art - keep them out of anything shared.
 """
 
 import argparse
+import filecmp
 import math
 import os
 import shutil
@@ -98,10 +99,13 @@ def bleed(rgb, alpha, steps=24):
         k = known.astype(np.float32)
         acc = np.zeros_like(rgb)
         cnt = np.zeros_like(k)
+        # (padded, not rolled: a pixel's neighbours are within the picture - opposite edges never mix)
+        h, w = k.shape
+        pc, pk = np.pad(rgb * k[..., None], ((1, 1), (1, 1), (0, 0))), np.pad(k, 1)
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
-                acc += np.roll(np.roll(rgb * k[..., None], dy, 0), dx, 1)
-                cnt += np.roll(np.roll(k, dy, 0), dx, 1)
+                acc += pc[1 + dy:1 + dy + h, 1 + dx:1 + dx + w]
+                cnt += pk[1 + dy:1 + dy + h, 1 + dx:1 + dx + w]
         grow = (~known) & (cnt > 0)
         rgb[grow] = acc[grow] / cnt[grow][:, None]
         known = known | grow
@@ -115,10 +119,18 @@ def resize(arr, w, h):
     return np.asarray(Image.fromarray(arr).resize((w, h), Image.LANCZOS))
 
 
+def in_folder(folder, name):
+    """the program `name` in `folder` (Windows: name.exe)"""
+    for n in (name, name + '.exe'):
+        if os.path.isfile(os.path.join(folder, n)):
+            return os.path.join(folder, n)
+    return os.path.join(folder, name)
+
+
 def find_waifu2x(arg):
     """(executable, CUnet models folder): the given executable or folder, else the one on PATH"""
     if arg:
-        exe = os.path.join(arg, 'waifu2x-ncnn-vulkan') if os.path.isdir(arg) else arg
+        exe = in_folder(arg, 'waifu2x-ncnn-vulkan') if os.path.isdir(arg) else arg
     else:
         exe = shutil.which('waifu2x-ncnn-vulkan')
     if not exe or not os.path.exists(exe):
@@ -161,6 +173,9 @@ def main():
     ap.add_argument('--force', action='store_true', help='redo existing outputs')
     ap.add_argument('--keep', help='also keep the network outputs (PNG) here, for inspection')
     args = ap.parse_args()
+    if args.max > 8192:  # (the game leaves out a picture with a side over 8192)
+        print(f'--max {args.max}: 8192 at most, the largest the game takes')
+        args.max = 8192
     args.source = args.source or os.path.join(args.game, 'textures', 'export')
     args.out = args.out or os.path.join(args.game, 'textures', 'hd')
     if not os.path.isdir(args.source):
@@ -196,11 +211,11 @@ def main():
     for (kind, how), c in sorted(counts.items(), key=str):
         print(f'  {c:4d} {kind:8s} -> ' + (f'waifu2x CUnet, noise {how[1]}' if how[0] == 'waifu2x' else f'Real-ESRGAN {how[1]}'))
     if not todo:
-        link_aliases(args)
+        link_aliases(args, set())
         return 0
 
     w2x_exe, w2x_models = find_waifu2x(args.waifu2x)
-    esr_exe = os.path.join(args.esrgan, 'realesrgan-ncnn-vulkan') if args.esrgan else None
+    esr_exe = in_folder(args.esrgan, 'realesrgan-ncnn-vulkan') if args.esrgan else None
     esr_models = os.path.join(args.esrgan, 'models') if args.esrgan else None
     if any(h[0] == 'waifu2x' for h in groups) and not (w2x_exe and w2x_models):
         print('waifu2x-ncnn-vulkan (with models-cunet) not found: install it or give --waifu2x')
@@ -213,23 +228,25 @@ def main():
     # Work files (network outputs are large) beside the outputs, on disk
     work = tempfile.mkdtemp(prefix='.work-', dir=args.out)
     done = 0
+    written = set()  # (the pictures upscaled in this run: their aliases refreshed)
     try:
         for how, batch_names in sorted(groups.items(), key=lambda g: str(g[0])):
             net = (w2x_exe, w2x_models, how[1]) if how[0] == 'waifu2x' else (esr_exe, esr_models, how[1])
             for start in range(0, len(batch_names), args.batch):
                 batch = batch_names[start:start + args.batch]
-                done += run_batch(args, how[0], net, work, batch)
+                done += run_batch(args, how[0], net, work, batch, written)
                 print(f'{how[0]} {how[1]}: {start + len(batch)}/{len(batch_names)}', flush=True)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     print(f'{done} written to {args.out}')
-    link_aliases(args)
+    link_aliases(args, written)
     return 0 if done == len(todo) else 1
 
 
-def link_aliases(args):
-    """<ios hash>.cralias (an export with --vita): that hash's upscale (.png or .crhd) is the Vita picture's"""
-    linked = missing = 0
+def link_aliases(args, written):
+    """<ios hash>.cralias (an export with --vita): that hash's upscale (.png or .crhd) is the Vita picture's
+    (`written`: the Vita pictures upscaled in this run)"""
+    linked = missing = kept = 0
     for n in sorted(os.listdir(args.source)):
         if not n.endswith('.cralias'):
             continue
@@ -240,20 +257,40 @@ def link_aliases(args):
             missing += 1
             continue
         target, dest = os.path.join(args.out, vita + ext), os.path.join(args.out, n[:-8] + ext)
+        stale = os.path.join(args.out, n[:-8] + '.crhd')
+
+        def drop_stale():  # (an older .crhd alias: the game reads it before the .png - gone once the .png is there)
+            if ext == '.png' and os.path.exists(stale):
+                os.remove(stale)
         if os.path.exists(dest):
-            if os.path.samefile(dest, target) or not args.force:
+            if os.path.samefile(dest, target) or filecmp.cmp(dest, target, shallow=False):
+                drop_stale()
                 continue
-            os.remove(dest)
+            # (another picture there: replaced when the Vita picture was redone in this run, or with --force -
+            # else it may be one saved there from an editor, kept)
+            if not (args.force or vita in written):
+                drop_stale()
+                kept += 1
+                continue
+        # (made beside it, then put in its place: the old one kept until the new one is whole - a copy cut
+        # short by a full disk never stands in for the picture)
+        tmp = dest + '.part'
+        if os.path.exists(tmp):
+            os.remove(tmp)
         try:
-            os.link(target, dest)
+            os.link(target, tmp)
         except OSError:
-            shutil.copyfile(target, dest)
+            shutil.copyfile(target, tmp)
+        os.replace(tmp, dest)
+        drop_stale()
         linked += 1
     if linked or missing:
         print(f'{linked} iOS pictures linked to their Vita upscales' + (f', {missing} without one yet' if missing else ''))
+    if kept:
+        print(f'{kept} iOS pictures kept that differ from their Vita upscales (--force replaces them)')
 
 
-def run_batch(args, engine, net, work, todo):
+def run_batch(args, engine, net, work, todo, written):
     src_dir, net_dir = os.path.join(work, 'in'), os.path.join(work, 'out')
     for d in (src_dir, net_dir):
         shutil.rmtree(d, ignore_errors=True)
@@ -299,8 +336,12 @@ def run_batch(args, engine, net, work, todo):
             out[..., 3] = resize(np.ascontiguousarray(px[..., 3]), ow, oh)
         if args.exports[n] == '.png':
             write_png(os.path.join(args.out, n + '.png'), out)  # (upright, as its export)
+            old = os.path.join(args.out, n + '.crhd')
+            if os.path.exists(old):  # (an older upscale of it: the game reads a .crhd before the .png)
+                os.remove(old)
         else:
             write_hd(os.path.join(args.out, n + '.crhd'), out, w, h, alpha_only)
+        written.add(n)
         done += 1
     return done
 

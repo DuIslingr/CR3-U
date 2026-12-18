@@ -189,7 +189,9 @@ bool FieldScript::enter(const std::string& map, const std::vector<Gimmick>& gimm
     area_ = std::atoi(map.substr(3, 2).c_str()) - 1;
     state_.dungeon = dungeon_, state_.area = area_; // (GetDungeonNum / GetAreaNum: a vista's too)
     const std::string script = map[0] == 't' ? "t01" : "d" + map.substr(1, 2);
-    if (!vm_ || script != script_) {
+    // (a script still waiting - an area left mid-event - made again: its call would else go on in
+    // the new area at the next tick, its wait cut short by the events' reset)
+    if (!vm_ || script != script_ || vm_->waiting()) {
         vm_ = std::make_unique<ScriptVM>();
         bind();
         std::vector<uint8_t> bytecode;

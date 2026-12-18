@@ -21,8 +21,9 @@ double slot0Ascii(const Database& db) {
 }
 
 // a fan translation's slot 0 (the release's own copies, or an overlay's): Spanish where its text
-// has Spanish's letters - ñ, á é í ó ú ü, ¿ ¡ (UTF-8) - at all often, else English
-Language fanTextLanguage(const Database& db, int overlay) {
+// has Spanish's letters - ñ, á é í ó ú ü, ¿ ¡ (UTF-8) - at all often, else English. `text`: it
+// has any message text at all (an overlay of pictures or fixes alone has none to tell by)
+Language fanTextLanguage(const Database& db, int overlay, bool* text = nullptr) {
     static const char* const kSpanish[] = {"\xc3\xb1", "\xc3\xa1", "\xc3\xa9", "\xc3\xad", "\xc3\xb3", "\xc3\xba", "\xc3\xbc", "\xc2\xbf", "\xc2\xa1"};
     size_t letters = 0, spanish = 0, files = 0;
     for (const Database::Entry& e : overlay >= 0 ? db.overlayEntries(size_t(overlay)) : db.entries()) {
@@ -39,6 +40,7 @@ Language fanTextLanguage(const Database& db, int overlay) {
         }
         if (++files >= 40 && letters > 20000) break; // (enough to tell)
     }
+    if (text) *text = letters > 0;
     return letters && double(spanish) / double(letters) > 0.001 ? Language::FanSpanish : Language::FanEnglish;
 }
 const char* fanLabel(Language l) { return l == Language::FanSpanish ? "Spanish (fan translation)" : "English (fan translation)"; }
@@ -66,9 +68,12 @@ std::vector<LanguageChoice> releaseLanguages(const Database& db) {
         out.push_back({Language::English, "English", 1, -1});
     }
     // each fan translation over it whose language it hasn't yet (two of one: the first). Over a
-    // copy patched in place (its slot 0 not Japanese) the overlays' text would only stand for its own
+    // copy patched in place (its slot 0 not Japanese) the overlays' text would only stand for its own.
+    // An overlay with no message text is no translation (not "English" by default): not offered
     for (size_t i = 0; i < db.overlayCount() && !fanLanguage(out.front().id); ++i) {
-        const Language l = fanTextLanguage(db, int(i));
+        bool text = false;
+        const Language l = fanTextLanguage(db, int(i), &text);
+        if (!text) continue;
         bool have = false;
         for (const LanguageChoice& c : out) have = have || c.id == l;
         if (!have) out.push_back({l, fanLabel(l), 0, int(i)});
@@ -81,10 +86,14 @@ LanguageChoice applyLanguage(Database& db, Language want) {
     LanguageChoice pick = all.front();
     for (const LanguageChoice& c : all)
         if (c.id == want) pick = c;
-    // (a translation asked for where only another is - the release's English, a fan translation: that one)
+    // (a translation asked for where only another is - the release's English, a fan translation: the
+    // first of those, the list's order - not the last, which put Spanish before a fan English)
     if (pick.id != want && want != Language::Japanese)
         for (const LanguageChoice& c : all)
-            if (c.id == Language::English || fanLanguage(c.id)) pick = c;
+            if (c.id == Language::English || fanLanguage(c.id)) {
+                pick = c;
+                break;
+            }
     db.setActiveOverlay(pick.overlay);
     return pick;
 }

@@ -28,6 +28,39 @@ the profile folder is still read while there is no `textures/hd/`. The `tools/hd
 same in all four ports. Personal use: the outputs are made from the game's art - keep them out of
 anything shared.
 
+### Vita3K texture packs
+
+A texture pack made for the Vita release in Vita3K (`PCSG00500`: a folder of `.dds` files named by
+Vita3K's own hashes) becomes HD textures with `tools/vita3k_pack.py`. Vita3K's names don't carry
+over, so it matches the pictures by what they show:
+
+1. Export the Vita copy's pictures - the same copy, fan translation and all, the pack was made with:
+   `cr3view --data <the Vita copy> --export-textures <export folder>`.
+2. `python3 tools/vita3k_pack.py <the pack's folder> <export folder> [<out>]`. The game reads
+   `<game folder>/textures/hd/`: the default out, `hd/` beside the export folder, is that for the
+   game folder's `textures/export/`; for an export folder elsewhere give `<game folder>/textures/hd`
+   as `<out>` (or point `CR3_HD_TEXTURES` at the out folder). It needs Python 3 with NumPy and
+   Pillow; four processes, under 3 GB in all, a few minutes for a pack of 4,000 files.
+
+Each export is compared with the pack's pictures of its shape, boxed down to its size: the RMS
+error over premultiplied RGB and alpha, both row orders tried (the pack's is found from the matches -
+Chaos Rings III's is top row first). Look-alikes - a portrait's expressions, a title in two
+languages - are told apart where they differ from each other; near-empty and flat pictures, and
+any export that two different pictures fit about equally, are left out rather than guessed. The
+pack's premultiplied files are divided back out, the Vita's masks (alpha-only) come out in alpha,
+and every output keeps its original's shape. `<out>/vita3k_pack.csv` lists every export and pack
+file with its match and score, `vita3k_pack.json` the totals; `--reuse` decides again with other
+limits (`--threshold`, `--relative`; `--help`), comparing again only the pack files whose look-alike
+verdicts those limits change. A later run removes the pictures an earlier one wrote (listed in
+`vita3k_pack_written.json`) that its own decision no longer writes, unless they were changed since,
+and leaves every other picture in `<out>` alone: for output from a version without that list, start
+from an empty `<out>`; a second pack into the same folder needs its own `--log`.
+
+What a pack can't cover: the text strips Vita3K dumps (16:1 and wider - the port draws its own text)
+and pictures of the other language match nothing, and an export the pack has no picture for stays
+the original. One pack, measured: 4,782 exports, 3,986 pack files; 3,106 exports matched, none
+ambiguous; 856 pack files matched nothing (689 of them strips, 145 16 x 16).
+
 ## HD models
 
 Models you make or improve yourself, drawn in place of the game's - more detailed, smoother,

@@ -1,6 +1,8 @@
 #include "assets/addons.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -29,8 +31,9 @@ std::string lower(std::string s) {
 
 bool number(const std::string& s, int& out) {
     char* end = nullptr;
+    errno = 0;
     const long v = std::strtol(s.c_str(), &end, 10);
-    if (s.empty() || *end) return false;
+    if (s.empty() || *end || errno == ERANGE || v < INT_MIN || v > INT_MAX) return false; // (past an int: not one, wherever long is wider)
     out = int(v);
     return true;
 }
@@ -160,10 +163,11 @@ void Cr3Addons::load(Database& release, const std::string& folder) {
             const std::string hd = lower(m["hd_models"]);
             a.hdAny = hd == "yes" || hd == "true" || hd == "1" || hd == "any";
             if (!a.hdAny && !hd.empty() && hd != "no" && hd != "false" && hd != "0") {
-                std::istringstream words(hd);
+                std::string list = hd;
+                std::replace(list.begin(), list.end(), ',', ' '); // (j001b01,j001b02 as j001b01, j001b02)
+                std::istringstream words(list);
                 for (std::string w; words >> w;) {
                     if (const size_t dot = w.rfind('.'); dot != std::string::npos) w.resize(dot); // (j001b01.glb: j001b01)
-                    if (!w.empty() && w.back() == ',') w.pop_back();
                     if (!w.empty()) a.hdFits.push_back(w);
                 }
             }
@@ -171,6 +175,8 @@ void Cr3Addons::load(Database& release, const std::string& folder) {
         const int id = 9000 + a.id;
         a.item = group * 100000 + id;
         char name[32];
+        // (its rows: queued with the others only once it is taken - one left out below leaves none)
+        std::vector<std::pair<std::string, NewRow>> mine;
         if (a.weapon) {
             MbeFile::Row am;
             if (!t.model.find("AttachmentModel", like.i(12), "ipp", am) || am.s(1).empty()) {
@@ -180,20 +186,20 @@ void Cr3Addons::load(Database& release, const std::string& folder) {
             a.base = am.s(1), a.variant = am.s(2);
             std::snprintf(name, sizeof name, "wa%03d", a.id);
             a.figure = name;
-            rows["data\\item_para.mbe"].push_back({"Weapon", a.like % 100000, id, "iiiiiiiiiiiii", {{1, a.item}, {11, 1 << a.character}, {12, id}}, {}});
-            rows["data\\model.mbe"].push_back({"AttachmentModel", like.i(12), id, "ipp", {}, {{1, a.figure}}});
+            mine.push_back({"data\\item_para.mbe", {"Weapon", a.like % 100000, id, "iiiiiiiiiiiii", {{1, a.item}, {11, 1 << a.character}, {12, id}}, {}}});
+            mine.push_back({"data\\model.mbe", {"AttachmentModel", like.i(12), id, "ipp", {}, {{1, a.figure}}}});
         } else {
             a.base = t.body(a.wearer, a.like % 100000);
             a.variant = "a";
             std::snprintf(name, sizeof name, "%sb%d", a.wearer.c_str(), 100 + a.id);
             a.figure = name;
-            rows["data\\item_para.mbe"].push_back({"Armor", a.like % 100000, id, "iiiiiiiiiiiii", {{1, a.item}, {11, 1 << a.character}, {12, 100 + a.id}}, {}});
+            mine.push_back({"data\\item_para.mbe", {"Armor", a.like % 100000, id, "iiiiiiiiiiiii", {{1, a.item}, {11, 1 << a.character}, {12, 100 + a.id}}, {}}});
         }
         if (!release.contains(a.base + ".geom")) {
             bad(a.base + ".geom isn't in the release");
             continue;
         }
-        rows["data\\item_name.mbe"].push_back({a.weapon ? "WeaponName" : "ArmorName", a.like % 100000, id, "ipp", {}, {{1, a.nameJa}, {2, a.name}}});
+        mine.push_back({"data\\item_name.mbe", {a.weapon ? "WeaponName" : "ArmorName", a.like % 100000, id, "ipp", {}, {{1, a.nameJa}, {2, a.name}}}});
         // its figure: the base's files under its name (a body's motions come by motionBase; a
         // weapon's own animation is <base>.anim)
         bool aliased = true;
@@ -208,6 +214,7 @@ void Cr3Addons::load(Database& release, const std::string& folder) {
             bad(a.figure + ": already in the release");
             continue;
         }
+        for (auto& [file, row] : mine) rows[file].push_back(std::move(row));
         list_.push_back(a);
     }
     for (auto& [file, add] : rows) {
@@ -221,9 +228,12 @@ void Cr3Addons::load(Database& release, const std::string& folder) {
                 const MbeFile::Table* tb = f.table(r.table);
                 if (tb && !tb->rows.empty() && !f.find(r.table, like, r.layout, probe) && f.row(*tb, 0, r.layout, probe)) like = probe.i(0); // (a name the like item lacks: any row's)
                 std::string why;
+                // (a row that can't be added: that one left out, said - the others' still added, over
+                // the table as it was before it)
+                const std::vector<uint8_t> before = f.bytes();
                 if (!f.appendRow(r.table, like, r.id, r.layout, r.ints, r.strings, &why)) {
                     std::fprintf(stderr, "add-ons: %s: %s\n", file.c_str(), why.c_str());
-                    return true; // (the file as it was)
+                    if (!f.parse(before, nullptr)) return true; // (the file as it was)
                 }
             }
             bytes = f.bytes();

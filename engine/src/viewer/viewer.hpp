@@ -326,7 +326,9 @@ struct Viewer {
     // one settings.ini line into `settings` (loadSettings' for each of the file's; --set's); --set's keys and values
     // (for one run: saveSettings writes the file's line back while the setting is still at it), the file's own lines by key
     void settingLine(const char* line);
-    std::map<std::string, std::string> settingsOverride, settingsFileLines; // (settings.ini's text as saveSettings writes it - the self-test reads it)
+    // (settingsOverride: a key the player then changes in the Options is dropped from it at the next save - theirs from then on)
+    mutable std::map<std::string, std::string> settingsOverride;
+    std::map<std::string, std::string> settingsFileLines; // (settings.ini's text as saveSettings writes it - the self-test reads it)
     void applySettings();
     void toggleFullscreen(); // (F11 / Alt+Enter: windowed <-> the fullscreen last chosen, for this session; a desktop's)
     // The HD replacement for a picture; one that doesn't fit it is left out, said once
@@ -878,7 +880,13 @@ struct Viewer {
     int systemOptions[6] = {-1, -1, -1, -1, -1, -1}; // (+ fieldTouchMode: the Controls' hands - DBLoadPlayer::ReadSaveData_Option)
     void readSystem();
     void applySystem(bool importFlags = true);
-    void writeSystem();
+    bool writeSystem(); // (false: not written - tried again on its own, below)
+    bool writeSystemText(const std::string& text); // (writeSystem's text written - its retry's too)
+    // system.txt not written: tried again every 5 s by itself (advance), so a save whose slot was
+    // written isn't rewritten for it - the text it made then (systemUnwritten), through the title to the next session too
+    bool systemPending = false;
+    float systemRetryAt = 0;
+    std::string systemUnwritten;
     void resetForNewSession();
     void newGame();
     bool startBattle(int id, const int party[2]);
@@ -2786,6 +2794,11 @@ struct Viewer {
     // Japanese, 1 English, 2 French, 3 German, 4 Spanish, 5 / 6 simplified / traditional Chinese,
     // 7 Korean) and the quality (+0x11, SetOffScreenMode: 0 High, 1 Middle, 2 Low - labels 143..145)
     int optionLanguage = 1, optionQuality = 0;
+    // (--language: the run's language - a save's or system.txt's options don't change it, languageFromSlot, and what they
+    // held, languageSaved, is what they are written with; the Options' own Language still changes it, the player's from then on)
+    bool languageForRun = false;
+    int languageSaved = -1;
+    int languageToSave() const { return languageForRun && languageSaved >= 0 ? languageSaved : optionLanguage; }
     // The languages to pick from (cr3::releaseLanguages: the release's own, then each fan
     // translation over it - English's, Spanish's) and the one in use. The Vita's had no language
     // option: CR3-U's steps through these, the options' slots (two in the iPhone's and Android's
@@ -3725,6 +3738,8 @@ struct Viewer {
     bool cr3CanWear(int ch, int full);
     void campEquipRows();
     void openCampEquip();
+    int campEquipHolder(int full);
+    bool campEquipOpen(int full);
     void campEquipWear(int full);
     bool cr3EquipStats(int ch, int slot, int full, cr3::Cr3Fighter& f);
     std::string cr3GeneNameOf(int ch);
@@ -4492,6 +4507,7 @@ struct Viewer {
     // ProvisionalDraw 0xb62ac4 - while the request is 0x80 / 0x84 and for 2 s after: offline the request is over at once)
     float vsAutoSaveAt = -1e9f;
     void vsAutoSave(const char* from);
+    bool vsSaveAllowed() const;
     bool vsBattleHookPending = false; // (VS_BattleIn running: its battles once it's over)
     void vsEnter();               // (VSMain: evt000, then the vista it reserved or the menu)
     void openVsMenu();

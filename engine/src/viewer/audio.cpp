@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -165,7 +166,7 @@ void AudioPlayer::playBgm(const std::string& name, int fadeFrames, bool loop) {
 }
 
 void AudioPlayer::startMusic(std::unique_ptr<MusicStream> o, int fadeFrames) {
-    bgmPlaying_ = true, bgmPos_ = 0;
+    bgmPlaying_ = true, bgmEnded_ = false, bgmPos_ = 0;
     bgmFade_ = fadeFrames > 0 ? 0.0f : 1.0f;
     const float rate = cr3_ ? kCr3Updates : kUpdates;
     bgmFadeStep_ = fadeFrames > 0 ? rate / float(fadeFrames) : 0.0f;
@@ -181,7 +182,7 @@ void AudioPlayer::startMusic(std::unique_ptr<MusicStream> o, int fadeFrames) {
 }
 
 void AudioPlayer::feedBgm() {
-    if (!music_ || !bgm_ || !bgmPlaying_) return;
+    if (!music_ || !bgm_ || !bgmPlaying_ || bgmEnded_) return;
     MusicStream& m = *music_;
     const int ch = m.channels(), rate = m.rate();
     const int want = int(kBgmAhead * float(rate)) * ch * 2;
@@ -190,10 +191,10 @@ void AudioPlayer::feedBgm() {
         int n = 4096;
         if (m.loopStart >= 0 && m.loopEnd >= 0) n = int(std::clamp<int64_t>(m.loopEnd + 1 - bgmPos_, 0, 4096)); // (up to the loop's end)
         int got = n > 0 ? m.read(buf.data(), n) : 0;
-        if (got <= 0) { // (its end, or its loop's: back to the repeat frame, else over)
+        if (got <= 0) { // (its end, or its loop's: back to the repeat frame, else over - once what is queued is heard, update())
             if (m.loopStart < 0 || !m.seek(uint32_t(m.loopStart))) {
                 SDL_FlushAudioStream(bgm_);
-                bgmPlaying_ = false;
+                bgmEnded_ = true;
                 return;
             }
             bgmPos_ = m.loopStart;
@@ -218,7 +219,7 @@ void AudioPlayer::stopBgm(int fadeFrames) {
 void AudioPlayer::releaseBgm() {
     if (bgm_) SDL_DestroyAudioStream(bgm_), bgm_ = nullptr;
     music_.reset();
-    bgmPlaying_ = false, track_ = 0;
+    bgmPlaying_ = bgmEnded_ = false, track_ = 0;
 }
 
 int AudioPlayer::bgmState() const { return bgmPlaying_ ? 2 : -2; }
@@ -395,6 +396,18 @@ void AudioPlayer::update(float dt) {
         }
     }
     feedBgm();
+    // (a track played once: over when its last frames are heard, not when the last are read - its state, GetPlayBgmNo
+    // and a script waiting on them see it end as heard)
+    if (bgmPlaying_ && bgmEnded_ && bgm_ && SDL_GetAudioStreamQueued(bgm_) == 0 && SDL_GetAudioStreamAvailable(bgm_) == 0) bgmPlaying_ = false;
+    if (bgmPlaying_ && music_ && !bgm_) { // (silent - no device -: on by its length all the same, looping back or over as heard)
+        const MusicStream& m = *music_;
+        const int64_t length = int64_t(m.frames()), end = m.loopStart >= 0 && m.loopEnd >= 0 ? std::min<int64_t>(m.loopEnd + 1, length) : length;
+        bgmPos_ += std::llround(double(dt) * double(m.rate()));
+        if (bgmPos_ >= end) {
+            if (m.loopStart >= 0 && m.loopStart < end) bgmPos_ = m.loopStart + (bgmPos_ - end) % (end - m.loopStart);
+            else bgmPlaying_ = false;
+        }
+    }
     for (Voice& v : slots_) {
         if (!v.active) continue;
         if (v.fadeStep != 0) {

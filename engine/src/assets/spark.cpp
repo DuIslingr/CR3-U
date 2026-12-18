@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <map>
 
@@ -167,9 +168,10 @@ bool parseSpark(const std::vector<uint8_t>& d, SparkAsset& out, std::string* err
             size_t next = a + 8;
             if (!vita && table + n * 8 > end) return fail("short animation table");
             SparkAnim anim;
+            size_t keyBytes = 0; // (every curve's keys together: no more than the chunk holds - curves sharing their keys by the table's offsets refused)
             for (size_t k = 0; k < n; ++k) {
                 const size_t c = vita ? next : table + n * 8 + u32(table + k * 8);
-                if (c + curveHeader > end) break;
+                if (c + curveHeader > end) return fail("short animation curve"); // (a curve cut short: refused, not kept in part)
                 SparkCurve cv;
                 cv.channel = uint16_t(i16(c)), cv.pre = d[c + 2], cv.post = d[c + 3];
                 if (vita) {
@@ -179,7 +181,9 @@ bool parseSpark(const std::vector<uint8_t>& d, SparkAsset& out, std::string* err
                 }
                 const size_t count = uint16_t(i16(c + 4)), keys = c + curveHeader;
                 next = keys + count * 0x18;
-                for (size_t j = 0; j < count && keys + (j + 1) * 0x18 <= end; ++j) {
+                keyBytes += count * 0x18;
+                if (next > end || keyBytes > size) return fail("short animation curve");
+                for (size_t j = 0; j < count; ++j) {
                     const size_t q = keys + j * 0x18;
                     cv.keys.push_back({i16(q), int(int8_t(d[q + 2])), f32(q + 4), f32(q + 0xc), f32(q + 0x14)});
                 }
@@ -197,15 +201,48 @@ bool parseSpark(const std::vector<uint8_t>& d, SparkAsset& out, std::string* err
         const auto it = textures.find(uint32_t(std::stoul(m.texture)));
         m.texture = it != textures.end() ? it->second : std::string();
     }
+    // (the nodes by their id, once: every node of an id, in the file's order, as the scan of them all gave)
+    std::map<uint32_t, std::vector<int>> byId;
+    for (size_t j = 0; j < out.nodes.size(); ++j) byId[out.nodes[j].id].push_back(int(j));
     auto byListed = [&](uint32_t from, uint32_t count, std::vector<int>& to) {
         if (from == 0xffffffffu) return;
-        for (uint32_t k = 0; k < count && from + k < list.size(); ++k)
-            for (size_t j = 0; j < out.nodes.size(); ++j)
-                if (out.nodes[j].id == list[from + k]) to.push_back(int(j));
+        for (uint32_t k = 0; k < count && size_t(from) + k < list.size(); ++k)
+            if (const auto it = byId.find(list[size_t(from) + k]); it != byId.end()) to.insert(to.end(), it->second.begin(), it->second.end());
     };
     for (size_t j = 0; j < out.nodes.size(); ++j) {
         byListed(raw[j].children, raw[j].childCount, out.nodes[j].children);
         byListed(raw[j].emits, raw[j].emitCount, out.nodes[j].emits);
+    }
+    // (a node its own child or particle, however far down, would make itself without end - make()
+    // and stepInst() recurse through both -: refused. No effect of the game's has one. Nor more
+    // nodes made at the start than an effect could need: a few shared children deep enough double
+    // at each level)
+    {
+        std::vector<int> state(out.nodes.size(), 0); // (0 not seen, 1 on the path, 2 done)
+        std::vector<uint64_t> made(out.nodes.size(), 1);
+        std::vector<std::pair<int, size_t>> path;
+        for (size_t s0 = 0; s0 < out.nodes.size(); ++s0) {
+            if (state[s0]) continue;
+            path.push_back({int(s0), 0});
+            state[s0] = 1;
+            while (!path.empty()) {
+                auto& [u, next] = path.back();
+                const SparkNode& nu = out.nodes[size_t(u)];
+                const size_t edges = nu.children.size() + nu.emits.size();
+                if (next < edges) {
+                    const int v = next < nu.children.size() ? nu.children[next] : nu.emits[next - nu.children.size()];
+                    ++next;
+                    if (state[size_t(v)] == 1) return fail("node graph has a cycle");
+                    if (state[size_t(v)] == 0) state[size_t(v)] = 1, path.push_back({v, 0});
+                    continue;
+                }
+                for (const int c : nu.children) made[size_t(u)] = std::min<uint64_t>(made[size_t(u)] + made[size_t(c)], uint64_t(1) << 32);
+                state[size_t(u)] = 2;
+                path.pop_back();
+            }
+        }
+        for (size_t j = 0; j < out.nodes.size(); ++j)
+            if (made[j] > 65536) return fail("too many nodes made at the start");
     }
     for (size_t j = 0; j < out.nodes.size() && out.root < 0; ++j)
         if (out.nodes[j].type == 0) out.root = int(j);
@@ -366,13 +403,18 @@ void SparkEffect::stepInst(Inst& in, float dt) {
         in.growth[a] += std::max(grow[a], 0.0f) * dt; // (SparkUtils::LowerBounds(.., 0))
     }
     const bool ending = in.life >= 0 && in.age >= in.life; // (+0x34 bit 2: no more particles)
-    if (n.type == 2 && !ending) {
-        // the frames this step began (an emitter's work runs once a frame: SparkEmitter::Update)
+    if (n.type == 2) {
+        // the frames this step began (an emitter's work runs once a frame: SparkEmitter::Update) -
+        // those before its life's end still its, when one step crosses it (the last one's age at
+        // the end, `ending`; one before it, its own start's)
         const int now = int(std::floor(in.age * asset_->fps + 1e-4f));
         for (int fr = in.age - dt <= 0 ? 0 : before + 1; fr <= now; ++fr) {
+            if (fr == now ? ending : in.life >= 0 && float(fr) / asset_->fps >= in.life) break;
             if (asset_->centeredRandom && n.mode == 2) {
-                // Vita's ControlParticles uses the one-based frame to compute a cumulative count.
-                const int target = std::max(n.countMin * (fr + 1) / in.interval, 1);
+                // Vita's ControlParticles uses the one-based frame to compute a cumulative count
+                // (in 64 bits: a large count times the frame past an int; the total kept to one)
+                const int64_t total = int64_t(n.countMin) * (int64_t(fr) + 1) / std::max(in.interval, 1);
+                const int target = int(std::clamp<int64_t>(total, 1, INT32_MAX));
                 if (target > in.emitted) emit(in, target - in.emitted), in.emitted = target;
             } else if (n.mode == 2) {
                 if (fr >= in.lastFrame) {
@@ -401,6 +443,9 @@ void SparkEffect::step(float dt) {
     if (dt <= 0) return;
     age_ += dt;
     for (Inst& r : roots_) stepInst(r, dt);
+    // (a root past its life - its particles and children gone, where it waits for them - goes as a
+    // parent's nodes do: no longer stepped, counted or drawn)
+    roots_.erase(std::remove_if(roots_.begin(), roots_.end(), [this](const Inst& r) { return done(r); }), roots_.end());
 }
 
 // a node's frame for its curves (SparkNode::Update +0x478: its age's frames, scaled to its life's
@@ -527,9 +572,10 @@ void SparkEffect::collect(const Inst& in, const Mat34& root, const Mat34& parent
         }
         out.push_back(q);
     }
+    // (`placed` is in this node's root's space - its anchor's, when it has one: its own nodes' too)
     for (const std::vector<Inst>& group : in.spawned)
-        for (const Inst& p : group) collect(p, root, placed, camera, out);
-    for (const Inst& c : in.children) collect(c, root, placed, camera, out);
+        for (const Inst& p : group) collect(p, *nodeRoot, placed, camera, out);
+    for (const Inst& c : in.children) collect(c, *nodeRoot, placed, camera, out);
 }
 
 void SparkEffect::quads(const Mat34& root, const Mat34& camera, std::vector<Quad>& out) const {

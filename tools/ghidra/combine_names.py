@@ -15,7 +15,8 @@ out_path = sys.argv[1]
 tables = []
 for arg in sys.argv[2:]:
     label, _, path = arg.partition('=')
-    tables.append((label, {r['entry_220']: r for r in csv.DictReader(open(path, encoding='utf-8'), delimiter='\t')}))
+    rows = csv.DictReader(open(path, encoding='utf-8'), delimiter='\t', quoting=csv.QUOTE_NONE)  # (names as written)
+    tables.append((label, {r['entry_220']: r for r in rows}))
 
 entries = sorted({e for _, t in tables for e in t}, key=lambda e: int(e, 16))
 counts = {'agreed': 0, 'single': 0, 'disputed': 0}

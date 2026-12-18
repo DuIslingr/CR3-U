@@ -37,7 +37,8 @@ struct LanguageChoice {
 std::vector<LanguageChoice> releaseLanguages(const Database& db);
 // the release's own text is the fan translation (patched in place: slot 0 English)
 bool fanPatchedInPlace(const Database& db);
-// `want` if the release has it, else its first; its overlay on (or none). The slot it reads
+// `want` if the release has it; else, a translation wanted, the first English or fan translation it
+// has; else its first. Its overlay on (or none). The slot it reads
 LanguageChoice applyLanguage(Database& db, Language want);
 
 const char* languageKey(Language l); // "ja", "en", "fan-en", "fan-es" (settings, --language)

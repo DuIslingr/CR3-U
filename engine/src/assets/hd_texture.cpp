@@ -1,5 +1,6 @@
 #include "assets/hd_texture.hpp"
 
+#include "platform/atomic_file.hpp"
 #include "stb/stb_image.h"
 #include "stb/stb_image_write.h"
 
@@ -8,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 #ifdef CR3_HAVE_ZLIB
 #include <zlib.h>
@@ -35,14 +37,10 @@ bool readAll(const std::string& path, std::vector<uint8_t>& out) {
     return ok;
 }
 
-// a whole file, through <path>.part
+// a whole file: staged under a name of its own beside it (two exports at once don't share one), put
+// over the old one only once written and closed - the old one kept where that fails
 bool writeFile(const std::string& path, const std::vector<uint8_t>& out) {
-    std::FILE* f = std::fopen((path + ".part").c_str(), "wb");
-    if (!f) return false;
-    const bool ok = std::fwrite(out.data(), 1, out.size(), f) == out.size();
-    if (std::fclose(f) != 0 || !ok) return std::remove((path + ".part").c_str()), false;
-    std::remove(path.c_str()); // (Windows' rename won't replace)
-    return std::rename((path + ".part").c_str(), path.c_str()) == 0;
+    return crstorage::replaceFile(path, std::string(out.begin(), out.end()));
 }
 
 } // namespace
@@ -169,37 +167,44 @@ bool loadHdImage(const std::string& dir, const Image& original, Image& out, std:
     if (dir.empty() || original.width <= 0) return false;
     const std::string name = hashName(imageHash(original));
     std::vector<uint8_t> file;
+    std::string crhdWhy; // (a .crhd left out: the .png of the name tried after it, this said if there is none)
 #ifdef CR3_HAVE_ZLIB
     if (readAll(dir + name + ".crhd", file)) {
-        const size_t size = file.size();
-        const uint8_t* p = file.data();
-        if (size <= 26 || std::memcmp(p, "CRHD1", 6) != 0) return leftOut(why, name + ".crhd", "not a .crhd");
-        const uint32_t w = get32(p + 6), h = get32(p + 10);
-        if (get32(p + 14) != uint32_t(original.width) || get32(p + 18) != uint32_t(original.height))
-            return leftOut(why, name + ".crhd", "made for a picture of another size");
-        if (!hdShapeFits(int(std::min(w, 65536u)), int(std::min(h, 65536u)), original.width, original.height))
-            return leftOut(why, name + ".crhd", sizesText(int(std::min(w, 65536u)), int(std::min(h, 65536u)), original.width, original.height));
-        out = Image();
-        out.width = int(w);
-        out.height = int(h);
-        out.alphaOnly = (get32(p + 22) & 1) != 0;
-        out.bottomUp = original.bottomUp;
-        out.format = original.format + " (HD)";
-        out.rgba.resize(size_t(w) * h * 4);
-        uLongf len = uLongf(out.rgba.size());
-        if (uncompress(out.rgba.data(), &len, p + 26, uLong(size - 26)) != Z_OK || len != out.rgba.size())
-            return leftOut(why, name + ".crhd", "its pixels don't unpack");
-        return true;
+        const auto crhd = [&]() -> bool {
+            const size_t size = file.size();
+            const uint8_t* p = file.data();
+            if (size <= 26 || std::memcmp(p, "CRHD1", 6) != 0) return leftOut(&crhdWhy, name + ".crhd", "not a .crhd");
+            const uint32_t w = get32(p + 6), h = get32(p + 10);
+            if (get32(p + 14) != uint32_t(original.width) || get32(p + 18) != uint32_t(original.height))
+                return leftOut(&crhdWhy, name + ".crhd", "made for a picture of another size");
+            if (!hdShapeFits(int(std::min(w, 65536u)), int(std::min(h, 65536u)), original.width, original.height))
+                return leftOut(&crhdWhy, name + ".crhd", sizesText(int(std::min(w, 65536u)), int(std::min(h, 65536u)), original.width, original.height));
+            out = Image();
+            out.width = int(w);
+            out.height = int(h);
+            out.alphaOnly = (get32(p + 22) & 1) != 0;
+            out.bottomUp = original.bottomUp;
+            out.format = original.format + " (HD)";
+            out.rgba.resize(size_t(w) * h * 4);
+            uLongf len = uLongf(out.rgba.size());
+            if (uncompress(out.rgba.data(), &len, p + 26, uLong(size - 26)) != Z_OK || len != out.rgba.size())
+                return out = Image(), leftOut(&crhdWhy, name + ".crhd", "its pixels don't unpack");
+            return true;
+        };
+        if (crhd()) return true;
     }
 #endif
     if (readAll(dir + name + ".png", file)) { // (any upscale or edit: upright, the original's shape)
         int w = 0, h = 0, channels = 0;
-        stbi_uc* px = stbi_load_from_memory(file.data(), int(std::min(file.size(), size_t(1) << 30)), &w, &h, &channels, 4);
-        if (!px) return leftOut(why, name + ".png", "not a PNG this reads");
-        if (!hdShapeFits(w, h, original.width, original.height)) {
-            stbi_image_free(px);
+        const int bytes = int(std::min(file.size(), size_t(1) << 30));
+        // (its size from its header first: one that doesn't fit is never unpacked - an 8192 x 8192 the most)
+        if (stbi_info_from_memory(file.data(), bytes, &w, &h, &channels) && !hdShapeFits(w, h, original.width, original.height))
             return leftOut(why, name + ".png", sizesText(w, h, original.width, original.height));
-        }
+        stbi_uc* px = stbi_load_from_memory(file.data(), bytes, &w, &h, &channels, 4);
+        if (!px) return leftOut(why, name + ".png", "not a PNG this reads");
+        const std::unique_ptr<stbi_uc, void (*)(void*)> owned(px, stbi_image_free); // (freed on every way out - a copy that throws too)
+        if (!hdShapeFits(w, h, original.width, original.height))
+            return leftOut(why, name + ".png", sizesText(w, h, original.width, original.height));
         out = Image();
         out.width = w;
         out.height = h;
@@ -207,10 +212,10 @@ bool loadHdImage(const std::string& dir, const Image& original, Image& out, std:
         out.bottomUp = original.bottomUp;
         out.format = original.format + " (HD)";
         out.rgba.assign(px, px + size_t(w) * size_t(h) * 4);
-        stbi_image_free(px);
         if (out.bottomUp) flipRows(out.rgba, w, h); // (the PNG the top first, the Image in its own order)
         return true;
     }
+    if (why && !crhdWhy.empty()) *why = crhdWhy;
     return false;
 }
 

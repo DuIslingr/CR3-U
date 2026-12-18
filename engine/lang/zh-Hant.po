@@ -118,6 +118,19 @@ msgid "Quit"
 msgstr "結束"
 
 #: src/viewer/main.cpp
+msgid ""
+"An import of Vita saves was cut short and could only be partly finished: some saves are the imported ones, the others are still the ones from before. The game tries to finish it at the next start."
+msgstr "Vita存檔的匯入被中斷，只完成了一部分：部分存檔已是匯入的存檔，其餘仍是原有存檔。遊戲將在下次啟動時嘗試完成匯入。"
+
+#: src/viewer/main.cpp
+msgid ""
+"The saves from before the import are in\n"
+"{0}"
+msgstr ""
+"匯入前的存檔位於：\n"
+"{0}"
+
+#: src/viewer/main.cpp
 msgid "First start - unpacking"
 msgstr "首次啟動 - 正在解壓縮"
 
@@ -295,6 +308,11 @@ msgstr "建置時未包含zlib"
 #: src/viewer/setup.cpp
 msgid "this build can't decrypt the Vita's programs"
 msgstr "此版本無法解密Vita的程式"
+
+#: src/viewer/setup.cpp
+msgid ""
+"Another Chaos Rings port is setting up the Vita trilogy in this folder. Let it finish, then try again."
+msgstr "另一個 Chaos Rings 移植版正在此資料夾中安裝 Vita 三部曲。請等待其完成後再試。"
 
 #: src/viewer/setup.cpp
 msgid "it needs about {0} GB free in {1}, and there is {2} GB"

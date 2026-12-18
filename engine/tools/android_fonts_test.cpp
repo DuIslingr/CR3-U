@@ -285,6 +285,19 @@ int main() {
               "real: nothing loaded from a list without a font");
     }
 
+    // UTF-8 with a lead byte whose continuation bytes are missing (gfx/text's decoding, with the Latin font): the lead
+    // alone skipped - "\xC3" "A" draws A, not the A-acute the two bytes made; "\xE3" "AB" is A and B, not U+3042
+    cr3::TextRasterizer utf;
+    if (latin.empty() || !utf.load(latin)) {
+        std::printf("UTF-8: skipped (no Latin font here, or no FreeType)\n");
+    } else {
+        int w1 = 0, h1 = 0, w2 = 0, h2 = 0;
+        const cr3::Image plain = utf.render("A", 32, w1, h1), broken = utf.render("\xC3" "A", 32, w2, h2);
+        check(!plain.rgba.empty() && plain.width == broken.width && plain.height == broken.height && plain.rgba == broken.rgba,
+              "UTF-8: a lead byte with no continuation skipped, the letter after it drawn as itself");
+        check(!utf.covers("\xE3\x81\x82") && utf.covers("\xE3" "AB"), "UTF-8: a three-byte lead before ASCII is not a character");
+    }
+
     fs::remove_all(base, ec);
     std::printf(failures ? "%d failure(s)\n" : "android fonts: all passed\n", failures);
     return failures ? 1 : 0;

@@ -221,6 +221,7 @@ public:
     // preview made, the two gone
     struct MergePreview {
         int partner = -1; // (the other gene: its index in cr3Genes)
+        Cr3Gene partnerGene; // (that gene as it was: mergeGene checks it is still there)
         Cr3Gene result;
         int gold = 0, coins = 0;
     };
@@ -428,12 +429,15 @@ private:
     std::vector<MergePreview> previews_;
     std::vector<VsTournament> vsTournaments_;
     int vsChosen_ = -1;
+    VsTournament vsActive_; // (the run begun: its own copy - the list may be rebuilt before it ends)
     VsRewards vsRewards_;
     std::vector<int> wildcards_;
     std::vector<int> messages_;
     int previewGene_ = -1;
+    Cr3Gene previewBase_; // (the previewed gene as it was)
     Month month_;
     PrizeBox prizeBox_;
+    int presentsSent_ = 0; // (sendPresent's count: whether a grant went to the presents)
     bool ticket_ = false;
     int result_ = kDbOk;
     std::mt19937 rng_{0x43523355u};

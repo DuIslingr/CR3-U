@@ -80,7 +80,11 @@ bool Cr3Area::load(const MvglArchive& a, const std::string& area, std::string* e
             Mat34 place;
             const std::string piece = pieceOf(names[j], place);
             PhysScene ps;
-            if (!a.read(piece + "c.phys", d) || !parsePhys(d, ps)) continue;
+            if (!a.read(piece + "c.phys", d)) continue; // (a piece without collision)
+            if (std::string err; !parsePhys(d, ps, &err)) { // (as the ordinary areas': never a piece drawn that can't be stood on)
+                if (error) *error = piece + "c.phys: " + err;
+                return false;
+            }
             for (PhysShape& sh : ps.shapes) { // (baked: the joint's place, mirrored)
                 for (Vec3& v : sh.vertices) {
                     const Vec3 u = v;
@@ -101,7 +105,11 @@ bool Cr3Area::load(const MvglArchive& a, const std::string& area, std::string* e
                     sh.surfaces.assign(12, sh.surfaces.empty() ? 0 : sh.surfaces[0]);
                 }
             }
-            for (PhysBody& b : ps.bodies) b.position = {0, 0, 0}, b.rotation = {0, 0, 0, 1};
+            for (PhysBody& b : ps.bodies) { // (the meshes and boxes baked; a sphere, no points to bake, centred on the joint)
+                b.rotation = {0, 0, 0, 1};
+                if (b.shape < ps.shapes.size() && ps.shapes[b.shape].kind == PhysShape::Sphere) b.position = {place.m[3], place.m[7], place.m[11]};
+                else b.position = {0, 0, 0};
+            }
             PhysScene solid = ps, camera = ps;
             solid.bodies.clear(), camera.bodies.clear();
             for (const PhysBody& b : ps.bodies) (b.name.find("camhit") != std::string::npos ? camera : solid).bodies.push_back(b);
@@ -258,9 +266,9 @@ void Cr3GomCamera::step(const V3& player, float moveAngle, bool moving, float dt
     // CheckCollision: the first wall from the target to the camera stops it (HitTestNearest; mask
     // 0x80 - camhit - where there is some within 20 below the target, else 0x180 - the walls too)
     playerAlpha = 1;
-    if (cameraWalls) {
+    if (cameraWalls || walls) { // (no camera world given: the walls alone)
         CollisionWorld::Hit below;
-        const bool camOnly = cameraWalls->sweep(t, {t[0], t[1] - 20, t[2]}, 0.01f, {0, 1, 0}, -1.0f, below);
+        const bool camOnly = cameraWalls && cameraWalls->sweep(t, {t[0], t[1] - 20, t[2]}, 0.01f, {0, 1, 0}, -1.0f, below);
         const V3 back = t - eye;
         float f = 1;
         for (const CollisionWorld* w : {cameraWalls, camOnly ? nullptr : walls}) {

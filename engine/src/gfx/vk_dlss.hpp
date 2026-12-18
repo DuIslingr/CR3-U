@@ -41,6 +41,9 @@ public:
     std::string problem() const { return problem_; }
     // Records the upscale (creating DLSS for these sizes / this ratio first when needed)
     bool evaluate(VkCommandBuffer cmd, const DlssInputs& in);
+    // These sizes are the ones DLSS last couldn't start at: evaluate gives the plain scaling for them
+    // (the frame not jittered then)
+    bool failedAt(int renderW, int renderH, int outW, int outH) const;
 
 private:
     VkDevice device_ = VK_NULL_HANDLE;
@@ -49,6 +52,7 @@ private:
     void* params_ = nullptr;  // NVSDK_NGX_Parameter*
     void* feature_ = nullptr; // NVSDK_NGX_Handle*
     int featureW_ = 0, featureH_ = 0, featureOutW_ = 0, featureOutH_ = 0, featureQuality_ = -1;
+    int failedW_ = 0, failedH_ = 0, failedOutW_ = 0, failedOutH_ = 0, failedQuality_ = -1; // (the sizes DLSS last couldn't start at)
 };
 
 } // namespace cr3

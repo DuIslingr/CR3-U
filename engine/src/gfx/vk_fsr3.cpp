@@ -225,7 +225,7 @@ bool Fsr3::init(VkDevice device, VkPhysicalDevice gpu, int framesInFlight) {
                 break;
             }
         if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(device_, &ai, nullptr, &mem) != VK_SUCCESS) return false;
-        vkBindBufferMemory(device_, buf, mem, 0);
+        if (vkBindBufferMemory(device_, buf, mem, 0) != VK_SUCCESS) return false;
         return vkMapMemory(device_, mem, 0, VK_WHOLE_SIZE, 0, mapped) == VK_SUCCESS;
     };
     void* cb = nullptr;
@@ -336,14 +336,14 @@ bool Fsr3::createImage(Image& img, VkFormat format, int w, int h, int mips, bool
             break;
         }
     if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(device_, &ai, nullptr, &img.memory) != VK_SUCCESS) return false;
-    vkBindImageMemory(device_, img.image, img.memory, 0);
+    if (vkBindImageMemory(device_, img.image, img.memory, 0) != VK_SUCCESS) return false;
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = img.image;
     vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
     vi.format = format;
     vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, uint32_t(img.mipCount), 0, 1};
     if (vkCreateImageView(device_, &vi, nullptr, &img.view) != VK_SUCCESS) return false;
-    if (img.mipCount > 1)
+    if (mips <= 0) // (the SPD pyramid, even one mip deep - a render size of 3 or less -: its six storage slots all bound)
         for (int m = 0; m < 6; ++m) { // SPD writes mips 0..5 (the last real mip stands in past the end)
             vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, uint32_t(std::min(m, img.mipCount - 1)), 1, 0, 1};
             if (vkCreateImageView(device_, &vi, nullptr, &img.mips[size_t(m)]) != VK_SUCCESS) return false;
@@ -449,6 +449,7 @@ void Fsr3::dispatch(VkCommandBuffer cmd, int slot, const Fsr3Inputs& in) {
     if (!device_ || !renderW_) return;
     const bool odd = resourceFrameIndex_ & 1;
     const bool reset = in.reset || firstExecution_;
+    const bool fresh = firstExecution_; // (the surfaces just made: no last frame's sizes or jitter behind them)
 
     // ---- clears (and, the first time, layouts and the Lanczos table) ----
     // Each image is cleared once per dispatch: two clears of one image back to back would race
@@ -536,8 +537,9 @@ void Fsr3::dispatch(VkCommandBuffer cmd, int slot, const Fsr3Inputs& in) {
 
     // ---- constants ----
     Constants c{};
-    jitterPrev_[0] = jitterCur_[0];
-    jitterPrev_[1] = jitterCur_[1];
+    jitterPrev_[0] = fresh ? in.jitterX : jitterCur_[0];
+    jitterPrev_[1] = fresh ? in.jitterY : jitterCur_[1];
+    if (fresh) prevRender_[0] = prevRender_[1] = prevUpscale_[0] = prevUpscale_[1] = 0; // (this frame's own, below)
     jitterCur_[0] = in.jitterX;
     jitterCur_[1] = in.jitterY;
     c.jitter[0] = jitterCur_[0];

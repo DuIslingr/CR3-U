@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -10,7 +11,6 @@
 #include "squirrel.h"
 #include "sqstdaux.h"
 #include "sqstdblob.h"
-#include "sqstdio.h"
 
 namespace cr3 {
 
@@ -103,8 +103,8 @@ private:
         for (int32_t i = 0; i < n[3]; ++i)
             if (!object() || !integer() || !integer() || !integer()) return false; // name, pos, start op, end op
         if (!integer()) return false;
-        for (int32_t i = 0; i < 2 * n[4]; ++i)
-            if (!integer()) return false; // SQLineInfo: line, op
+        for (int32_t i = 0; i < n[4]; ++i) // (a count at a time, never doubled: no overflow past INT32_MAX / 2)
+            if (!integer() || !integer()) return false; // SQLineInfo: line, op
         if (!integer()) return false;
         for (int32_t i = 0; i < n[5]; ++i)
             if (!integer()) return false;
@@ -187,6 +187,18 @@ SQInteger implementedNative(HSQUIRRELVM v) {
     return call.hasResult() ? 1 : 0;
 }
 
+// Squirrel's io library, refused (a departure: the game registers it, sqstd_register_iolib): its
+// file class, dofile, loadfile and writeclosuretofile let a script read, overwrite or run any file
+// the player can reach - a tampered copy, a translation or mod archive, a script given to cr3tool
+// run. No release script uses them (the 390 of Android 1.1.3's main.10007 checked, 2026-12-13);
+// a call ends the script with this error. stdin / stdout / stderr aren't there (their getclass()
+// would hand back the file class)
+SQInteger refusedIo(HSQUIRRELVM v) {
+    const SQChar* name = nullptr;
+    sq_getstring(v, sq_gettop(v), &name);
+    return sq_throwerror(v, (std::string(name ? name : "io") + " is disabled: scripts can't touch files").c_str());
+}
+
 } // namespace
 
 int NativeCall::integer(int i, int fallback) const {
@@ -194,6 +206,14 @@ int NativeCall::integer(int i, int fallback) const {
     SQInteger n;
     SQFloat f;
     SQBool b;
+    // a float first (sq_getinteger would cast it unchecked - undefined past the int's range): held at
+    // the range's ends, NaN 0, as an ARM build's conversion (fcvtzs) gives them
+    if (sq_gettype(v_, i + 2) == OT_FLOAT && SQ_SUCCEEDED(sq_getfloat(v_, i + 2, &f))) {
+        if (f != f) return 0;
+        if (f >= 2147483647.0) return INT_MAX;
+        if (f <= -2147483648.0) return INT_MIN;
+        return int(f);
+    }
     if (SQ_SUCCEEDED(sq_getinteger(v_, i + 2, &n))) return int(n);
     if (SQ_SUCCEEDED(sq_getfloat(v_, i + 2, &f))) return int(f);
     if (SQ_SUCCEEDED(sq_getbool(v_, i + 2, &b))) return b ? 1 : 0;
@@ -301,8 +321,13 @@ ScriptVM::ScriptVM() {
     sq_setforeignptr(vm_, this);
     sq_setprintfunc(vm_, scriptError);
     sq_pushroottable(vm_);
-    sqstd_register_bloblib(vm_); // (the game registers these two)
-    sqstd_register_iolib(vm_);
+    sqstd_register_bloblib(vm_); // (the game registers this and the io library: refusedIo in its place)
+    for (const char* name : {"file", "dofile", "loadfile", "writeclosuretofile"}) {
+        sq_pushstring(vm_, name, -1);
+        sq_pushstring(vm_, name, -1);
+        sq_newclosure(vm_, refusedIo, 1);
+        sq_newslot(vm_, -3, SQFalse);
+    }
     sq_pop(vm_, 1);
     sqstd_seterrorhandlers(vm_);
     bindNatives();
@@ -362,15 +387,19 @@ bool ScriptVM::load(const std::vector<uint8_t>& bytecode, const std::string& nam
 bool ScriptVM::runMain() {
     sq_pushroottable(vm_);
     const bool ok = SQ_SUCCEEDED(sq_call(vm_, 1, SQFalse, SQTrue));
+    // (a main that waits - WaitFrame before its functions are all defined: sq_call leaves its frame
+    // live, so nothing popped from it; refused - the caller drops this VM, its functions unfinished)
+    if (waiting()) return error_ += "the script's main waits before it ends", false;
     sq_pop(vm_, 1); // the closure
     return ok;
 }
 
 bool ScriptVM::hasFunction(const std::string& function) const {
+    const SQInteger top = sq_gettop(vm_);
     sq_pushroottable(vm_);
     sq_pushstring(vm_, function.c_str(), -1);
     const bool found = SQ_SUCCEEDED(sq_get(vm_, -2)) && sq_gettype(vm_, -1) == OT_CLOSURE;
-    sq_settop(vm_, sq_gettop(vm_) - (found ? 2 : 1));
+    sq_settop(vm_, top); // (whatever was found - a closure, another value, nothing)
     return found;
 }
 

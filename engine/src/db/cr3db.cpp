@@ -163,6 +163,7 @@ bool Cr3OfflineDb::load(const Database& release, std::string* error) {
         std::string err;
         if (!parseBson(d, v, &err)) {
             if (error) *error = std::string(name) + ".bson: " + err;
+            tables_.clear(); // (the tables before it parsed: loaded() false, as with the two missing)
             return false;
         }
         tables_.emplace(name, std::move(v));
@@ -368,7 +369,7 @@ int Cr3OfflineDb::earnItemPrize(GameState& s, int item, int count, bool toPresen
     if (item <= 0 || count <= 0) return kDbBad;
     // (CrxGameData::AddItem: 99 of one at most - none added past that; SendPresent the lot)
     int& held = s.cr3Items[item];
-    if (held + count <= 99) {
+    if (int64_t(count) <= 99 - int64_t(held)) { // (not held + count: a table's count near INT_MAX overflowed it; 64-bit: a save's holding near INT_MIN too)
         held += count;
         return kDbOk;
     }
@@ -406,6 +407,7 @@ int Cr3OfflineDb::earnGenePrize(GameState& s, const Cr3Gene& gene, bool toPresen
 void Cr3OfflineDb::sendPresent(GameState& s, const Cr3Present& p) {
     if (s.cr3Presents.size() >= 100) s.cr3Presents.erase(s.cr3Presents.begin()); // (the oldest)
     s.cr3Presents.push_back(p);
+    ++presentsSent_;
     s.newMark[3] = true; // (dbutils::SendPresent: My Page's NEW)
 }
 
@@ -539,9 +541,17 @@ void Cr3OfflineDb::doOpenItemSheet(GameState& s, int sheet, int entry, bool all,
     }
 }
 
+// (a keyed open with no gold key held: refused - DoOpenItemSheet would give the prize and take none; the field's
+// scripts offer the key shop first, so only a caller that skips that gets here. A sheet with no entries: no draw,
+// refused rather than a success with nothing won)
+static bool goldKeyHeld(const GameState& s, int key) {
+    const auto it = s.cr3Items.find(key);
+    return it != s.cr3Items.end() && it->second > 0;
+}
+
 int Cr3OfflineDb::openItemSheet(GameState& s, const std::string& sheet, bool key, int flag) {
     const int k = findItemSheet(sheet);
-    if (k < 0) return finish(kDbBad);
+    if (k < 0 || sheets_[size_t(k)].entries.empty() || (key && !goldKeyHeld(s, constant("GOLDKEY_MASTER_ID")))) return finish(kDbBad);
     opened_.clear();
     markItemSheets(s);
     doOpenItemSheet(s, k, -1, false, key, flag);
@@ -551,7 +561,8 @@ int Cr3OfflineDb::openItemSheet(GameState& s, const std::string& sheet, bool key
 
 int Cr3OfflineDb::openTreasureBox(GameState& s, const std::string& sheet, int entry, bool key, int flag) {
     const int k = findItemSheet(sheet);
-    if (k < 0 || entry < 0 || size_t(entry) >= sheets_[size_t(k)].entries.size()) return finish(kDbBad);
+    if (k < 0 || entry < 0 || size_t(entry) >= sheets_[size_t(k)].entries.size() || (key && !goldKeyHeld(s, constant("GOLDKEY_MASTER_ID"))))
+        return finish(kDbBad);
     opened_.clear();
     markItemSheets(s);
     doOpenItemSheet(s, k, entry, false, key, flag);
@@ -598,11 +609,13 @@ int Cr3OfflineDb::openGPBox(GameState& s, int n, int gp) {
 }
 
 int Cr3OfflineDb::openLuckyBox(GameState& s, const std::string& sheet, int n, int coins) {
+    // (a sheet not in bingos, or one with no entries, draws nothing: refused before the coins are taken)
+    const int k = findItemSheet(sheet);
+    if (k < 0 || sheets_[size_t(k)].entries.empty()) return finish(kDbBad);
     if (s.cr3Coins < coins) return finish(kDbNoCoins);
     opened_.clear();
     markItemSheets(s);
-    if (const int k = findItemSheet(sheet); k >= 0)
-        for (int i = 0; i < n; ++i) doOpenItemSheet(s, k, -1, false, false, 0);
+    for (int i = 0; i < n; ++i) doOpenItemSheet(s, k, -1, false, false, 0);
     updateItemSheets(s);
     s.cr3Coins -= coins, s.cr3CoinsSpent += coins;
     openedSheet_ = sheet;
@@ -611,19 +624,34 @@ int Cr3OfflineDb::openLuckyBox(GameState& s, const std::string& sheet, int n, in
 
 // DBEmu::OpenGeneBox(box, gene): a basket by its prob (out of their sum), then one of its genes
 // at random - its masterId, exp and commands
-int Cr3OfflineDb::openGeneBox(GameState& s, int box, int n, int coins) {
-    if (s.cr3Coins < coins) return finish(kDbNoCoins);
-    const BsonValue* t = table("geneboxes");
+// a gene box's baskets, where it can be drawn from (geneboxes' row): every basket that can come up - prob above 0 -
+// with genes in it, and some prob in all; else null. Else a draw gave nothing while the coins went, or a later draw
+// failed after the first's gene - checked before anything is given or taken
+static const BsonValue* geneBaskets(const BsonValue* geneboxes, int box, int& total) {
     const BsonValue* row = nullptr;
-    if (t)
-        for (const BsonValue& r : t->items)
+    if (geneboxes)
+        for (const BsonValue& r : geneboxes->items)
             if (r.integer("_id") == box) row = &r;
     const BsonValue* baskets = row ? row->get("baskets") : nullptr;
-    if (!baskets || !baskets->isArray()) return finish(kDbBad);
-    lastGenes_.clear();
+    if (!baskets || !baskets->isArray()) return nullptr;
+    total = 0;
+    for (const BsonValue& b : baskets->items) {
+        const int prob = b.integer("prob");
+        if (prob < 0 || prob > INT32_MAX - total) return nullptr;
+        const BsonValue* items = b.get("items");
+        if (prob > 0 && (!items || !items->isArray() || items->items.empty())) return nullptr;
+        total += prob;
+    }
+    return total > 0 ? baskets : nullptr;
+}
+
+int Cr3OfflineDb::openGeneBox(GameState& s, int box, int n, int coins) {
+    if (s.cr3Coins < coins) return finish(kDbNoCoins);
     int total = 0;
-    for (const BsonValue& b : baskets->items) total += b.integer("prob");
-    for (int i = 0; i < n && total > 0; ++i) {
+    const BsonValue* baskets = geneBaskets(table("geneboxes"), box, total);
+    if (!baskets) return finish(kDbBad);
+    lastGenes_.clear();
+    for (int i = 0; i < n; ++i) {
         const int roll = int(random() % uint32_t(total));
         int sum = 0;
         for (const BsonValue& b : baskets->items) {
@@ -649,9 +677,9 @@ int Cr3OfflineDb::openGeneBox(GameState& s, int box, int n, int coins) {
 int Cr3OfflineDb::openPrizeBox(GameState& s, const std::string& name) {
     if (name != "ocean") return finish(kDbBad);
     const int* p = kOceanPrizes[random() & 0xf];
-    const size_t before = s.cr3Presents.size();
+    const int before = presentsSent_; // (sent, not the box's size: a full box drops its oldest and stays at 100)
     const int r = earnItemPrize(s, p[0], p[1]);
-    prizeBox_ = {1, p[0], p[1], s.cr3Presents.size() > before};
+    prizeBox_ = {1, p[0], p[1], presentsSent_ != before};
     if (r == kDbOk) s.setFlag(0xfba, true); // (SM_OpenPrizeBox: the box opened)
     return finish(r);
 }
@@ -669,14 +697,22 @@ int Cr3OfflineDb::buyGoods(GameState& s, int shop, int goods, int n) {
     const BsonValue* t = table("shops");
     if (!t || shop < 0 || size_t(shop) >= t->items.size()) return finish(kDbBad);
     const BsonValue* list = t->items[size_t(shop)].get("goods");
-    if (!list || !list->isArray()) return finish(kDbBad);
+    if (!list || !list->isArray() || n <= 0) return finish(kDbBad);
     for (const BsonValue& g : list->items) {
         if (g.integer("_id") != goods) continue;
-        const int coins = g.integer("coin") * n, gp = g.integer("GP") * n, gold = g.integer("gold") * n;
+        // (the prices and counts times n in 64 bits: a price or count near INT_MAX overflowed; past an int, or below 0, refused)
+        const int64_t wide[3] = {int64_t(g.integer("coin")) * n, int64_t(g.integer("GP")) * n, int64_t(g.integer("gold")) * n};
+        for (const int64_t v : wide)
+            if (v < 0 || v > INT32_MAX) return finish(kDbBad);
+        const BsonValue* items = g.get("items");
+        if (items && items->isArray())
+            for (size_t k = 0; k < items->items.size() && k < 3; ++k)
+                if (const int64_t c = int64_t(items->items[k].integer("count")) * n; c > INT32_MAX) return finish(kDbBad);
+        const int coins = int(wide[0]), gp = int(wide[1]), gold = int(wide[2]);
         if (s.cr3Coins < coins) return finish(kDbNoCoins);
         if (s.cr3GP < gp) return finish(kDbNoGP);
         if (s.cr3Money < gold) return finish(kDbNoGold);
-        if (const BsonValue* items = g.get("items"); items && items->isArray())
+        if (items && items->isArray())
             for (size_t k = 0; k < items->items.size() && k < 3; ++k) {
                 const int id = items->items[k].integer("item_id"), count = items->items[k].integer("count") * n;
                 for (int c = 0; id > 0 && c < count; ++c) earnItemPrize(s, id, 1);
@@ -760,7 +796,7 @@ int Cr3OfflineDb::getDailyItem(GameState& s, int id) {
             if (masterId <= 0 || count <= 0) return finish(kDbBad);
             int& held = s.cr3Items[masterId];
             if (held >= 99) return finish(kDbFull);
-            held = std::min(held + count, 99);
+            held = int64_t(count) < 99 - int64_t(held) ? held + count : 99; // (not held + count: it could overflow; 64-bit: a save's holding near INT_MIN too)
             s.setFlag(flag, true);
             return finish(kDbOk);
         }
@@ -820,7 +856,13 @@ int Cr3OfflineDb::mergeGift(GameState& s, int id, const std::vector<int>& gifts)
     if (const BsonValue* t = table("mergegifts"))
         for (const BsonValue& r : t->items) {
             if (r.integer("_id") != id) continue;
-            earnGenePrize(s, r.integer("gene_id"));
+            // (each gift as many times as it is listed held first, and the gene given, before any gift is taken: a gift
+            // listed twice with one held, or a gene refused, left the gifts and the gene out of step)
+            std::map<int, int> need;
+            for (const int g : gifts) ++need[g];
+            for (const auto& [g, k] : need)
+                if (const auto it = s.cr3Items.find(g); g <= 0 || it == s.cr3Items.end() || it->second < k) return finish(kDbBad);
+            if (earnGenePrize(s, r.integer("gene_id")) != kDbOk) return finish(kDbBad);
             for (const int g : gifts) removeItem(s, g, 1);
             ++s.cr3Records.fusions;
             return finish(kDbOk);
@@ -958,6 +1000,7 @@ int Cr3OfflineDb::previewMergeGene(GameState& s, int gene) {
     previews_.clear(), previewGene_ = gene;
     if (gene < 0 || size_t(gene) >= s.cr3Genes.size()) return finish(kDbBad);
     const Cr3Gene& a = s.cr3Genes[size_t(gene)];
+    previewBase_ = a;
     const GeneInfo* ia = geneInfo(a.master);
     if (!ia) return finish(kDbBad);
     for (size_t k = 0; k < s.cr3Genes.size(); ++k) {
@@ -993,7 +1036,7 @@ int Cr3OfflineDb::previewMergeGene(GameState& s, int gene) {
         const GeneInfo* ir = geneInfo(result);
         if (!ir) continue;
         MergePreview p;
-        p.partner = int(k), p.gold = (la + lb) * 100;
+        p.partner = int(k), p.partnerGene = b, p.gold = (la + lb) * 100;
         p.result.master = result;
         p.result.exp = (ia->worthPerLevel * (la - 1) + ia->worth + ib->worth + ib->worthPerLevel * (lb - 1)) / 4;
         p.result.exp = std::min(p.result.exp, geneExp(result, ir->maxLevel));
@@ -1026,6 +1069,17 @@ int Cr3OfflineDb::mergeGene(GameState& s, int preview, bool coins) {
     if (preview < 0 || size_t(preview) >= previews_.size() || previewGene_ < 0 || size_t(previewGene_) >= s.cr3Genes.size())
         return finish(kDbBad);
     const MergePreview p = previews_[size_t(preview)];
+    // (the two genes still where the preview saw them: a gene gone between - sold, fed, removed - moved the
+    // places, and the merge took another gene for the old result, or erased past the end)
+    const auto same = [](const Cr3Gene& x, const Cr3Gene& y) {
+        return x.master == y.master && x.exp == y.exp && std::equal(&x.slots[0][0], &x.slots[0][0] + 16, &y.slots[0][0]) &&
+               std::equal(x.adds, x.adds + 4, y.adds) && (x.uid == 0 || y.uid == 0 || x.uid == y.uid);
+    };
+    if (p.partner < 0 || size_t(p.partner) >= s.cr3Genes.size() || p.partner == previewGene_ ||
+        !same(s.cr3Genes[size_t(previewGene_)], previewBase_) || !same(s.cr3Genes[size_t(p.partner)], p.partnerGene)) {
+        previews_.clear(), previewGene_ = -1;
+        return finish(kDbBad);
+    }
     if (coins ? s.cr3Coins < p.coins : s.cr3Money < p.gold) return finish(coins ? kDbNoCoins : kDbNoGold);
     const int a = previewGene_, b = p.partner;
     s.cr3Genes.erase(s.cr3Genes.begin() + std::max(a, b));
@@ -1048,8 +1102,9 @@ Cr3OfflineDb::Enhance Cr3OfflineDb::enhanceGain(const GameState& s, int gene, co
     if (!it) return e;
     const int level = geneLevel(s.cr3Genes[size_t(gene)]);
     int worth = 0, same = 0;
+    std::set<int> seen; // (a gene listed twice counted once: enhanceGene takes it once)
     for (const int f : fed) {
-        if (f < 0 || size_t(f) >= s.cr3Genes.size() || f == gene) continue;
+        if (f < 0 || size_t(f) >= s.cr3Genes.size() || f == gene || !seen.insert(f).second) continue;
         const Cr3Gene& g = s.cr3Genes[size_t(f)];
         const GeneInfo* i = geneInfo(g.master);
         if (!i) continue;
@@ -1084,6 +1139,9 @@ int Cr3OfflineDb::enhanceGene(GameState& s, int gene, const std::vector<int>& fe
 int Cr3OfflineDb::enforceGene(GameState& s, int gene, int mode, int item, int n, int exp, const int (*slots)[2]) {
     if (gene < 0 || size_t(gene) >= s.cr3Genes.size()) return finish(kDbBad);
     Cr3Gene& g = s.cr3Genes[size_t(gene)];
+    // (a mode that uses items - 2 / 4 / 8 - with fewer than n held: refused before the gene changes; removeItem failed
+    // after the seeds' amounts were added, none taken)
+    if (const auto held = s.cr3Items.find(item); (mode & 0xe) && (n <= 0 || held == s.cr3Items.end() || held->second < n)) return finish(kDbBad);
     if (mode & 1) { // (a seed: which by its master id - the 27 in the constants' order)
         static const char* const kSeeds[] = {"POWER", "DEFENCE", "SPEED", "LUCK", "ENDLESS", "POWER_SEED2", "DEFENCE_SEED2",
                                              "SPEED_SEED2", "LUCK_SEED2", "ENDLESS_SEED2", "POWER_SEED3", "DEFENCE_SEED3",
@@ -1128,6 +1186,9 @@ int Cr3OfflineDb::removeGene(GameState& s, int gene) {
 }
 
 int Cr3OfflineDb::sellGenes(GameState& s, std::vector<int> genes) {
+    // (one listed twice sold once - paid once, as it is removed once)
+    std::sort(genes.rbegin(), genes.rend());
+    genes.erase(std::unique(genes.begin(), genes.end()), genes.end());
     int gold = 0;
     for (const int k : genes) {
         if (k < 0 || size_t(k) >= s.cr3Genes.size()) return finish(kDbBad);
@@ -1136,8 +1197,6 @@ int Cr3OfflineDb::sellGenes(GameState& s, std::vector<int> genes) {
         gold += genePrice(s.cr3Genes[size_t(k)]);
     }
     addGold(s, gold);
-    std::sort(genes.rbegin(), genes.rend());
-    genes.erase(std::unique(genes.begin(), genes.end()), genes.end());
     for (const int k : genes) s.cr3Genes.erase(s.cr3Genes.begin() + k);
     return finish(kDbOk);
 }
@@ -1230,7 +1289,6 @@ int Cr3OfflineDb::beginVSTournament(GameState& s, int k, const std::vector<int>&
             if (r.integer("_id") == t.id) row = &r;
     if (!row) return finish(kDbBad);
     if (vsWindow(*row, now) < 0) return finish(0x7d6); // (its time is over)
-    if (t.mode == 0 || t.mode == 1) vs.last[t.mode] = t.id;
     // the boost items: one of each used, or bought at its price where none is held
     int cost = 0;
     bool bonus = false;
@@ -1245,6 +1303,7 @@ int Cr3OfflineDb::beginVSTournament(GameState& s, int k, const std::vector<int>&
         if (b == constant("VS_BOOST_DROP_RATE_BONUS_MASTER_ID", 8)) bonus = true;
     }
     if (s.cr3Coins < cost) return finish(kDbNoCoins);
+    if (t.mode == 0 || t.mode == 1) vs.last[t.mode] = t.id; // (once it starts: a boost not affordable left the last one)
     s.cr3Coins -= cost, s.cr3CoinsSpent += cost;
     for (const int b : boosts) vs.boosts[b] = std::max(vs.boosts[b] - 1, 0);
     vs.battles = 0, vs.playing = true, vs.rewarded = false, vs.score = 0, vs.missionTally = 0;
@@ -1272,6 +1331,7 @@ int Cr3OfflineDb::beginVSTournament(GameState& s, int k, const std::vector<int>&
     t.seasonDrop = vs.seasonDrop;
     vsRewards_ = VsRewards();
     vsChosen_ = k;
+    vsActive_ = t; // (the run's own: getVSTournaments may rebuild the list - by date and flags - before it ends)
     return finish(kDbOk);
 }
 
@@ -1287,6 +1347,7 @@ int Cr3OfflineDb::endVSBattle(GameState& s, int score, int mission, bool lost) {
 
 int Cr3OfflineDb::endVSTournament(GameState& s, std::time_t now) {
     Cr3Vs& vs = s.cr3Vs;
+    if (!vs.playing) return finish(kDbBad); // (settled once: a second call added the run's score and missions again)
     lastGenes_.clear();
     vs.playing = false;
     vs.weekScore = std::clamp(vs.weekScore + vs.score, 0, 999999999);
@@ -1313,19 +1374,26 @@ int Cr3OfflineDb::endVSTournament(GameState& s, std::time_t now) {
             if (!checkDate(r.integer("sdate"), r.integer("edate"), now)) continue;
             const BsonValue* sc = table("vsscore"); // (one row: an object, or an array of one)
             if (sc && sc->isArray()) sc = sc->items.empty() ? nullptr : &sc->items[0];
+            // (a draw that fails - its sheet missing - stops there: the totals from it on left to the next settlement)
+            bool drawn = true;
+            int upTo = vs.weekRewarded;
             if (sc)
                 for (const int total : ints(*sc, "totals")) {
                     if (total <= vs.weekRewarded) continue;
                     if (vs.weekScore < total) break;
-                    openLuckyBox(s, r.string("bingo"), 1, 0);
+                    if (openLuckyBox(s, r.string("bingo"), 1, 0) != kDbOk) {
+                        drawn = false;
+                        break;
+                    }
                     ++vsRewards_.scoreSheetDraws;
+                    upTo = total;
                 }
-            vs.weekRewarded = vs.weekScore;
+            vs.weekRewarded = drawn ? vs.weekScore : upTo;
             break;
         }
     // EarnVSTournamentReward: the tournament won
-    if (vsChosen_ >= 0 && size_t(vsChosen_) < vsTournaments_.size()) {
-        VsTournament& t = vsTournaments_[size_t(vsChosen_)];
+    if (vsChosen_ >= 0) {
+        VsTournament& t = vsActive_;
         if (t.count <= vs.battles && !vs.rewarded) {
             vs.rewarded = true;
             vsRewards_.won = true;
@@ -1372,6 +1440,8 @@ int Cr3OfflineDb::endVSTournament(GameState& s, std::time_t now) {
             }
             vs.cleared.insert(t.id);
             t.cleared = true;
+            for (VsTournament& listed : vsTournaments_)
+                if (listed.id == t.id) listed.cleared = true;
             if (t.clearFlag > 0) s.setFlag(t.clearFlag, true);
         }
     }
@@ -1413,9 +1483,9 @@ int Cr3OfflineDb::getVSMission(GameState& s) {
 
 int Cr3OfflineDb::pickWildcard() {
     wildcards_.clear();
-    if (vsChosen_ < 0 || size_t(vsChosen_) >= vsTournaments_.size()) return finish(kDbBad);
+    if (vsChosen_ < 0) return finish(kDbBad);
     std::vector<int> pool;
-    const std::vector<int>& w = vsTournaments_[size_t(vsChosen_)].wildcards;
+    const std::vector<int>& w = vsActive_.wildcards; // (the run's tournament's rule, whatever the list holds now)
     for (size_t k = 0; k < w.size() && k < 22; ++k)
         if (w[k]) pool.push_back(int(k));
     if (pool.empty()) return finish(kDbNone);
@@ -1504,11 +1574,29 @@ int Cr3OfflineDb::earnQuestPrize(GameState& s, const BsonValue& p) {
 
 int Cr3OfflineDb::earnQuestRewards(GameState& s, int id) {
     if (s.cr3Quests.state > 0) return finish(kDbQuestBusy);
+    // (every prize checked before any is given - an item or gene of no id, a gene box or lucky box sheet missing:
+    // refused, the quest's state left for a retry; before, the rest were given, the claim marked done, and that one lost)
+    const auto ready = [&](const BsonValue& p) {
+        const std::string c = p.string("category");
+        if (c == "item") return p.integer("item_id") > 0 && p.integer("count") > 0;
+        if (c == "gold") return true;
+        int total = 0;
+        if (c == "genebox") return geneBaskets(table("geneboxes"), p.integer("item_id"), total) != nullptr;
+        if (c == "luckybox") {
+            const int k = findItemSheet(p.string("item_id"));
+            return k >= 0 && !sheets_[size_t(k)].entries.empty();
+        }
+        return p.integer("item_id") > 0;
+    };
+    std::vector<const BsonValue*> prizes;
     if (const BsonValue* t = table("questprizes"))
         for (const BsonValue& r : t->items)
             if (r.integer("_id") == id)
                 if (const BsonValue* items = r.get("items"); items && items->isArray())
-                    for (const BsonValue& p : items->items) earnQuestPrize(s, p);
+                    for (const BsonValue& p : items->items) prizes.push_back(&p);
+    for (const BsonValue* p : prizes)
+        if (!ready(*p)) return finish(kDbBad);
+    for (const BsonValue* p : prizes) earnQuestPrize(s, *p);
     s.cr3Quests.state = 1;
     return finish(kDbOk);
 }

@@ -11,7 +11,7 @@
 #   re/vita/           eboot.elf + imports.tsv (tools/vita_self.py), names_from_android.tsv, decomp.c
 # The Vita's eboot.bin must be a decrypted SELF (the PCSG00500 install is; the Prequel Trilogy's
 # CR3.self is still NPDRM-encrypted). Vita import names come from re/vita/nids_vita3k.tsv when present.
-set -e
+set -e -o pipefail # (pipefail: llvm-objdump failing before awk too)
 [ $# -ge 3 ] || { sed -n 2,3p "$0"; exit 1; }
 R="$(cd "$(dirname "$0")/.." && pwd)"; T="$R/tools"; G="${GHIDRA:-/opt/ghidra}/support/analyzeHeadless"
 export GHIDRA_HEADLESS_MAXMEM="${GHIDRA_HEADLESS_MAXMEM:-12G}"
@@ -19,11 +19,22 @@ APP="$1"; APK="$2"; V="$3"; shift 3
 PARTS="${*:-android ios vita}"
 has() { [[ " $PARTS " == *" $1 "* ]]; }
 A="$R/re/android/arm64"
-# ios and vita may run alongside android (three invocations): they wait for its features to match
-wait_android() { until [ -f "$A/.done" ]; do sleep 30; done; }
+# ios and vita may run alongside android (three invocations; start android's first): they wait for its
+# features to match - .done once they are written whole, .failed if its part stopped, .running meanwhile
+wait_android() {
+    until [ -f "$A/.done" ]; do
+        if [ -f "$A/.failed" ] || [ ! -f "$A/.running" ]; then
+            echo "no Android features to match: run the android part first or alongside (see $A/ghidra.log)" >&2
+            exit 1
+        fi
+        sleep 30
+    done
+}
 
 if has android; then
-    mkdir -p "$A/ghidra" "$R/re/android/dex/ghidra"; rm -f "$A/.done"
+    mkdir -p "$A/ghidra" "$R/re/android/dex/ghidra"; touch "$A/.running"
+    rm -f "$A/.done" "$A/.failed" "$A/features.jsonl" "$A/decomp.c" "$A/functions.tsv"
+    trap 'rm -f "$A/.running"; [ -f "$A/.done" ] || touch "$A/.failed"' EXIT
     echo "ghidra: android arm64"
     so="$APK/lib/arm64-v8a/libcrx.so"
     llvm-nm -D -n --defined-only "$so" > "$A/symbols.txt"
@@ -34,6 +45,10 @@ if has android; then
         n="$(basename "$dex" .dex)"
         "$G" "$R/re/android/dex/ghidra" "$n" -import "$dex" -overwrite -scriptPath "$T/ghidra" \
             -postScript ExportDecomp.java "$R/re/android/dex/$n" > "$R/re/android/dex/$n.log" 2>&1
+    done
+    # (analyzeHeadless succeeds even when a post-script failed: the scripts write their files only once whole)
+    for f in features.jsonl decomp.c functions.tsv; do
+        [ -s "$A/$f" ] || { echo "android: no $f (see $A/ghidra.log)" >&2; exit 1; }
     done
     touch "$A/.done"
 fi

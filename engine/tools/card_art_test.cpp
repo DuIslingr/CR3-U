@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <stdexcept>
 #include <zlib.h>
@@ -78,6 +79,9 @@ int main() {
     try {
         Files files; for (int s : {42,49,77,119,124,131}) addPair(files, s, s % 100);
         archive(root / "mobile/main.test.android.mvgl", files);
+        // (the primary archive's bytes as made: compared whole at the end - appended or rewritten data shows)
+        const auto fileBytes = [](const fs::path& p) { std::ifstream in(p, std::ios::binary); return Bytes(std::istreambuf_iterator<char>(in), {}); };
+        const Bytes primary = fileBytes(root / "mobile/main.test.android.mvgl");
         cr3::Database db; check(db.open((root / "mobile").string()), "synthetic Android database");
         cr3::CardArtwork art; art.configure(db, {});
         check(!art.enabled() && selected(art,db,131,false)==31, "default must preserve release artwork");
@@ -102,7 +106,7 @@ int main() {
         check(art.originalName(450,false)=="Adam" && art.originalDescription(450,1,false).find("sunrise")!=std::string::npos, "restored Adam art must use Adam metadata");
         check(selected(art,db,119,false)==99 && selected(art,db,119,true)==99,"Vita original in both views");
         donor(root/"incomplete",true,88,false); art.configure(db,{(root/"incomplete").string()}); art.setEnabled(true);
-        check(art.available()==2 && selected(art,db,119,false)==19,"do not mix menu and full-screen variants");
+        check(art.available()==2 && selected(art,db,119,false)==19 && selected(art,db,119,true)==19,"do not mix menu and full-screen variants");
         donor(root/"corrupt/vita",true,88,true,false); donor(root/"corrupt/ios",false,60);
         art.configure(db,{(root/"corrupt").string()}); art.setEnabled(true);
         check(art.available()==3 && selected(art,db,119,false)==60 && selected(art,db,119,true)==60,"skip corrupt donor and use iOS original 160");
@@ -116,6 +120,7 @@ int main() {
         check(selected(art,broken,131,false)==31 && selected(art,broken,131,true)==31,"corrupt originals must not blank either view");
         check(cr3::CardArtwork::textureSeries("card_131")==131 && cr3::CardArtwork::textureSeries("card_rar_02")==-1 && cr3::CardArtwork::textureSeries("card_1xx")==-1,"only gene-picture textures are intercepted");
         for (const auto& entry : files) { Bytes b;check(db.read(entry.first,b) && b==entry.second,"art option altered primary data"); }
+        check(!primary.empty() && fileBytes(root / "mobile/main.test.android.mvgl")==primary,"art option altered the primary archive on disk");
         db.close(); ipad.close(); broken.close(); // Windows cannot remove archives while they are open.
         fs::remove_all(root);std::cout<<"Original artwork: both views, partial availability, donors, malformed assets, toggle refresh and release isolation passed\n";return 0;
     } catch (const std::exception& e) {std::cerr<<e.what()<<'\n';std::error_code ec;fs::remove_all(root,ec);return 1;}

@@ -209,7 +209,11 @@ unsigned link(const char* vsBody, const char* fsBody, bool shading = false) {
     const std::string common = shading ? std::string(kShadeFlags) + kShading : std::string();
     const unsigned vs = compile(GL_VERTEX_SHADER, vsBody, common);
     const unsigned fs = compile(GL_FRAGMENT_SHADER, fsBody, shading ? std::string(kShadeFlags) + "#define SHADING_FRAGMENT\n" + kShading : common);
-    if (!vs || !fs) return 0;
+    if (!vs || !fs) { // (the one that did compile released too)
+        if (vs) gl::DeleteShader(vs);
+        if (fs) gl::DeleteShader(fs);
+        return 0;
+    }
     const unsigned p = gl::CreateProgram();
     gl::AttachShader(p, vs);
     gl::AttachShader(p, fs);
@@ -401,7 +405,12 @@ public:
         gl::Viewport(0, 0, w, h);
         gl::ClearColor(0, 0, 0, 1);
         gl::DepthMask(GL_TRUE);
+        // (all of the drawable cleared, as Vulkan's frame: no clip - a frame starts unclipped there too -,
+        // colour writes on for the clear alone)
+        gl::Disable(GL_SCISSOR_TEST);
+        gl::ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         gl::Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        if (!colorWrite_) gl::ColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     }
 
     void endFrame(bool present) override {
@@ -430,7 +439,9 @@ public:
 
     void setDepthCompare(DepthCompare c) override { depthFunc_ = c == DepthCompare::Greater ? GL_GREATER : GL_LEQUAL; }
 
+    bool colorWrite_ = true;
     void setColorWrite(bool on) override {
+        colorWrite_ = on;
         const GLboolean v = on ? GL_TRUE : GL_FALSE;
         gl::ColorMask(v, v, v, v);
     }
@@ -488,7 +499,11 @@ public:
         if (!filterProgram_[0])
             for (int k = 0; k < 3; ++k) {
                 filterProgram_[k] = link(kFilterVertex, kFilterFragment[k]);
-                if (!filterProgram_[k]) return false;
+                if (!filterProgram_[k]) { // (none kept: the next call links all three again)
+                    for (unsigned& p : filterProgram_)
+                        if (p) gl::DeleteProgram(p), p = 0;
+                    return false;
+                }
                 gl::UseProgram(filterProgram_[k]);
                 gl::Uniform1i(gl::GetUniformLocation(filterProgram_[k], "uTex"), 0);
                 uFilterOffset_[k] = gl::GetUniformLocation(filterProgram_[k], "blurOffset");
@@ -754,7 +769,10 @@ private:
         gl::TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
                           mips ? (smp.minLinear ? GL_LINEAR_MIPMAP_LINEAR : GL_NEAREST_MIPMAP_LINEAR)
                                : smp.minLinear ? GL_LINEAR : GL_NEAREST);
-        gl::TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, smp.magLinear ? GL_LINEAR : GL_NEAREST);
+        // (Options' Sharp: a mipmapped texture's, not the menus' art, magnified by the nearest texel - as filter() and Vulkan's samplers)
+        const auto rec = textures_.find(tex->id);
+        const bool sharp = mips && filtering_.sharp && rec != textures_.end() && !rec->second.ui;
+        gl::TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, smp.magLinear && !sharp ? GL_LINEAR : GL_NEAREST);
     }
 
     // A 1x1 white texture for untextured meshes

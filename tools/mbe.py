@@ -62,6 +62,8 @@ class Mbe:
         self.strings = {}  # file offset of the slot -> bytes
         for _ in range(count):
             at, size = struct.unpack_from('<II', d, p)
+            if p + 8 + size > len(d):
+                raise ValueError(f'CHNK string at {p:#x} ({size} bytes) past the file\'s end')
             self.strings[at] = d[p + 8:p + 8 + size].split(b'\0')[0]
             p += 8 + size
         self.end = p

@@ -75,19 +75,39 @@ std::vector<std::string> androidPackagesIn(const std::string& dir, int depth) {
 std::string resolveArchive(const std::string& path) { return path; } // (Database::open finds the release in it)
 
 // a game folder something was put in (the release's own come with a README.txt each - those
-// alone, or a dot file, are none)
+// alone, or a dot file, are none; nor the Prequel Trilogy's PCSG00457/ without CR3 in it - the other
+// ports' copies, CR1-U's, CRO-U's, CR2-U's, where the game folder is shared: an AppImage's, /Applications - nor what a
+// trilogy setup leaves beside it: PCSG00457.lock, the four ports' setup lock, never removed; a carry's PCSG00457.carried
+// list; a promote's PCSG00457.old as PCSG00457 - nor a setup's staged copy, any port's (<name>.part, <name>.<tag>.part),
+// nor one another port set aside (<name>.<tag>.old; an earlier build's untagged <name>.old but where the name is CR3's
+// alone: viewer/setup.hpp's names) - CR3's own set aside (<name>.cr3.old) is its copy, put back by the next setup)
+static bool ownOld(const std::string& n) { // (`n` lower-cased, a <name>.old)
+    const auto ends = [&](const std::string& s, const char* t) { const size_t k = std::strlen(t); return s.size() >= k && s.compare(s.size() - k, k, t) == 0; };
+    if (ends(n, ".cr3.old")) return true;
+    const std::string b = n.substr(0, n.size() - 4);
+    // (an earlier build's: the Vita id's, the iOS app's, a file of the Android package's - main.cpp's cr3SetupGame)
+    return b == "pcsg00500" || (b.compare(0, 11, "chaosrings3") == 0 && ends(b, ".app")) ||
+           (b.find("com.square_enix.chaosrings3gp") != std::string::npos && (ends(b, ".obb") || ends(b, ".apk") || ends(b, ".apks") || ends(b, ".xapk")));
+}
 static bool holdsCopy(const std::string& dir) {
     std::error_code ec;
     for (const fs::directory_entry& e : fs::directory_iterator(dir, fs::directory_options::skip_permission_denied, ec)) {
         std::string n = e.path().filename().string();
         std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        std::error_code fe;
+        // (a promote's PCSG00457.old - cut short, PCSG00457 itself gone - read as PCSG00457: a copy where CR3's in it, put back by the next setup)
+        if ((n == "pcsg00457" || n == "pcsg00457.old") && e.is_directory(fe) && !fs::exists(e.path() / "CR3", fe) && !fs::exists(e.path() / "CR3.self", fe)) continue;
+        if (n == "pcsg00457.lock" || n == "pcsg00457.carried") continue;
+        const bool part = n.size() > 5 && n.compare(n.size() - 5, 5, ".part") == 0, old = n.size() > 4 && n.compare(n.size() - 4, 4, ".old") == 0;
+        if (part || (old && n != "pcsg00457.old" && !ownOld(n))) continue;
         if (n != "readme.txt" && !n.empty() && n[0] != '.') return true;
     }
     return false;
 }
 
-// a folder with a release in it, a few folders down at most: a CRDB.*.mvgl, Android's main.*.mvgl, an OBB or an .apks (an
-// older place's name alone - a "data" folder in the home folder, a double-click's working folder - is no copy)
+// a folder with a release in it, a few folders down at most: a CRDB.*.mvgl, Android's main.*.mvgl, an OBB or an
+// .apk / .apks / .xapk, each a file (an older place's name alone - a "data" folder in the home folder, a
+// double-click's working folder - is no copy)
 static bool holdsRelease(const std::string& dir) {
     std::error_code ec;
     if (fs::is_regular_file(dir, ec)) return true; // (an archive given by its own name)
@@ -98,7 +118,10 @@ static bool holdsRelease(const std::string& dir) {
         std::string n = it->path().filename().string();
         std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return char(std::tolower(c)); });
         const auto ends = [&](const char* t) { const size_t k = std::strlen(t); return n.size() >= k && n.compare(n.size() - k, k, t) == 0; };
-        if (((n.compare(0, 5, "crdb.") == 0 || n.compare(0, 5, "main.") == 0) && ends(".mvgl")) || ends(".obb") || ends(".apks")) return true;
+        std::error_code fe;
+        if ((((n.compare(0, 5, "crdb.") == 0 || n.compare(0, 5, "main.") == 0) && ends(".mvgl")) || ends(".obb") || ends(".apks") || ends(".apk") ||
+             ends(".xapk")) && it->is_regular_file(fe))
+            return true;
     }
     return false;
 }
@@ -147,7 +170,7 @@ uint64_t sizeOf(std::FILE* f) {
 struct ZipItem {
     std::string name;
     uint16_t method = 0;
-    uint32_t packed = 0, unpacked = 0;
+    uint32_t packed = 0, unpacked = 0, crc = 0;
     uint64_t data = 0; // (in the host file)
 };
 // the entries of a zip at `base` (`size` long) in its host file - an .apks' APKs are zips stored in it
@@ -168,7 +191,7 @@ bool zipItems(std::FILE* f, uint64_t base, uint64_t size, std::vector<ZipItem>& 
         if (le32(&d[p]) != 0x02014b50) break;
         ZipItem e;
         e.method = le16(&d[p + 10]);
-        e.packed = le32(&d[p + 20]), e.unpacked = le32(&d[p + 24]);
+        e.crc = le32(&d[p + 16]), e.packed = le32(&d[p + 20]), e.unpacked = le32(&d[p + 24]);
         const uint16_t nameLen = le16(&d[p + 28]), extraLen = le16(&d[p + 30]), commentLen = le16(&d[p + 32]);
         const uint32_t local = le32(&d[p + 42]);
         e.name.assign(reinterpret_cast<const char*>(&d[p + 46]), std::min<size_t>(nameLen, d.size() - p - 46));
@@ -234,7 +257,8 @@ bool readFromAndroidApk(const std::string& apk, const std::string& name, std::ve
 }
 
 // `name` from the game's own APK inside an .apks / .xapk (stored there, as they are): the APK with
-// the game's library, its entry read in place
+// the game's library, its entry read in place. One packed in it (deflated: APKPure's .xapk) is read
+// from its copy Database::open unpacked into unpacked/ beside the bundle, if that's whole and that member's
 bool readFromBundle(const std::string& bundle, const std::string& name, std::vector<uint8_t>& out) {
     std::FILE* f = std::fopen(bundle.c_str(), "rb");
     if (!f) return false;
@@ -242,7 +266,18 @@ bool readFromBundle(const std::string& bundle, const std::string& name, std::vec
     bool ok = false;
     if (zipItems(f, 0, sizeOf(f), apks))
         for (const ZipItem& a : apks) {
-            if (a.method != 0 || a.packed != a.unpacked || a.name.size() < 4 || a.name.compare(a.name.size() - 4, 4, ".apk") != 0) continue;
+            if (a.name.size() < 4 || a.name.compare(a.name.size() - 4, 4, ".apk") != 0) continue;
+            if (a.method != 0 || a.packed != a.unpacked) {
+                std::vector<std::string> names;
+                for (const ZipItem& m : apks) names.push_back(m.name);
+                const std::string in = unpackedApkName(a.name, names), copy = folderOf(bundle) + "/unpacked/" + in;
+                if (a.method == 8 && !in.empty() && unpackedCopyMatches(copy, bundle, a.crc, a.packed, a.unpacked) &&
+                    readFromAndroidApk(copy, name, out)) {
+                    ok = true;
+                    break;
+                }
+                continue;
+            }
             std::vector<ZipItem> in;
             if (!zipItems(f, a.data, a.packed, in)) continue;
             const bool game = std::any_of(in.begin(), in.end(), [](const ZipItem& e) { return e.name == kAndroidLibrary; });
@@ -258,6 +293,85 @@ bool readFromBundle(const std::string& bundle, const std::string& name, std::vec
     return ok;
 }
 } // namespace
+
+namespace {
+std::string stampText(const std::string& bundle, uint32_t crc, uint64_t packed, uint64_t size) {
+    char line[64];
+    std::snprintf(line, sizeof line, "%08x %llu %llu\n", unsigned(crc), static_cast<unsigned long long>(packed),
+                  static_cast<unsigned long long>(size));
+    return std::string("CR3-U unpacked 1\n") + line + fs::u8path(bundle).filename().u8string() + "\n";
+}
+} // namespace
+
+bool stampUnpackedCopy(const std::string& copy, const std::string& bundle, uint32_t crc, uint64_t packed, uint64_t size) {
+    const std::string stamp = copy + ".stamp", part = stamp + ".part", text = stampText(bundle, crc, packed, size);
+    std::FILE* o = std::fopen(part.c_str(), "wb");
+    if (!o) return false;
+    bool ok = std::fwrite(text.data(), 1, text.size(), o) == text.size();
+    ok = std::fclose(o) == 0 && ok;
+    std::error_code ec;
+    if (ok) fs::rename(part, stamp, ec), ok = !ec;
+    if (!ok) fs::remove(part, ec);
+    return ok;
+}
+
+std::string unpackedApkName(const std::string& member, const std::vector<std::string>& members) {
+    auto fileName = [](const std::string& n) {
+        const size_t slash = n.find_last_of("/\\");
+        return slash == std::string::npos ? n : n.substr(slash + 1);
+    };
+    auto lowered = [](std::string n) {
+        std::transform(n.begin(), n.end(), n.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+        return n;
+    };
+    const std::string own = lowered(fileName(member));
+    size_t sharing = 0; // (APKs of that file name - a case-blind file system's copy is one for "Base.apk" and "base.apk")
+    for (const std::string& m : members) {
+        const std::string n = lowered(fileName(m));
+        sharing += n == own && n.size() >= 4 && n.compare(n.size() - 4, 4, ".apk") == 0;
+    }
+    if (sharing <= 1) { // (its file name alone - a drive's "C:base.apk" too would leave unpacked/: none)
+        const std::string n = fileName(member);
+        return n.empty() || n == "." || n == ".." || n.find(':') != std::string::npos ? std::string() : n;
+    }
+    std::string path;
+    for (size_t from = 0;;) {
+        const size_t to = member.find_first_of("/\\", from);
+        const std::string part = member.substr(from, to == std::string::npos ? std::string::npos : to - from);
+        if (part.empty() || part == "." || part == ".." || part.find(':') != std::string::npos) return {};
+        path += (path.empty() ? "" : "/") + part;
+        if (to == std::string::npos) return path;
+        from = to + 1;
+    }
+}
+
+bool unpackedCopyMatches(const std::string& copy, const std::string& bundle, uint32_t crc, uint64_t packed, uint64_t size) {
+    std::error_code ec;
+    if (!fs::is_regular_file(copy, ec) || fs::file_size(copy, ec) != size || ec) return false;
+    const std::string want = stampText(bundle, crc, packed, size);
+    if (std::FILE* s = std::fopen((copy + ".stamp").c_str(), "rb")) {
+        char buf[1024];
+        const size_t n = std::fread(buf, 1, sizeof buf, s);
+        std::fclose(s);
+        if (std::string(buf, n) == want) return true;
+    }
+#ifdef CR3_HAVE_ZLIB
+    // (no stamp, or another's - an older start's copy, another bundle's of that name -: the copy's own bytes, once)
+    std::FILE* f = std::fopen(copy.c_str(), "rb");
+    if (!f) return false;
+    std::vector<uint8_t> buf(1 << 20);
+    uLong c = crc32(0L, Z_NULL, 0);
+    uint64_t total = 0;
+    for (size_t n; (n = std::fread(buf.data(), 1, buf.size(), f)) > 0; total += n) c = crc32(c, buf.data(), uInt(n));
+    const bool read = !std::ferror(f);
+    std::fclose(f);
+    if (!read || total != size || uint32_t(c) != crc) return false;
+    stampUnpackedCopy(copy, bundle, crc, packed, size); // (if it can't be written: checked again next time)
+    return true;
+#else
+    return false;
+#endif
+}
 
 bool androidFile(const std::string& archivePath, const std::string& name, std::vector<uint8_t>& out, std::string* from) {
     // (the folder given - android/, as a start finds it -, else the given file's)
@@ -279,6 +393,9 @@ bool androidFile(const std::string& archivePath, const std::string& name, std::v
     };
     if (!isDirectory && (endsWith(archivePath, ".apk") || endsWith(archivePath, ".apks") || endsWith(archivePath, ".xapk")) &&
         readPackage(archivePath)) return true;
+    // (a bundle given by its name holds the release's APKs itself: never another bundle's library
+    // instead. An .apk given may be a base.apk whose library is in a split beside it - those looked at)
+    if (!isDirectory && (endsWith(archivePath, ".apks") || endsWith(archivePath, ".xapk"))) return false;
     // Database::open also finds packages below the release folder, including unpacked split APKs.
     for (const std::string& path : androidPackagesIn(dir, isDirectory ? 8 : 1))
         if (path != archivePath && readPackage(path)) return true;
@@ -306,18 +423,29 @@ bool findStaffRoll(const std::vector<uint8_t>& b, std::vector<std::string>& line
         bool ok = true;
         for (int k = 1; k < 4 && ok; ++k) ok = int64_t(word(o + 4 * size_t(k))) - at[k] == delta;
         if (!ok) continue;
-        lines.clear();
-        for (size_t i = 0; i < 544 && ok; ++i) { // (a run of words that only looks so: not every one a string)
+        // (a run of words that only looks so: not every one a string - each one ended by a 0 inside
+        // the binary, a line no longer than a credit's, the whole roll no more than one; the lines
+        // kept from an earlier run untouched until one has passed)
+        constexpr size_t kLine = 1024, kRoll = 1 << 20;
+        std::vector<std::string> found;
+        size_t total = 0;
+        for (size_t i = 0; i < 544 && ok; ++i) {
             const int64_t s = int64_t(word(o - 544 * 4 + 4 * i)) - delta;
             if (s < 0 || size_t(s) >= b.size()) {
                 ok = false;
                 break;
             }
-            std::string t;
-            for (size_t c = size_t(s); c < b.size() && b[c]; ++c) t += char(b[c]);
-            lines.push_back(t);
+            const uint8_t* at = &b[size_t(s)];
+            const void* nul = std::memchr(at, 0, std::min(b.size() - size_t(s), kLine + 1));
+            const size_t len = nul ? size_t(static_cast<const uint8_t*>(nul) - at) : kLine + 1;
+            if (len > kLine || (total += len) > kRoll) {
+                ok = false;
+                break;
+            }
+            found.emplace_back(reinterpret_cast<const char*>(at), len);
         }
         if (!ok) continue;
+        lines = std::move(found);
         if (figures)
             for (int k = 0; k < 4; ++k) figures[k] = kNames[k];
         return true;

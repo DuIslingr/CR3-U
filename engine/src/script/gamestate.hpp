@@ -64,7 +64,7 @@ struct GameState {
         int kills = 0, maxDamage = 0, vsMatches = 0, genesObtained = 0, merges = 0, fusions = 0;
     } cr3Records;
     int cr3GeneUid = 0; // (the last gene uid given)
-    int geneUid(Cr3Gene& g) { return g.uid > 0 ? g.uid : (g.uid = ++cr3GeneUid); }
+    int geneUid(Cr3Gene& g); // (its uid; one given it - the counter's next - if it has none)
     // a character's gene (its index in cr3Genes; -1 none) and a gene's wearer (0 none)
     int wornGene(int ch) {
         const auto it = cr3GeneOf.find(ch);
@@ -297,8 +297,10 @@ struct GameState {
     bool load(const std::string& text, std::map<std::string, std::string>* extra = nullptr, std::string* error = nullptr);
     bool parse(const std::string& text, std::map<std::string, std::string>* extra, std::string* error); // (load's: over this copy)
     bool flag(int n) const { return n >= 0 && size_t(n) < flags.size() && flags[size_t(n)]; }
+    // (flags below 0x10000 alone - the most load() reads back: none set that a save would drop, nor a
+    // script's huge number growing the table)
     void setFlag(int n, bool on) {
-        if (n < 0) return;
+        if (n < 0 || n >= 0x10000) return;
         if (size_t(n) >= flags.size()) flags.resize(size_t(n) + 1);
         flags[size_t(n)] = on;
     }

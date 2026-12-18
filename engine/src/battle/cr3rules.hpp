@@ -520,9 +520,10 @@ public:
     // its status effect - one held gains an accumulation alone - and its kind 61 takes it away. total: the trigger's HP change
     // (+0x1c: a command's on it, below 0 damage - condition 29); other: the other unit (condition 23 - the command's source).
     // hit: triggers 7 / 8's BtlDamageTarget parts (conditions 9 .. 14, 16). The newly enabled skills' kinds 97 .. 101 / 126
-    // commands returned (kind, command)
+    // commands returned (kind, command); fired: the skills enabled now, in the unit's order
     std::vector<std::pair<int, int>> triggerSkills(int fighter, int trigger, int attackKind = 0, bool downed = false, int command = -1,
-                                                   int total = 0, int other = -1, const Cr3TriggerHit* hit = nullptr);
+                                                   int total = 0, int other = -1, const Cr3TriggerHit* hit = nullptr,
+                                                   std::vector<int>* fired = nullptr);
     // BtlStatusEffectUtility::GetCommandChange 0x9b1f30: the unit's first enabled status effect - in the list's slot order,
     // StatusEffect +0x04 - with a kind 120 (0x78) constant of 0 or more: the command it plays instead; -1 none
     int commandChange(const Cr3Fighter& f) const;

@@ -166,8 +166,9 @@ public:
     virtual void updateVertices(GpuMesh& mesh, const std::vector<uint8_t>& vertices) = 0;
     virtual void destroy(GpuMesh& mesh) = 0;
 
-    // A frame: colour cleared to black, depth to 1. endFrame shows it when `present`; either
-    // way readPixels can read it back afterwards.
+    // A frame: colour cleared to black, depth to 1. endFrame shows it when `present`; after
+    // endFrame(false) readPixels can read it back (after a present, OpenGL's back buffer is
+    // undefined: read before showing it).
     virtual void beginFrame(int drawableW, int drawableH) = 0;
     virtual void endFrame(bool present) = 0;
     // The window's drawing surface may be another now (the app back from a phone's background): the

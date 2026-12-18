@@ -35,7 +35,9 @@ folder's if that one can't be written), the same layout as putting them there by
 
 - **iOS** - the `.ipa` (or any file in its unpacked `.app`): unpacked into `ios/`;
 - **Android** - the `.apks` (or the `base.apk` with its asset packs, all at once): copied into `android/`
-  (an APK beside them that carries the game's package goes along; another game's is refused);
+  (an APK beside them that carries the game's package goes along; another game's is refused). `android/.cr3.placed`
+  (and `ios/.cr3.placed`) list what the setup put there, so that `--prepare` from another copy sets aside this game's
+  files alone, not another port's in the same folder;
 - **Vita** - Vita3K's folder with the game installed (its own, the folder its `config.yml` names as
   `pref-path`, or `ux0`), or the game's own `PCSG00500` folder: copied into `vita/PCSG00500/` as Vita3K installs
   it (`eboot.bin`, `sce_sys/`, the game's folder); the Prequel Trilogy's `PCSG00457` too (into `vita/PCSG00457/`,
@@ -100,9 +102,9 @@ is the installed, decrypted title - or a NoNpDrm dump's folder as it was dumped,
 `app/`, and `addcont/` beside it for the Prequel Trilogy's add-on): the start that finds it - or the
 "Could not find your copy" box's *Look again* - decrypts it into `vita/` (on a phone too; it needs the
 space for the decrypted copy), and the dump can be deleted then. An `.ipa` dropped into `ios/` is
-unpacked there the same way, once (`ios/.unpacked` lists those done).
+unpacked there the same way, once (`ios/.cr3.unpacked` lists those done).
 A dump packed in an archive (.zip, .rar, .7z, .vpk) is chosen in the first start's setup - or copied
-into `vita/`, where the next start unpacks it (this game's parts alone, once: `vita/.unpacked` lists
+into `vita/`, where the next start unpacks it (this game's parts alone, once: `vita/.cr3.unpacked` lists
 those done) and installs it as a dump folder copied in; the archive can be deleted then.
 The release downloads come with these folders made, each with a `README.txt` saying what
 goes in it.

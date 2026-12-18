@@ -73,6 +73,15 @@ int main() {
                   !kit.cr3Weapon.count(7) && !kit.cr3Armour.count(7) && kit.cr3Weapon[8] == 316,
               "a damaged team level and worn ids are refused, a real id kept");
     }
+    { // (the gene uid counter at INT_MAX - a damaged save's: a new gene the lowest uid nothing holds, never ++ past it)
+        game::GameState u;
+        u.cr3GeneUid = 2147483647;
+        u.cr3Genes.resize(3);
+        u.cr3Genes[0].uid = 1, u.cr3Genes[1].uid = 2147483647, u.cr3Genes[2].uid = 0;
+        u.cr3GeneOf[1] = 2; // (a wearer's uid with no gene: not given again)
+        check(u.geneUid(u.cr3Genes[2]) == 3 && u.cr3Genes[2].uid == 3 && u.cr3GeneUid == 2147483647,
+              "a gene uid past INT_MAX's counter: the lowest free one");
+    }
     std::printf("save integrity: %zu bytes, %d cuts refused; %d problems\n", text.size(), refused, problems);
     return problems ? 1 : 0;
 }

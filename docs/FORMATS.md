@@ -1311,7 +1311,9 @@ frame n + 1; from 14 on `sp_list_02`'s, frame n - 13), its ticket (`comListTicke
 `comListNumC_num00`: the sheet's entries won, a slash - `comNum00_fr00` frame 34 - and its count, two
 places each, digit d frame 10 + d, a leading zero blank; frame 0 once all are won), `comListHit` with
 its hit flag and the dungeon's name (size 29) at `typeM_L00`. Its item sheet is the dungeon's place
-in the table (DAT_0141dae8 + n x 0x150). The planet turns to the focused dungeon, its ring on; the
+in the table (DAT_0141dae8 + n x 0x150) - wrong from point 13 on, as World_Dungeon_Tbl holds dungeon
+14 twice (no d15 sheet), so each later ticket counts another dungeon's; the port counts
+`worldCollectSheet(point)`, the sheet the row's gift opens (below). The planet turns to the focused dungeon, its ring on; the
 map name hidden. A tap on the focused row: its levels - back (or no when asked) returns to the list,
 its focus kept (Update 0xb / 0xc: 0x490 clear); on the next or the one before: scrolled to it
 (com_002). Its back: the planet (SetReturnWorldMap). Its OneHelpMenu (btHelpMenu at btHelpPosition's

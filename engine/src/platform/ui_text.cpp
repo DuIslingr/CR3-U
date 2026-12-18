@@ -134,7 +134,10 @@ std::vector<std::pair<std::string, std::string>> parsePo(const std::string& text
             }
         } else {
             field = 3; // msgctxt, msgid_plural, msgstr[n]: not used by the ports
-            if (line.compare(0, 8, "msgctxt ") == 0) fuzzy = true; // (a context would make the key ambiguous: left out)
+            if (line.compare(0, 8, "msgctxt ") == 0) { // (a context would make the key ambiguous: left out)
+                if (haveEntry && field >= 2) finish(); // (it starts the next entry: the one before kept)
+                fuzzy = true, field = 3;
+            }
         }
         if (end >= text.size()) break;
     }
@@ -218,7 +221,7 @@ std::string trf(const char* pattern, std::initializer_list<std::string> args) {
         if (p[i] == '{') {
             size_t j = i + 1;
             while (j < p.size() && p[j] >= '0' && p[j] <= '9') ++j;
-            if (j > i + 1 && j < p.size() && p[j] == '}') {
+            if (j > i + 1 && j - i - 1 <= 6 && j < p.size() && p[j] == '}') { // (a translation's overlong index: left as text, stoul can't throw)
                 const size_t k = size_t(std::stoul(p.substr(i + 1, j - i - 1)));
                 if (k < a.size()) {
                     out += a[k];

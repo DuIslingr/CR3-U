@@ -1,6 +1,17 @@
 // Synthetic exports only. These tests need no game assets or display server.
 #include "platform/vita_import_ui.hpp"
+#include <cstdlib>
 #include <iostream>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+#ifdef CR_HAVE_LIBARCHIVE
+#include <archive.h>
+#include <archive_entry.h>
+#endif
 
 using namespace vitaimport;
 void check(bool good, const char *message) {
@@ -61,7 +72,123 @@ Bytes encoded(const std::string &json, bool compressed) {
     out.insert(out.end(), body.begin(), body.end());
     return out;
 }
-int main() {
+#ifdef CR_HAVE_LIBARCHIVE
+// an export's archive as a phone's user would pack it: zip or 7z, its entries' names as given (a link's
+// data its target)
+struct Packed {
+    std::string name, data;
+    bool link = false;
+};
+void pack(const fs::path &p, const std::vector<Packed> &entries, bool sevenZip = false) {
+    archive *a = archive_write_new();
+    check(a && (sevenZip ? archive_write_set_format_7zip(a) : archive_write_set_format_zip(a)) == ARCHIVE_OK, "archive format");
+    check(archive_write_open_filename(a, p.u8string().c_str()) == ARCHIVE_OK, "archive open");
+    for (const auto &en : entries) {
+        archive_entry *e = archive_entry_new();
+        archive_entry_set_pathname(e, en.name.c_str());
+        archive_entry_set_perm(e, 0644);
+        if (en.link) {
+            archive_entry_set_filetype(e, AE_IFLNK);
+            archive_entry_set_symlink(e, en.data.c_str());
+            archive_entry_set_size(e, 0);
+        } else {
+            archive_entry_set_filetype(e, AE_IFREG);
+            archive_entry_set_size(e, la_int64_t(en.data.size()));
+        }
+        check(archive_write_header(a, e) == ARCHIVE_OK, "archive entry");
+        if (!en.link && !en.data.empty())
+            check(archive_write_data(a, en.data.data(), en.data.size()) == la_ssize_t(en.data.size()), "archive data");
+        archive_entry_free(e);
+    }
+    check(archive_write_close(a) == ARCHIVE_OK, "archive close");
+    archive_write_free(a);
+}
+// an export whose save comes after `pad` zero bytes in notes.dat (written a MB at a time): what passing over notes.dat
+// decodes - all of it, in a solid 7z
+void packPadded(const fs::path &p, uint64_t pad, const std::string &save, bool sevenZip) {
+    archive *a = archive_write_new();
+    check(a && (sevenZip ? archive_write_set_format_7zip(a) : archive_write_set_format_zip(a)) == ARCHIVE_OK, "archive format");
+    if (sevenZip) // (one solid folder still; deflate: quicker to make than LZMA)
+        check(archive_write_set_format_option(a, "7zip", "compression", "deflate") == ARCHIVE_OK, "archive compression");
+    check(archive_write_open_filename(a, p.u8string().c_str()) == ARCHIVE_OK, "archive open");
+    const std::string zeros(1u << 20, '\0');
+    for (const auto &[name, size] : {std::pair<const char *, uint64_t>{"PCSG00457/notes.dat", pad}, {"PCSG00457/SAVEDATA0031.bin", save.size()}}) {
+        archive_entry *e = archive_entry_new();
+        archive_entry_set_pathname(e, name);
+        archive_entry_set_perm(e, 0644);
+        archive_entry_set_filetype(e, AE_IFREG);
+        archive_entry_set_size(e, la_int64_t(size));
+        check(archive_write_header(a, e) == ARCHIVE_OK, "archive entry");
+        if (size == pad)
+            for (uint64_t left = pad; left;) {
+                const size_t n = size_t(std::min<uint64_t>(left, zeros.size()));
+                check(archive_write_data(a, zeros.data(), n) == la_ssize_t(n), "archive data");
+                left -= n;
+            }
+        else
+            check(archive_write_data(a, save.data(), save.size()) == la_ssize_t(save.size()), "archive data");
+        archive_entry_free(e);
+    }
+    check(archive_write_close(a) == ARCHIVE_OK, "archive close");
+    archive_write_free(a);
+}
+// an archive import's folders left under the profile's
+int leftovers(const fs::path &d) {
+    int n = 0;
+    for (const auto &f : fs::directory_iterator(d))
+        n += f.path().filename().u8string().rfind(".vita-import-archive-", 0) == 0;
+    return n;
+}
+#endif
+// An import the app is stopped in: a child run of this test puts `stopAfter` of these in place, then
+// ends at once - no rollback, no cleanup -, as a process killed there would
+Plan interruptedPlan() {
+    Plan p;
+    p.slots = 3;
+    p.files = {{"save1.txt", "new 1"}, {"save2.txt", "new 2"}, {"save3.txt", "new 3"}, {"vita-slot1.json", "{\"new\":1}"}};
+    return p;
+}
+int interruptedChild(const std::string &dest, int stopAfter) {
+    install(interruptedPlan(), dest, [&](size_t placed) {
+        if (int(placed) == stopAfter)
+            std::_Exit(7);
+    });
+    return 0;
+}
+// the child run with its arguments as they are - no shell between: a path holding $, %, ` or quotes reaches it whole -;
+// its exit status (7: it stopped where it was asked to), -1 if it didn't run
+int installStopped(const char *self, const fs::path &dest, int stopAfter) {
+    const std::string to = dest.u8string(), after = std::to_string(stopAfter);
+#ifdef _WIN32
+    // (_spawnv joins its arguments with spaces: each quoted - a path holds no '"', and this one ends in no '\')
+    const std::string exe = "\"" + std::string(self) + "\"", where = "\"" + to + "\"";
+    const char *args[] = {exe.c_str(), "--interrupted-install", where.c_str(), after.c_str(), nullptr};
+    return int(_spawnv(_P_WAIT, self, args));
+#else
+    const pid_t child = fork();
+    if (child < 0)
+        return -1;
+    if (child == 0) {
+        execl(self, self, "--interrupted-install", to.c_str(), after.c_str(), static_cast<char *>(nullptr));
+        _exit(127);
+    }
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0)
+        if (errno != EINTR)
+            return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+}
+fs::path only(const fs::path &d, const std::string &prefix) {
+    fs::path found;
+    for (const auto &f : fs::directory_iterator(d))
+        if (f.is_directory() && f.path().filename().u8string().rfind(prefix, 0) == 0)
+            found = f.path();
+    return found;
+}
+int main(int argc, char **argv) {
+    if (argc == 4 && std::string(argv[1]) == "--interrupted-install")
+        return interruptedChild(argv[2], std::atoi(argv[3]));
     const fs::path root = fs::temp_directory_path() / ("vita-import-test-" + unique());
     try {
         fs::create_directories(root);
@@ -158,13 +285,288 @@ int main() {
         bad.files = {{"../outside", "invalid"}};
         rejects([&] { install(bad, dest.u8string()); });
         check(!fs::exists(root / "outside"), "Output path escaped profile");
+        // An import stopped after some files are in place (the app killed there): the next start finishes it
+        // from the stage, the previous saves kept in the backup. A staged file not the one the marker records
+        // is never put in place - nor anything else of it -, and the marker stays
+        for (int stopAfter : {1, 2, 4}) {
+            // (a $ in its name: a shell would have made it another path - the child was run as it is)
+            const fs::path cut = root / ("interrupted-$USER-" + std::to_string(stopAfter));
+            fs::create_directory(cut);
+            for (const char *name : {"save1.txt", "save2.txt", "save3.txt"})
+                write(cut / name, std::string("old ") + name);
+            check(installStopped(argv[0], cut, stopAfter) == 7, "The interrupted import didn't stop where it was asked to");
+            check(fs::exists(cut / kPending), "An interrupted import left no marker");
+            const fs::path backup = only(cut, "vita-backup-"), stage = only(cut, ".vita-import-");
+            check(!backup.empty() && !stage.empty(), "An interrupted import's backup and stage");
+            check(content(cut / "save1.txt") == "new 1" && (stopAfter == 4 || content(cut / "save3.txt") == "old save3.txt"),
+                  "The interruption came after the files asked for");
+            const Resumed r = resume(cut.u8string());
+            check(r.outcome == Resumed::Finished, "The next start didn't finish an interrupted import");
+            for (const auto &[name, data] : interruptedPlan().files)
+                check(content(cut / name) == data, "A finished import's file not the imported one");
+            check(!fs::exists(cut / kPending) && !fs::exists(stage), "A finished import's marker or stage left");
+            for (const char *name : {"save1.txt", "save2.txt", "save3.txt"})
+                check(content(backup / name) == std::string("old ") + name, "A finished import's backup changed");
+            check(resume(cut.u8string()).outcome == Resumed::None, "A finished import resumed again");
+        }
+        {
+            const fs::path cut = root / "interrupted-bad-stage";
+            fs::create_directory(cut);
+            for (const char *name : {"save1.txt", "save2.txt", "save3.txt"})
+                write(cut / name, std::string("old ") + name);
+            check(installStopped(argv[0], cut, 1) == 7, "The interrupted import didn't stop where it was asked to");
+            const fs::path backup = only(cut, "vita-backup-"), stage = only(cut, ".vita-import-");
+            check(!stage.empty(), "An interrupted import's stage");
+            write(stage / "save3.txt", "new"); // (cut short: a stage written partly)
+            const Resumed half = resume(cut.u8string());
+            check(half.outcome == Resumed::Partial && half.placed == 1 && fs::path(fs::u8path(half.backup)) == backup,
+                  "A partly staged file was taken, or the import's half in place not told (how many, the backup)");
+            check(content(cut / "save2.txt") == "old save2.txt" && content(cut / "save3.txt") == "old save3.txt" &&
+                      !fs::exists(cut / "vita-slot1.json"),
+                  "An unfinishable import put files in place");
+            check(fs::exists(cut / kPending) && content(backup / "save2.txt") == "old save2.txt",
+                  "An unfinishable import's marker or backup removed");
+            write(stage / "save3.txt", "old 3"); // (its size, other bytes)
+            check(resume(cut.u8string()).outcome == Resumed::Partial && content(cut / "save2.txt") == "old save2.txt",
+                  "A staged file of other bytes was taken");
+            fs::remove(stage / "save3.txt");
+            check(resume(cut.u8string()).outcome == Resumed::Partial, "A missing staged file was passed over");
+            // (the desktop tool's marker: no stage named - left alone)
+            const fs::path tool = root / "interrupted-tool";
+            fs::create_directory(tool);
+            write(tool / "save1.txt", "old");
+            write(tool / kPending, "{\"backup\": null, \"outputs\": [\"save1.txt\"]}\n");
+            check(resume(tool.u8string()).outcome == Resumed::Failed && fs::exists(tool / kPending) &&
+                      content(tool / "save1.txt") == "old",
+                  "The desktop tool's marker was acted on");
+        }
+        {
+            auto stopped = [&](const char *name) { // (an import stopped after its first file, save1.txt)
+                const fs::path cut = root / name;
+                fs::create_directory(cut);
+                for (const char *n : {"save1.txt", "save2.txt", "save3.txt"})
+                    write(cut / n, std::string("old ") + n);
+                check(installStopped(argv[0], cut, 1) == 7, "The interrupted import didn't stop where it was asked to");
+                return cut;
+            };
+            // a slot saved since the import began (a start that couldn't finish it, then play): never replaced by it
+            const fs::path saved = stopped("interrupted-saved-since");
+            write(saved / "save2.txt", "played since");
+            check(resume(saved.u8string()).outcome == Resumed::Partial && content(saved / "save2.txt") == "played since" &&
+                      content(saved / "save3.txt") == "old save3.txt" && fs::exists(saved / kPending),
+                  "A save made since the import began was replaced by it");
+            write(saved / "save2.txt", "old save2.txt"); // (as the import found it: the backup's)
+            check(resume(saved.u8string()).outcome == Resumed::Finished && content(saved / "save2.txt") == "new 2",
+                  "A slot as the import found it wasn't finished");
+            // a slot the import backed up, deleted since (a start that couldn't finish it, then the title's Delete): not
+            // put back by it - the import replaces in one step, so a backed-up slot found gone was deleted, not cut short
+            const fs::path deleted = stopped("interrupted-deleted-since");
+            fs::remove(deleted / "save2.txt");
+            check(resume(deleted.u8string()).outcome == Resumed::Partial && !fs::exists(deleted / "save2.txt") &&
+                      content(deleted / "save3.txt") == "old save3.txt" && fs::exists(deleted / kPending),
+                  "A slot deleted since the import began was put back by it");
+            // an import that put every file in place but couldn't remove its marker, recorded finished (kDone: the marker's
+            // bytes): the next start only removes the marker, the record and the stage - a slot saved since kept, not
+            // taken for a half-finished import
+            const fs::path recorded = root / "interrupted-recorded-finished";
+            fs::create_directory(recorded);
+            for (const char *n : {"save1.txt", "save2.txt", "save3.txt"})
+                write(recorded / n, std::string("old ") + n);
+            check(installStopped(argv[0], recorded, 4) == 7, "The interrupted import didn't stop where it was asked to");
+            write(recorded / kDone, content(recorded / kPending));
+            write(recorded / "save2.txt", "played since");
+            const Resumed finishedBefore = resume(recorded.u8string());
+            check(finishedBefore.outcome == Resumed::Finished && content(recorded / "save2.txt") == "played since" &&
+                      !fs::exists(recorded / kPending) && !fs::exists(recorded / kDone) &&
+                      only(recorded, ".vita-import-").empty(),
+                  "An import recorded finished not just cleaned up at the next start");
+            // a finished record of other bytes (an earlier import's, left over): not this marker's
+            const fs::path staleDone = stopped("interrupted-stale-done");
+            write(staleDone / kDone, "{\"another\": 1}\n");
+            write(staleDone / "save2.txt", "played since");
+            check(resume(staleDone.u8string()).outcome == Resumed::Partial && fs::exists(staleDone / kPending),
+                  "Another marker's finished record taken for this one's");
+            // the desktop tool's marker, recorded finished by the tool: removed, its files as they are
+            const fs::path toolDone = root / "tool-recorded-finished";
+            fs::create_directory(toolDone);
+            write(toolDone / "save1.txt", "imported, then played");
+            write(toolDone / kPending, "{\"backup\": null, \"outputs\": [\"save1.txt\"]}\n");
+            write(toolDone / kDone, content(toolDone / kPending));
+            check(resume(toolDone.u8string()).outcome == Resumed::Finished && !fs::exists(toolDone / kPending) &&
+                      !fs::exists(toolDone / kDone) && content(toolDone / "save1.txt") == "imported, then played",
+                  "The tool's import recorded finished not cleaned up at the next start");
+            // a record's number JSON holds but an int64 doesn't (save2.txt's size 1e16, past 2^53): refused, not thrown -
+            // the import's half in place told -, the marker kept as it is
+            const fs::path huge = stopped("interrupted-huge-number");
+            const std::string record = content(huge / kPending);
+            const size_t at = record.find("\"size\": ", record.find("\"save2.txt\": {"));
+            check(at != std::string::npos, "The marker's size");
+            const std::string bad = record.substr(0, at) + "\"size\": 1e16" + record.substr(record.find(',', at));
+            write(huge / kPending, bad);
+            const Resumed big = resume(huge.u8string());
+            check(big.outcome == Resumed::Partial && content(huge / kPending) == bad && content(huge / "save2.txt") == "old save2.txt",
+                  "A marker's number out of range not refused, or the marker changed");
+            // the profile's import lock held (another start's recovery, the game's or the tool's import): nothing done
+            const fs::path held = stopped("interrupted-locked");
+            {
+                const ImportLock other(held);
+                check(other.held, "The import lock taken");
+                check(resume(held.u8string()).outcome == Resumed::Failed && content(held / "save2.txt") == "old save2.txt",
+                      "An import recovered under another's lock");
+                rejects([&] { install(interruptedPlan(), held.u8string()); });
+                check(content(held / "save2.txt") == "old save2.txt" && fs::exists(held / kPending), "An import ran under another's lock");
+            }
+            check(resume(held.u8string()).outcome == Resumed::Finished && content(held / "save2.txt") == "new 2",
+                  "An import not recovered once the lock was let go");
+            // a new import over a marker its start couldn't finish: that marker kept beside it (its backup's record), the
+            // import done
+            const fs::path over = stopped("interrupted-then-imported");
+            const std::string earlier = content(over / kPending);
+            for (const fs::directory_entry &e : fs::directory_iterator(over)) // (its stage gone: nothing to finish from)
+                if (e.is_directory() && e.path().filename().u8string().rfind(".vita-import-", 0) == 0) fs::remove_all(e.path());
+            install(interruptedPlan(), over.u8string());
+            bool keptEarlier = false;
+            for (const fs::directory_entry &e : fs::directory_iterator(over))
+                keptEarlier = keptEarlier || (e.path().filename().u8string().rfind(".vita-import-pending-", 0) == 0 && content(e.path()) == earlier);
+            check(keptEarlier && content(over / "save2.txt") == "new 2" && !fs::exists(over / kPending),
+                  "A new import lost the record of an earlier unfinished one, or didn't finish");
+            { // a new import over an earlier marker, taken back whole (it fails partway): that marker back in its place
+                const fs::path back = root / "taken-back-over-marker";
+                fs::create_directories(back);
+                const std::string tools = "{\"backup\": null, \"outputs\": [\"save1.txt\"]}";
+                write(back / kPending, tools);
+                write(back / "save1.txt", "old");
+                rejects([&] {
+                    install(interruptedPlan(), back.u8string(), [](size_t n) {
+                        if (n == 2)
+                            throw std::runtime_error("stop");
+                    });
+                });
+                size_t left = 0;
+                for (const fs::directory_entry &e : fs::directory_iterator(back)) {
+                    const std::string n = e.path().filename().u8string();
+                    left += n.rfind(".vita-import-pending-", 0) == 0 || (n.rfind(".vita-import-", 0) == 0 && e.is_directory());
+                }
+                check(content(back / "save1.txt") == "old" && !fs::exists(back / "save2.txt") && content(back / kPending) == tools && left == 0,
+                      "A failed import over an earlier marker didn't put that marker back, or left something");
+            }
+#ifndef _WIN32
+            // a stage whose files can't be moved out (its folder read-only): the slot keeps the previous save - it's
+            // replaced in one step, never removed first
+            if (geteuid() != 0) {
+                const fs::path locked = stopped("interrupted-read-only-stage");
+                const fs::path stage = only(locked, ".vita-import-");
+                fs::permissions(stage, fs::perms::owner_read | fs::perms::owner_exec);
+                const bool partial = resume(locked.u8string()).outcome == Resumed::Partial;
+                fs::permissions(stage, fs::perms::owner_all);
+                check(partial && fs::exists(locked / "save2.txt") && content(locked / "save2.txt") == "old save2.txt",
+                      "A slot removed before its import's file could take its place");
+                check(resume(locked.u8string()).outcome == Resumed::Finished && content(locked / "save2.txt") == "new 2",
+                      "A read-only stage's import not finished once it could be");
+            }
+#endif
+        }
+        std::cout << "interrupted import: finished at the next start, refused from a bad stage passed\n";
         Bytes corrupt = read(root / "PCSG00497/SAVEDATA0001.bin");
         corrupt[100] ^= 1;
         write(root / "PCSG00497/SAVEDATA0001.bin", std::string(corrupt.begin(), corrupt.end()));
         rejects([&] { prepare(root.u8string(), "cr1"); });
         rejects([&] { JsonParser("{\"x\":\"\\ud800\"}").parse(); });
+        // CR3 saves the converter refuses rather than narrowing or shifting: an item's counts past an int, an item
+        // sheet's _id of no word or two, a map number past an int (4294967305 narrowed to 9), a position not numbers
+        const std::string field = R"("savedata":{"main_parties":[1,2,3,4,5],"field":{"nDungeonNum":9,"nAreaNum":1,)";
+        const std::string place = R"("vPosition":[1,2,3],"qRotation":[0,0,0,1]}},"profile":{"teamLevel":139})";
+        auto cr3Save = [&](const std::string &extra, const std::string &f = "", const std::string &p = "") {
+            const std::string json = "{\"flags\":[5]," + (f.empty() ? field : f) + (p.empty() ? place : p) + extra + "}";
+            return thirdGame(JsonParser(json).parse());
+        };
+        check(cr3Save(R"(,"items":[{"masterId":105,"count":3}],"itemsheets":[{"_id":"sheet1","full":0,"items":[1]}])")
+                      .find("cr3item 105 3") != std::string::npos,
+              "A plain CR3 item and item sheet");
+        rejects([&] { cr3Save(R"(,"items":[{"masterId":105,"count":2147483647},{"masterId":105,"count":1}])"); });
+        rejects([&] { cr3Save(R"(,"itemsheets":[{"_id":"","full":0,"items":[1]}])"); });
+        rejects([&] { cr3Save(R"(,"itemsheets":[{"_id":"a b","full":0,"items":[1]}])"); });
+        rejects([&] { cr3Save("", R"("savedata":{"main_parties":[1,2,3,4,5],"field":{"nDungeonNum":4294967305,"nAreaNum":1,)"); });
+        rejects([&] { cr3Save("", "", R"("vPosition":["1",2,3],"qRotation":[0,0,0,1]}},"profile":{"teamLevel":139})"); });
+        // one node budget for the document: an object holding an array of a million numbers refused
+        std::string big = "{\"flags\":[0";
+        for (int k = 0; k < 1000000; ++k)
+            big += ",0";
+        big += "]}";
+        rejects([&] { JsonParser(big).parse(); });
         rejects([&] { inflate("corrupt"); });
         check(read(root / "PCSG00457/SAVEDATA0031.bin") == third, "Source save changed");
+#ifdef CR_HAVE_LIBARCHIVE
+        { // Android's import: the export's folder packed as an archive
+            const std::string save(third.begin(), third.end());
+            const fs::path zipped = root / "export.zip", sevened = root / "export.7z", unpacked = root / "unpacked";
+            pack(zipped, {{"../x/SAVEDATA0031.bin", "escaped"},
+                          {"/abs/SAVEDATA0033.bin", "absolute"},
+                          {"PCSG00457/notes.txt", "not a save"},
+                          {"PCSG00457/SAVEDATA0031.bin.bak", "not a save"},
+                          {"PCSG00457/SAVEDATA0032.bin", "/etc/passwd", true},
+                          {"PCSG00457/SAVEDATA0031.bin", save}});
+            fs::create_directory(unpacked);
+            const auto names = unpackSaves(zipped.u8string(), unpacked.u8string());
+            check(names == std::vector<std::string>{"SAVEDATA0031.bin"}, "Only the archive's saves unpacked");
+            int files = 0;
+            for (const auto &f : fs::directory_iterator(unpacked))
+                files += f.path().filename() == "SAVEDATA0031.bin" ? 1 : 100;
+            check(files == 1 && read(unpacked / "SAVEDATA0031.bin") == third, "Unpacked save flat and whole");
+            check(!fs::exists(root / "x") && !fs::exists(root / "SAVEDATA0031.bin"), "Archive entry escaped its folder");
+            pack(sevened, {{"SAVEDATA0031.bin", save}}, true);
+            fs::remove_all(unpacked);
+            fs::create_directory(unpacked);
+            check(unpackSaves(sevened.u8string(), unpacked.u8string()).size() == 1 && read(unpacked / "SAVEDATA0031.bin") == third,
+                  "A 7z export's save");
+
+            const fs::path profile = root / "archive-profile";
+            fs::create_directories(profile / ".vita-import-archive-stale");
+            const Plan fromArchive = prepareArchive(zipped.u8string(), profile.u8string(), "cr3");
+            check(fromArchive.slots == 1 && fromArchive.files.at("save1.txt").find("area d0502") != std::string::npos,
+                  "Archive import prepared");
+            check(leftovers(profile) == 0, "Archive import folder left behind");
+            { // (another run's preparation under way - the profile's import lock held, its folder there -: refused, its folder kept)
+                const ImportLock other(profile);
+                check(other.held, "The import lock taken");
+                fs::create_directories(profile / ".vita-import-archive-another-run");
+                rejects([&] { prepareArchive(zipped.u8string(), profile.u8string(), "cr3"); });
+                check(fs::exists(profile / ".vita-import-archive-another-run"), "Another run's archive preparation swept");
+            }
+            fs::remove_all(profile / ".vita-import-archive-another-run");
+            Session ui;
+            ui.game = "cr3";
+            ui.scratch = profile.u8string();
+            ui.prepareArchivePick(sevened.u8string());
+            check(ui.state == Session::Confirm && ui.plan.slots == 1, "Archive import confirmation");
+            ui.cancel();
+            const fs::path none = root / "none.zip", broken = root / "broken.zip", twice = root / "twice.zip", large = root / "large.zip";
+            pack(none, {{"PCSG00457/notes.txt", "not a save"}});
+            ui.prepareArchivePick(none.u8string());
+            check(ui.state == Session::Result && ui.message.find("No gameplay saves") != std::string::npos, "Archive without saves");
+            write(broken, "not an archive");
+            ui.prepareArchivePick(broken.u8string());
+            check(ui.state == Session::Result && ui.message.find("The archive can't be read") != std::string::npos, "Broken archive");
+            ui.prepareArchivePick((root / "missing.zip").u8string());
+            check(ui.state == Session::Result && !ui.succeeded, "Missing archive");
+            check(leftovers(profile) == 0, "Failed archive import folder left behind");
+            pack(twice, {{"a/SAVEDATA0031.bin", save}, {"b/SAVEDATA0031.bin", save}});
+            rejects([&] { prepareArchive(twice.u8string(), profile.u8string(), "cr3"); });
+            pack(large, {{"SAVEDATA0031.bin", std::string(9u << 20, '\0')}});
+            rejects([&] { prepareArchive(large.u8string(), profile.u8string(), "cr3"); });
+            // (what isn't a save, as decoded, bounded too: a small archive's gigabytes of padding before its save refused)
+            const fs::path padded = root / "padded.7z";
+            packPadded(padded, 1u << 20, save, true);
+            fs::remove_all(unpacked);
+            fs::create_directory(unpacked);
+            check(unpackSaves(padded.u8string(), unpacked.u8string()).size() == 1, "A save after a MB of padding");
+            packPadded(padded, (256u << 20) + 1, save, true);
+            check(fs::file_size(padded) < (1u << 20), "the padded 7z is small");
+            rejects([&] { prepareArchive(padded.u8string(), profile.u8string(), "cr3"); });
+            check(leftovers(profile) == 0, "Refused archive import folder left behind");
+            std::cout << "archive: saves only, flat, 7z, prepared, folder removed, refusals passed\n";
+        }
+#endif
         fs::remove_all(root);
         std::cout << "Native Vita import checks passed\n";
         return 0;

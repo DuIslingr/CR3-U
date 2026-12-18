@@ -34,7 +34,7 @@ bool findMapTable(const std::vector<uint8_t>& d, std::vector<MapInfo>& out) {
         m.figure2 = d[at + 0x17] != 0;
         out.push_back(std::move(m));
     }
-    return !out.empty();
+    return out.size() >= 2; // (its first two records the ones it was found by - one alone: cut short, not the table)
 }
 
 std::vector<std::string> mapTableCandidates(const std::string& archivePath) {
@@ -46,6 +46,7 @@ std::vector<std::string> mapTableCandidates(const std::string& archivePath) {
         const std::string parent = dir.substr(0, up);
         const size_t up2 = parent.find_last_of("/\\");
         if (up2 != std::string::npos) out.push_back(parent.substr(0, up2) + "/eboot.bin"); // <app>/CR3/resources/
+        else if (!parent.empty()) out.push_back("./eboot.bin"); // (CR3/resources/ given relative: <app> the working folder)
     }
     return out;
 }

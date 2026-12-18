@@ -76,6 +76,7 @@ void Viewer::stepLanguage(int by) {
     if (languages.size() < 2) return;
     const size_t n = languages.size();
     useLanguage((languageIndex + n + size_t(by % int(n) + int(n))) % n, true);
+    languageForRun = false; // (the player's choice: saved with the options from now on, --language's or not)
     settings.language = int(languages[languageIndex].id) + 1; // (kept for the next start)
     saveSettings();
 }
@@ -83,6 +84,7 @@ void Viewer::stepLanguage(int by) {
 // the save's slot (the options it stores): the language with it, the one in use if it has it
 void Viewer::languageFromSlot() {
     if (languages.empty()) return;
+    if (languageForRun) return (void)(languageSaved = optionLanguage, optionLanguage = languages[languageIndex].slot); // (--language's: kept for the run)
     if (languages[languageIndex].slot == optionLanguage) return;
     for (size_t i = 0; i < languages.size(); ++i)
         if (languages[i].slot == optionLanguage) return useLanguage(i, dev != nullptr);
@@ -187,7 +189,10 @@ void Viewer::openManual() {
     if (archive.read("message\\instructions.dat", d)) {
         auto u32 = [&](size_t o) { return o + 4 <= d.size() ? uint32_t(d[o] | d[o + 1] << 8 | d[o + 2] << 16 | uint32_t(d[o + 3]) << 24) : 0u; };
         const size_t records = u32(0), strings = u32(4);
-        for (uint32_t k = 0, n = u32(8); k < n; ++k) {
+        // (the records the file holds, at most: a count past its end read as zeros - flag 0, every one listed - would
+        // list that many)
+        const size_t fit = records < d.size() ? (d.size() - records) / 0x28 : 0;
+        for (uint32_t k = 0, n = uint32_t(std::min<size_t>(u32(8), fit)); k < n; ++k) {
             const size_t r = records + size_t(k) * 0x28;
             const int flag = int(u32(r + 0x20));
             if (flag != 0 && !game.flag(flag)) continue; // (Cr3UtilFlagCheck)
@@ -1116,9 +1121,14 @@ void Viewer::campPress(int id) {
     }
     if (campList == 17) {
         if (id == 100) campEquipBack();
-        else if (campTakeSopia && (id == 7201 || id == 7202)) campTakeAnswer(id == 7201);
-        else if (id >= 7300 && id < 7310 && !campEquipMode) { if (id - 7300 != campEquipChar) audio.playSe(0xb7, false); campEquipChar = id - 7300; }
+        else if (campTakeSopia) { // (the question up: its Yes / No alone - a row under it would change the slot it answers for)
+            if (id == 7201 || id == 7202) campTakeAnswer(id == 7201);
+        } else if (id >= 7300 && id < 7310 && !campEquipMode) { if (id - 7300 != campEquipChar) audio.playSe(0xb7, false); campEquipChar = id - 7300; }
         else if (id >= 300 && id < 500) campEquipPick(id);
+        else if (id > 0 && id < 300 && campEquipMode >= 1 && campEquipMode <= 3) { // (a weapon's, armour's or accessory's row: its item id -
+            const std::vector<EquipRow> rows = equipRows();                       // the focused one's tap, drawSkillList's)
+            if (campEquipCursor >= 0 && campEquipCursor < int(rows.size()) && rows[size_t(campEquipCursor)].id == id) campEquipPick(id);
+        }
         return;
     }
     if (id == 100) {
@@ -1991,18 +2001,21 @@ void Viewer::chooseCr3Camp(int id) {
         game.setFlag(42, true), game.setFlag(3505, true);
         SDL_Log("camp: every member wears a gene - flags 42, 3505");
     }
-    if (id == -1) {
-        audio.playSe("com_004", false);
-        cr3Camp.stage = cr3Camp.stage == 3 ? 2 : cr3Camp.stage == 2 ? 1 : 0, cr3Camp.since = 0;
-        if (cr3Camp.stage == 0) SDL_Log("camp: closed (CR3)");
-        return;
-    }
+    // (the screens' own back first - the footer's back tap as their back key: a step back, Options' its write -, not the
+    // camp shut under them)
     if (cr3Camp.stage == 4) return chooseCampItems(id);
     if (cr3Camp.stage == 5) return chooseCampEquip(id);
     if (cr3Camp.stage == 6) return chooseCampGifts(id);
     if (cr3Camp.stage == 7) return chooseCampQuests(id);
     if (cr3Camp.stage == 8) return chooseCampStatus(id);
     if (cr3Camp.stage == 9) return chooseCampOptions(id);
+    if (id == -1) {
+        audio.playSe("com_004", false);
+        if (cr3Camp.stage == 3) cr3Camp.geneTab = 0, cr3Camp.geneListRow = 0; // (Skills not left up under the other card pickers: an item's, My Page's, a disposal's)
+        cr3Camp.stage = cr3Camp.stage == 3 ? 2 : cr3Camp.stage == 2 ? 1 : 0, cr3Camp.since = 0;
+        if (cr3Camp.stage == 0) SDL_Log("camp: closed (CR3)");
+        return;
+    }
     if (cr3Camp.stage == 1 && id >= 200) {
         // (InterfaceMain::Update 0x1d: by the button's place - 0 Items, 1 Equipment, 2 Gene Swap,
         // 3 Fuse Gifts, 4 Quests, 5 Status, 6 Options)
@@ -2223,8 +2236,10 @@ bool Viewer::cr3CampKey(SDL_Keycode key) {
                 inspectGene(game.cr3Genes[size_t(g)].master, g);
             }
             SDL_Log("camp: gene skill focus %d", cr3Camp.geneSkill);
-        } else if ((up || down) && n > 0) chooseCr3Camp(kTapCard + std::clamp(cr3Camp.focus + (down ? 1 : -1), 0, n - 1));
-        else if (enter && n > 0) chooseCr3Camp(kTapCard + cr3Camp.focus);
+        } else if (up || down) { // (only a move: the card already focused would be worn - Enter's)
+            const int to = n > 0 ? std::clamp(cr3Camp.focus + (down ? 1 : -1), 0, n - 1) : cr3Camp.focus;
+            if (to != cr3Camp.focus) chooseCr3Camp(kTapCard + to);
+        } else if (enter && n > 0) chooseCr3Camp(kTapCard + cr3Camp.focus);
     }
     return true;
 }
@@ -2278,7 +2293,8 @@ std::string Viewer::cr3EquipHelp(int full) {
             out += sub(v > 0 ? up : down, "{elementpercent}", cr3Number(std::abs(v)));
         }
         bool burn = false, freeze = false; // (MbArmorInfo::IsValidStatusEffect: in its list, kept off)
-        for (int k = 0; k < r.i(24); ++k) burn |= r.element(25, size_t(k)) == 45, freeze |= r.element(25, size_t(k)) == 46;
+        const int listed = std::min(r.i(24), int(r.bytes.size() > 25 ? r.bytes[25].size() / 4 : 0)); // (no more than its array holds)
+        for (int k = 0; k < listed; ++k) burn |= r.element(25, size_t(k)) == 45, freeze |= r.element(25, size_t(k)) == 46;
         if (burn) out += menuAnnounce(0x299);
         if (freeze) out += menuAnnounce(0x29a);
         return out;
@@ -2720,6 +2736,7 @@ void Viewer::chooseCampItems(int id) {
     }
     if (ci.step == 2 && id >= kTapCard && id < kTapRow) {
         const int g = id - kTapCard;
+        if (g < 0 || g >= int(cr3Camp.genes.size())) return;
         if (g != cr3Camp.focus) {
             cr3Camp.focus = g;
             audio.playSe("com_002", false);
@@ -2748,7 +2765,9 @@ void Viewer::campItemsTarget() {
     if (ci.kind == 6) {
         cr3::MbeFile::Row ir;
         cr3::Cr3Command bc;
-        const bool partyWide = cr3TablesReady() && cr3BattleTables.item.find("Item", ci.item % 100000, "iiiiiiiiiiiii", ir) &&
+        const bool tables = cr3TablesReady();
+        if (tables) cr3Rules.useTables(cr3BattleTables); // (its command read from the tables - before any battle or encounter step bound them)
+        const bool partyWide = tables && cr3BattleTables.item.find("Item", ci.item % 100000, "iiiiiiiiiiiii", ir) &&
                                ir.i(12) >= 0 && cr3Rules.command(ir.i(12), bc) &&
                                bc.target >= 0 && bc.target <= 11 && ((1u << bc.target) & 0xa24u) != 0;
         if (partyWide) {
@@ -2776,6 +2795,7 @@ void Viewer::campItemsTarget() {
         return;
     }
     ci.step = 2, cr3Camp.genes.clear(), cr3Camp.focus = 0;
+    cr3Camp.geneTab = 0, cr3Camp.geneButton = false, cr3Camp.geneSkill = -1; // (the cards to tap - not Gene Swap's Skills tab left up)
     const int teachType = ci.kind == 7 ? 0 : ci.kind == 8 ? 1 : -1;
     for (size_t g = 0; g < game.cr3Genes.size(); ++g) {
         const cr3::Cr3Gene& gene = game.cr3Genes[g];
@@ -2799,8 +2819,10 @@ void Viewer::campItemsKey(SDL_Keycode key) {
     if (ci.step == 0) {
         const int n = int(ci.rows.size());
         if (left || right) chooseCampItems(400 + (ci.category + (right ? 1 : 10)) % 11);
-        else if ((up || down) && n > 0) chooseCampItems(300 + std::clamp(ci.row + (down ? 1 : -1), 0, n - 1));
-        else if (enter && n > 0) chooseCampItems(300 + ci.row);
+        else if (up || down) { // (only a move: the item already focused would be used - Enter's)
+            const int to = n > 0 ? std::clamp(ci.row + (down ? 1 : -1), 0, n - 1) : ci.row;
+            if (to != ci.row) chooseCampItems(300 + to);
+        } else if (enter && n > 0) chooseCampItems(300 + ci.row);
     } else if (ci.step == 1) {
         if (vitaButtons() && (left || right)) {
             ci.countFocus = std::clamp(ci.countFocus + (right ? 1 : -1), 0, 3);
@@ -2822,8 +2844,10 @@ void Viewer::campItemsKey(SDL_Keycode key) {
         else if (key == SDLK_N) chooseCampItems(501);
     } else if (ci.step == 2) {
         const int n = int(cr3Camp.genes.size());
-        if ((up || down || left || right) && n > 0) chooseCampItems(kTapCard + std::clamp(cr3Camp.focus + (down || right ? 1 : -1), 0, n - 1));
-        else if (enter && n > 0) chooseCampItems(kTapCard + cr3Camp.focus);
+        if (up || down || left || right) { // (only a move: the card already focused would take the item - Enter's)
+            const int to = n > 0 ? std::clamp(cr3Camp.focus + (down || right ? 1 : -1), 0, n - 1) : cr3Camp.focus;
+            if (to != cr3Camp.focus) chooseCampItems(kTapCard + to);
+        } else if (enter && n > 0) chooseCampItems(kTapCard + cr3Camp.focus);
     } else if (ci.step == 3) {
         const int n = int(cr3PartyMembers().size());
         if ((up || down) && n > 0) cr3Camp.row = std::clamp(cr3Camp.row + (down ? 1 : -1), 0, n - 1), audio.playSe("com_002", false);
@@ -2880,21 +2904,37 @@ void Viewer::openCampEquip() {
     SDL_Log("camp: equipment (%d)", campEquip.chara);
 }
 
-// the item worn (SetEquipPartsUID): one only others wear taken, each given the old one
+// the party member who'd give up a candidate (none when a free copy is held): GetEquipCharacterID
+int Viewer::campEquipHolder(int full) {
+    const Cr3CampEquip& ce = campEquip;
+    if (full <= 0) return 0;
+    int wearers = 0, other = 0;
+    for (const int ch : cr3PartyMembers())
+        if (ch != ce.chara && cr3WornItem(ch, ce.slot) == full) ++wearers, other = ch;
+    const auto held = game.cr3Items.find(full);
+    return other > 0 && (held == game.cr3Items.end() ? 0 : held->second) <= wearers ? other : 0;
+}
+
+// a candidate the character may take (InterfaceMain::SetVariousEquipment 0x8be66c's enabled flag): one only another
+// member wears only in exchange - the character wears something in the slot and that member may wear it
+// (Mb*Info::IsEquipment(old, wearer)); otherwise it's shown greyed and not taken
+bool Viewer::campEquipOpen(int full) {
+    const int other = campEquipHolder(full);
+    if (other == 0) return true;
+    const int old = cr3WornItem(campEquip.chara, campEquip.slot);
+    return old > 0 && cr3CanWear(other, old);
+}
+
+// the item worn (SetEquipPartsUID): one only another member wears taken in exchange for the old one
+// (CampEquip2Menu::Update 0xa1da3c: SetEquipPartsDirect(wearer, slot, old) - campEquipOpen allowed it)
 void Viewer::campEquipWear(int full) {
     Cr3CampEquip& ce = campEquip;
     std::map<int, int>& worn = cr3Worn(ce.slot);
     const int old = cr3WornItem(ce.chara, ce.slot);
     if (full == old) return;
     if (full > 0) {
-        int wearers = 0, other = 0;
-        for (const int ch : cr3PartyMembers())
-            if (ch != ce.chara && cr3WornItem(ch, ce.slot) == full) ++wearers, other = ch;
-        const auto held = game.cr3Items.find(full);
-        if (other > 0 && (held == game.cr3Items.end() ? 0 : held->second) <= wearers) {
-            if (old > 0) worn[other] = old % 100000;
-            else worn.erase(other);
-        }
+        if (!campEquipOpen(full)) return (void)SDL_Log("camp: %d can't take %d (its wearer can't wear %d)", ce.chara, full, old);
+        if (const int other = campEquipHolder(full)) worn[other] = old % 100000;
         worn[ce.chara] = full % 100000;
     } else
         worn[ce.chara] = 0; // (none: as Unequip leaves it)
@@ -3163,19 +3203,20 @@ void Viewer::drawCampEquip(int w, int h, const Mat4& view) {
             drawCr3ListEnds(lx, ly, n, focus, view);
             for (int k = std::max(top, 0); k < n && k <= focus + 2; ++k) {
                 const int id = ce.step == 0 ? cr3WornItem(ce.chara, k) : ce.rows[size_t(k)];
+                const float alpha = ce.step == 1 && !campEquipOpen(id) ? 0.5f : 1.0f;
                 Cr3FocusRow focusRow(*this, k == focus);
-                UiFig& panel = cr3UiPut("comlistpanel", "", 0, cr3ListRowX(lx, k, focus), cr3ListRowY(ly, k, top, focus), view);
+                UiFig& panel = cr3UiPut("comlistpanel", "", 0, cr3ListRowX(lx, k, focus), cr3ListRowY(ly, k, top, focus), view, alpha);
                 if (k == focus && cr3UiCall(panel, "call_comListCursor", cx, cy)) cr3UiPut("comlistcursor", "", 0, cx, cy, view);
                 cr3::MbeFile::Row r;
                 if (id > 0 && cr3ItemRow(id, r) && cr3UiCall(panel, "call_comListIcon_fr00", cx, cy))
-                    cr3UiPut("comlisticon_fr00", "", cr3UiIcon(uiFig("comlisticon_fr00"), r.i(3)), cx, cy, view);
+                    cr3UiPut("comlisticon_fr00", "", cr3UiIcon(uiFig("comlisticon_fr00"), r.i(3)), cx, cy, view, alpha);
                 if (ce.step == 1 && id > 0)
                     for (const int ch : cr3PartyMembers())
                         if (cr3WornItem(ch, ce.slot) == id && cr3UiCall(panel, "call_camEquChr_fr00", cx, cy)) {
                             cr3UiPut("camequchr_fr00", "", float(ch - 1) / 30, cx, cy, view);
                             break;
                         }
-                cr3UiLabel(panel, "typeM_L01", id > 0 ? cr3ItemText(id, false) : std::string("-"), w, h, 0.3f);
+                cr3UiLabel(panel, "typeM_L01", id > 0 ? cr3ItemText(id, false) : std::string("-"), w, h, alpha < 1 ? 0.6f : 0.3f);
                 float ax, ay, bx, by;
                 if (cr3UiCall(panel, "tapAreaS01", ax, ay) && cr3UiCall(panel, "tapAreaE01", bx, by)) cr3CampTaps.push_back({ax, ay, bx, by, 300 + k});
             }
@@ -3260,6 +3301,7 @@ void Viewer::chooseCampEquip(int id) {
         audio.playSe("com_002", false);
         return;
     }
+    if (!campEquipOpen(ce.rows[size_t(k)])) return (void)SDL_Log("camp: candidate %d greyed", ce.rows[size_t(k)]);
     audio.playSe("com_003", false);
     campEquipWear(ce.rows[size_t(k)]);
     ce.step = 0;
@@ -3279,8 +3321,10 @@ void Viewer::campEquipKey(SDL_Keycode key) {
         return chooseCampEquip(700 + (at + (right || key == SDLK_X ? 1 : n - 1)) % n);
     }
     const int n = ce.step == 0 ? 3 : int(ce.rows.size()), focus = ce.step == 0 ? ce.slot : ce.row;
-    if ((up || down) && n > 0) chooseCampEquip(300 + std::clamp(focus + (down ? 1 : -1), 0, n - 1));
-    else if (enter && n > 0) chooseCampEquip(300 + focus);
+    if (up || down) { // (only a move: the slot or item already focused would be opened or worn - Enter's)
+        const int to = n > 0 ? std::clamp(focus + (down ? 1 : -1), 0, n - 1) : focus;
+        if (to != focus) chooseCampEquip(300 + to);
+    } else if (enter && n > 0) chooseCampEquip(300 + focus);
 }
 
 // the field's player in its armour's body again (CrxModel::GetBodyModelNo, after the camp)
@@ -3550,8 +3594,10 @@ void Viewer::campGiftsKey(SDL_Keycode key) {
     if (vitaButtons() && key == SDLK_TAB && cg.row < n) {
         if (const auto* f = cr3Fusion(cg.rows[size_t(cg.row)])) inspectGene(f->integer("gene_id"));
     } else if (left || right) chooseCampGifts(400 + (cg.category + (right ? 1 : 2)) % 3);
-    else if ((up || down) && n > 0) chooseCampGifts(300 + std::clamp(cg.row + (down ? 1 : -1), 0, n - 1));
-    else if (enter && n > 0) chooseCampGifts(300 + cg.row);
+    else if (up || down) { // (only a move: the gift already focused would be asked to fuse - Enter's)
+        const int to = n > 0 ? std::clamp(cg.row + (down ? 1 : -1), 0, n - 1) : cg.row;
+        if (to != cg.row) chooseCampGifts(300 + to);
+    } else if (enter && n > 0) chooseCampGifts(300 + cg.row);
 }
 
 void Viewer::campQuestRows() {
@@ -3899,8 +3945,10 @@ void Viewer::campQuestsKey(SDL_Keycode key) {
     if (cq.detail) return enter ? chooseCampQuests(500) : left || right ? chooseCampQuests(left ? 501 : 502) : void();
     const int n = int(cq.rows.size());
     if (left || right) chooseCampQuests(400 + (cq.category + (right ? 1 : 3)) % 4);
-    else if ((up || down) && n > 0) chooseCampQuests(300 + std::clamp(cq.row + (down ? 1 : -1), 0, n - 1));
-    else if (enter && n > 0) chooseCampQuests(300 + cq.row);
+    else if (up || down) { // (only a move: the quest already focused would open its detail - Enter's)
+        const int to = n > 0 ? std::clamp(cq.row + (down ? 1 : -1), 0, n - 1) : cq.row;
+        if (to != cq.row) chooseCampQuests(300 + to);
+    } else if (enter && n > 0) chooseCampQuests(300 + cq.row);
 }
 
 auto Viewer::campStatusRows() -> std::vector<Cr3StatusRow> {
@@ -4302,6 +4350,11 @@ void Viewer::openCr3CardView(int gene) {
     }
     closeCr3CardView();
     for (int k = 0; k < 3; ++k) img[k].mipmaps = false, cardView.layers[k] = dev->upload(img[k]);
+    for (int k = 0; k < 3; ++k)
+        if (!cardView.layers[k].id) { // (a layer the GPU didn't take: no card half drawn - those taken let go, the next tap tries again)
+            SDL_Log("gene card %d: %s not uploaded", gene, names[k]);
+            return closeCr3CardView();
+        }
     cardView.gene = gene;
     SDL_Log("gene card %d: %s, %s, %s", gene, names[0], names[1], names[2]);
 }
@@ -4715,16 +4768,26 @@ void Viewer::cr3OptionsReset() {
         audio.setVolumes(1, 1, 1);
     } else if (co.tab == 1) co.hands = 0;
     else if (co.tab == 2) optionQuality = 0;
-    else if (co.tab == kTabCheats) { // (Cheats: every one off)
+    else if (co.tab == kTabCheats) { // (Cheats: every one off - the command line's for this run too: the reset saved as it is)
         settings.cheats = Settings::Cheats();
+        for (auto o = settingsOverride.begin(); o != settingsOverride.end();)
+            o = o->first.compare(0, 6, "cheat_") == 0 ? settingsOverride.erase(o) : std::next(o);
         saveSettings();
-    } else { // (the window's type - F11's fullscreen kind with it, the saved one and this session's - and resolution kept; the cheats their own tab's)
+    } else { // (the window's type - F11's fullscreen kind with it, the saved one and this session's - and resolution kept; the cheats their own tab's,
+             // the game's language Other's)
         const int display = settings.display, saved = settings.savedDisplay, kind = settings.fullscreenKind, toggle = settings.toggleKind,
-                  resolution = settings.resolution;
+                  resolution = settings.resolution, language = settings.language;
         const Settings::Cheats cheats = settings.cheats;
         settings = Settings();
         settings.display = display, settings.savedDisplay = saved, settings.fullscreenKind = kind, settings.toggleKind = toggle;
-        settings.resolution = resolution, settings.cheats = cheats;
+        settings.resolution = resolution, settings.cheats = cheats, settings.language = language;
+        // (the command line's for this run of those reset too: the defaults saved, not settings.ini's lines again - the
+        // ones kept above keep theirs)
+        for (auto o = settingsOverride.begin(); o != settingsOverride.end();) {
+            const std::string& k = o->first;
+            const bool kept = k == "display" || k == "fullscreen_kind" || k == "resolution" || k == "language" || k == "ui_lang" || k.compare(0, 6, "cheat_") == 0;
+            o = kept ? std::next(o) : settingsOverride.erase(o);
+        }
         applySettings();
         saveSettings();
     }
@@ -4733,10 +4796,15 @@ void Viewer::cr3OptionsReset() {
 
 void Viewer::saveImportAnswer(bool yes) {
     const bool finished = saveImport.state == vitaimport::Session::Result && saveImport.succeeded;
+    const bool confirming = saveImport.state == vitaimport::Session::Confirm;
     saveImport.answer(yes, std::filesystem::path(savePath()).parent_path().u8string());
-    if (finished) {
+    // (an import with system data - system.txt - in place: a failed write's retry never goes over it)
+    if (confirming && saveImport.succeeded && saveImport.plan.files.count("system.txt")) systemPending = false, systemUnwritten.clear();
+    if (finished && !systemPending) { // (read again: the import's. One not written yet - its retry pending - is what's held: kept)
         systemRead = systemFound = false;
         systemFlags.clear();
+    }
+    if (finished) {
         cr3Camp.stage = 0;
         campOptions.from = 0;
         startCr3Title();
@@ -5049,7 +5117,7 @@ void Viewer::chooseCampOptions(int id) {
         return;
     }
     if (id == 1300) {
-        if (campOptions.from == 1) saveImport.begin("cr3", SDL_GetKeyboardFocus());
+        if (campOptions.from == 1) saveImport.begin("cr3", SDL_GetKeyboardFocus(), std::filesystem::path(savePath()).parent_path().u8string());
         return;
     }
 
@@ -5067,7 +5135,7 @@ void Viewer::chooseCampOptions(int id) {
         audio.playSe(id == kTapTitleYes ? "com_003" : "com_004", false);
         if (id == kTapTitleYes) {
             SDL_Log("options: to the title screen (0x1a3 Yes)");
-            if (scriptSaves) writeSystem();
+            if (scriptSaves && !writeSystem()) SDL_Log("options: the settings not saved yet"); // (as a save's system.txt: retried in 5 s)
             cr3Camp.stage = 0, cr3Camp.since = 0, cr3Reboot = true;
         }
         return;
@@ -5140,7 +5208,7 @@ void Viewer::chooseCampOptions(int id) {
         audio.playSe("com_004", false);
         cr3Camp.stage = co.from ? 0 : 1, cr3Camp.since = 0; // (from the title or a battle: back to it)
         co.from = 0;
-        if (scriptSaves) writeSystem(); // (Cr3Util_Save_SystemData)
+        if (scriptSaves && !writeSystem()) SDL_Log("options: the settings not saved yet"); // (Cr3Util_Save_SystemData; as a save's system.txt: retried in 5 s)
         return;
     }
     if (id >= 400 && id < 400 + kOptionTabs && id - 400 != co.tab) co.tab = id - 400, co.footer = false, audio.playSe("com_002", false), SDL_Log("options: tab %d", co.tab);

@@ -123,7 +123,8 @@ bool parseGeom(const std::vector<uint8_t>& f, Geom& out, std::string* error) {
         size_t used = 0;
         for (unsigned k = 0; k < attrs; ++k) {
             const size_t d = aAt + 8 * size_t(k);
-            const unsigned t = u16(d + 4), bytes = t == 0x1406 || t == 9 ? 4 : t == 0x1402 || t == 0x1403 || (t >= 2 && t <= 3) || (t >= 6 && t <= 8) ? 2 : 1;
+            // (the widths the decoding below reads: GL's half float 0x140b two bytes too)
+            const unsigned t = u16(d + 4), bytes = t == 0x1406 || t == 9 ? 4 : t == 0x1402 || t == 0x1403 || t == 0x140b || (t >= 2 && t <= 3) || (t >= 6 && t <= 8) ? 2 : 1;
             used = std::max(used, size_t(u16(d + 6)) + size_t(bytes) * u16(d + 2));
         }
         // The Vita's files: some meshes say a stride 2 bytes over what their attributes use and pack
@@ -136,6 +137,7 @@ bool parseGeom(const std::vector<uint8_t>& f, Geom& out, std::string* error) {
             size_t posAt = 0;
             for (unsigned k = 0; k < attrs; ++k)
                 if (f[aAt + 8 * size_t(k)] == kPosition) posAt = u16(aAt + 8 * size_t(k) + 6);
+            const bool probe = posAt + 12 <= used; // (the 12 bytes read as the position inside each vertex's `used` - the last one's checked)
             float centre[3], radius;
             std::memcpy(centre, &f[centreAt], 12);
             std::memcpy(&radius, &f[radiusAt], 4);
@@ -149,7 +151,7 @@ bool parseGeom(const std::vector<uint8_t>& f, Geom& out, std::string* error) {
                 }
                 return true;
             };
-            if (!plausible(stride) && plausible(used)) vstride = unsigned(used);
+            if (probe && !plausible(stride) && plausible(used)) vstride = unsigned(used);
         }
         if (m.vertexCount && !has(vAt, size_t(m.vertexCount - 1) * vstride + used)) return fail(error, "geom vertices outside the file");
         const unsigned paletteSize = u16(r);

@@ -58,6 +58,11 @@ public:
     std::string version() const { return version_; } // "4.1.2" (what AMD's SDK picked)
     // Records the upscale (its context made for these sizes first when needed)
     bool evaluate(VkCommandBuffer cmd, const Fsr4Inputs& in);
+    // These sizes are the ones a context last couldn't be made at: evaluate gives the plain scaling
+    // for them (the frame not jittered then)
+    bool failedAt(int renderW, int renderH, int outW, int outH) const {
+        return failedW_ == renderW && failedH_ == renderH && failedOutW_ == outW && failedOutH_ == outH;
+    }
 
 private:
     bool createContext(int renderW, int renderH, int outW, int outH);
@@ -71,6 +76,8 @@ private:
     void* fn_ = nullptr;      // the API's five entry points (ffxFunctions*)
     void* context_ = nullptr; // ffxContext
     int ctxRenderW_ = 0, ctxRenderH_ = 0, ctxOutW_ = 0, ctxOutH_ = 0;
+    int failedW_ = 0, failedH_ = 0, failedOutW_ = 0, failedOutH_ = 0; // (the sizes a context last couldn't be made at)
+    std::string failure_; // (why)
     // (the feature blocks chained into the device's creation: they live as long as this)
     VkPhysicalDeviceVulkan11Features f11_{};
     VkPhysicalDeviceComputeShaderDerivativesFeaturesKHR derivatives_{};

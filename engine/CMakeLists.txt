@@ -32,10 +32,14 @@ target_compile_options(squirrel2 PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w -fno
 
 # The port's own interface text in other languages (platform/ui_text.hpp): lang/<code>.po built in
 file(GLOB UI_TEXT_CATALOGS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/lang/*.po)
+# (the list itself a dependency, rewritten only when it changes: a removed catalog has no file left to
+# make the generated source out of date)
+list(JOIN UI_TEXT_CATALOGS "\n" cr_catalog_list)
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ui_text_catalogs.list CONTENT "${cr_catalog_list}\n" @ONLY)
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/ui_text_catalogs.cpp
     COMMAND ${CMAKE_COMMAND} -DLANG_DIR=${CMAKE_CURRENT_SOURCE_DIR}/lang -DOUT=${CMAKE_CURRENT_BINARY_DIR}/ui_text_catalogs.cpp
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_lang.cmake
-    DEPENDS ${UI_TEXT_CATALOGS} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_lang.cmake
+    DEPENDS ${UI_TEXT_CATALOGS} ${CMAKE_CURRENT_BINARY_DIR}/ui_text_catalogs.list ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_lang.cmake
     COMMENT "Interface text catalogs (lang/*.po)")
 
 # Core library: everything that is not an app entry point, so tools can reuse it
@@ -104,7 +108,7 @@ if(NOT CR3_BUNDLED_FAAD2)
         pkg_check_modules(FAAD2 QUIET IMPORTED_TARGET faad2)
     endif()
 endif()
-if(FAAD2_FOUND)
+if(FAAD2_FOUND AND NOT CR3_BUNDLED_FAAD2) # (a cached result from before the option was turned on: not used)
     target_link_libraries(cr3core PUBLIC PkgConfig::FAAD2)
     target_compile_definitions(cr3core PUBLIC CR3_HAVE_FAAD2=1)
     message(STATUS "iPad music: FAAD2 ${FAAD2_VERSION} (system)")
@@ -155,7 +159,7 @@ if(NOT CR3_BUNDLED_OPENH264)
     endif()
 endif()
 set(CR3_OH264 ${CMAKE_CURRENT_SOURCE_DIR}/third_party/openh264/codec)
-if(OPENH264_FOUND)
+if(OPENH264_FOUND AND NOT CR3_BUNDLED_OPENH264)
     target_link_libraries(cr3core PUBLIC PkgConfig::OPENH264)
     target_compile_definitions(cr3core PUBLIC CR3_HAVE_OPENH264=1)
     message(STATUS "Movies: OpenH264 ${OPENH264_VERSION} (system)")
@@ -331,7 +335,11 @@ endif()
 if(NOT Vulkan_FOUND AND MINGW AND CMAKE_CROSSCOMPILING)
     include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/mingw-vulkan.cmake) # (llvm-mingw: no Vulkan SDK)
 endif()
-find_program(GLSLC glslc HINTS ${Vulkan_GLSLC_EXECUTABLE})
+if(Vulkan_GLSLC_EXECUTABLE) # (FindVulkan's, from the SDK: a file, not a folder to search)
+    set(GLSLC ${Vulkan_GLSLC_EXECUTABLE})
+else()
+    find_program(GLSLC glslc)
+endif()
 set(CR_VULKAN OFF)
 if(Vulkan_FOUND AND GLSLC AND NOT ANDROID) # (Android: GLES 3; iOS: MoltenVK, GLES 3 the fallback)
     set(CR_VULKAN ON)
@@ -421,6 +429,7 @@ set(VIEWER_SOURCES
     src/viewer/viewer_camp.cpp
     src/viewer/audio.cpp
     src/viewer/setup.cpp
+    src/platform/vita_import_archive.cpp
     src/gfx/gl.cpp
     src/gfx/gl_device.cpp
     src/gfx/vk_device.cpp)
@@ -544,6 +553,9 @@ if(CR_VULKAN)
     if(MSVC) # (no Vulkan on the PC: the game still starts, SDL's window refused and OpenGL tried)
         target_link_options(cr3view PRIVATE /DELAYLOAD:vulkan-1.dll)
         target_link_libraries(cr3view PRIVATE delayimp)
+    elseif(MINGW AND CMAKE_CXX_COMPILER_ID MATCHES "Clang") # (llvm-mingw's lld: the same, its own delayimp)
+        target_link_options(cr3view PRIVATE -Wl,--delayload=vulkan-1.dll)
+        target_link_libraries(cr3view PRIVATE delayimp)
     endif()
     if(APPLE)
         cr_apple_vulkan(cr3view)
@@ -559,7 +571,11 @@ endif()
 # In-process save importer tests, with synthetic exports and no game assets.
 if(NOT ANDROID AND NOT IOS)
     enable_testing()
-    add_executable(vita-import-tests tools/vita_import_test.cpp)
+    add_executable(vita-import-tests tools/vita_import_test.cpp src/platform/vita_import_archive.cpp)
+    if(LibArchive_FOUND) # (an export's archive: Android's import, here its unpacking checked)
+        target_link_libraries(vita-import-tests PRIVATE LibArchive::LibArchive)
+        target_compile_definitions(vita-import-tests PRIVATE CR_HAVE_LIBARCHIVE=1)
+    endif()
     add_executable(battle-target-tests tools/battle_target_test.cpp)
     target_link_libraries(battle-target-tests PRIVATE cr3core SDL3::SDL3)
     add_test(NAME battle-target-side COMMAND battle-target-tests)
@@ -601,6 +617,7 @@ if(NOT ANDROID AND NOT IOS)
     add_test(NAME viewer-fullscreen-key COMMAND cr3view --selftest-fullscreen-key)
     add_test(NAME viewer-set-override COMMAND cr3view --selftest-set)
     add_test(NAME viewer-quit COMMAND cr3view --selftest-quit)
+    add_test(NAME viewer-vita-shared COMMAND cr3view --selftest-vita-shared)
     set_tests_properties(viewer-vista-pause PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(gom-camera-tests tools/gom_camera_test.cpp)
     target_link_libraries(gom-camera-tests PRIVATE cr3core)
@@ -618,6 +635,9 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(hd-texture-tests PRIVATE src third_party)
     target_link_libraries(hd-texture-tests PRIVATE cr3core)
     add_test(NAME hd-texture COMMAND hd-texture-tests)
+    add_executable(asset-bounds-tests tools/asset_bounds_test.cpp)
+    target_link_libraries(asset-bounds-tests PRIVATE cr3core)
+    add_test(NAME asset-bounds COMMAND asset-bounds-tests)
     add_executable(card-art-tests tools/card_art_test.cpp)
     target_link_libraries(card-art-tests PRIVATE cr3core)
     add_test(NAME card-art COMMAND card-art-tests)

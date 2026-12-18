@@ -1,6 +1,7 @@
 #include "script/gamestate.hpp"
 
 #include <algorithm>
+#include <climits>
 #include <cstdlib>
 
 #include <ctime>
@@ -10,6 +11,11 @@
 #include "script/vm.hpp"
 
 namespace cr3 {
+
+namespace {
+// the most play time a save keeps (some 31,700 years: past any game's, within save()'s long long)
+constexpr double kMostPlaySeconds = 1e12;
+} // namespace
 
 void bindGameState(ScriptVM& vm, GameState& state) {
     vm.setNative("Cr3Flag", "Set", [&state](NativeCall& c) { // (Cr3UtilFlagSet 0x93aeec: 1181 .. 1192, the Sp Shop's goods - its NEW, each time)
@@ -305,8 +311,9 @@ void bindGameState(ScriptVM& vm, GameState& state) {
     // Cr3UtilGetItem(item, n): its count n more, 0..99; Cr3UtilCheckItem: its count
     vm.setNative("Cr3System", "ItemGet", [&state](NativeCall& c) {
         const int id = c.integer(0);
-        if (id > 0) state.cr3Items[id] = std::clamp(state.cr3Items[id] + c.integer(1, 1), 0, 99); // (CR3's, by its full id)
-        if (id > 0 && id < 300) state.itemCount[id] = static_cast<short>(std::clamp(state.itemCount[id] + c.integer(1, 1), 0, 99));
+        const int64_t n = c.integer(1, 1); // (summed wide: a script's huge count clamped, not overflowed)
+        if (id > 0) state.cr3Items[id] = int(std::clamp<int64_t>(state.cr3Items[id] + n, 0, 99)); // (CR3's, by its full id)
+        if (id > 0 && id < 300) state.itemCount[id] = static_cast<short>(std::clamp<int64_t>(state.itemCount[id] + n, 0, 99));
     });
     // utils::SetItem(item, character): the character wears it, its slot by the id (1xxxxx weapon,
     // 2xxxxx armour, 3xxxxx accessory: test_equip.i's SetEquip - PartyEquip, a character's
@@ -374,7 +381,12 @@ void bindGameState(ScriptVM& vm, GameState& state) {
     // LastAttack / FinestArts rows - command_para.mbe - of a required level no higher)
     vm.setNative("Cr3System", "SetBloom", [&state](NativeCall& c) {
         state.bloom = c.boolean(0);
-        state.bloomOffset = int(c.number(1) * 100.0), state.bloomLimit = int(c.number(2) * 100.0), state.bloomScale = int(c.number(3) * 100.0);
+        // (in hundredths; a value past the int's range held at its end, NaN 0 - never an unchecked conversion)
+        const auto hundredths = [&c](int k) {
+            const double v = double(c.number(k)) * 100.0;
+            return v != v ? 0 : v >= 2147483647.0 ? INT_MAX : v <= -2147483648.0 ? INT_MIN : int(v);
+        };
+        state.bloomOffset = hundredths(1), state.bloomLimit = hundredths(2), state.bloomScale = hundredths(3);
     });
     vm.setNative("Cr3System", "SetLastAttackLevel", [&state](NativeCall& c) { state.cr3LastAttackLevel[c.integer(0)] = c.integer(1); });
     vm.setNative("Cr3System", "SetFinestArtsLevel", [&state](NativeCall& c) { state.cr3FinestArtsLevel[c.integer(0)] = c.integer(1); });
@@ -485,7 +497,8 @@ void bindGameState(ScriptVM& vm, GameState& state) {
     vm.setNative("Cr3System", "GetDungeonNum", [&state](NativeCall& c) { c.result(state.dungeon); });
     vm.setNative("Cr3System", "GetAreaNum", [&state](NativeCall& c) { c.result(state.area); });
     vm.setNative("Cr3System", "GetRandom", [](NativeCall& c) { // (utils::GetRandom: CrxRandom's, modulo |n| - 0 none)
-        const uint32_t r = uint32_t(std::rand()) << 16 ^ uint32_t(std::rand()), n = uint32_t(std::abs(int(c.integer(0))));
+        const int64_t m = c.integer(0); // (widened: |INT_MIN| fits)
+        const uint32_t r = uint32_t(std::rand()) << 16 ^ uint32_t(std::rand()), n = uint32_t(m < 0 ? -m : m);
         c.result(int(n ? r % n : r));
     });
     // the character change (FldChangeCharacter): its button allowed, the leader, a change at once
@@ -544,6 +557,21 @@ void bindGameState(ScriptVM& vm, GameState& state) {
 } // namespace cr3
 
 namespace cr3 {
+
+int GameState::geneUid(Cr3Gene& g) {
+    if (g.uid > 0) return g.uid;
+    if (cr3GeneUid < INT_MAX) return g.uid = ++cr3GeneUid;
+    // (the counter at its end - a damaged save's uid of INT_MAX: the lowest one nothing holds, no
+    // gene, present or wearer's, never ++ past INT_MAX)
+    std::set<int> used;
+    for (const Cr3Gene& h : cr3Genes) used.insert(h.uid);
+    for (const Cr3Present& p : cr3Presents)
+        if (p.gene) used.insert(p.geneData.uid);
+    for (const auto& [ch, uid] : cr3GeneOf) used.insert(uid);
+    int uid = 1;
+    while (used.count(uid)) ++uid;
+    return g.uid = uid;
+}
 
 bool GameState::makeNewGamePlus(GameState& out, std::string* error) const {
     if (!canNewGamePlus()) {
@@ -704,7 +732,9 @@ std::string GameState::save(const std::map<std::string, std::string>& extra) con
         o << '\n';
     }
     const Cr3Records& r = cr3Records;
-    o << "cr3records " << static_cast<long long>(r.playSeconds) << ' ' << r.kills << ' ' << r.maxDamage << ' ' << r.vsMatches << ' ' << r.genesObtained << ' '
+    // (the seconds held in range before the conversion: a damaged or non-finite value written as 0 or the most)
+    const long long seconds = !(r.playSeconds > 0) ? 0 : r.playSeconds >= kMostPlaySeconds ? (long long)kMostPlaySeconds : (long long)r.playSeconds;
+    o << "cr3records " << seconds << ' ' << r.kills << ' ' << r.maxDamage << ' ' << r.vsMatches << ' ' << r.genesObtained << ' '
       << r.merges << ' ' << r.fusions << '\n';
     o << "cr3ngplus " << cr3NewGamePlus << '\n';
     o << "cr3newmark";
@@ -713,6 +743,7 @@ std::string GameState::save(const std::map<std::string, std::string>& extra) con
     o << "cr3team " << cr3TeamLevel << ' ' << cr3ProfileValue << '\n';
     for (const auto& [k, v] : cr3Names) o << "cr3name " << k << ' ' << v << '\n'; // (the rest of the line the name)
     for (const auto& [k, v] : extra) o << k << ' ' << v << '\n';
+    o << "end\n"; // (the save whole to here - read back with no area or map too)
     return o.str();
 }
 
@@ -732,7 +763,13 @@ bool GameState::load(const std::string& text, std::map<std::string, std::string>
 bool GameState::parse(const std::string& text, std::map<std::string, std::string>* extra, std::string* error) {
     std::istringstream in(text);
     std::string line;
-    if (!std::getline(in, line) || line != "CR3-U save 1") {
+    // (a line's \r gone: a save passed through a Windows text stream - cr3tool save-import's stdout)
+    const auto getLine = [&in, &line] {
+        if (!std::getline(in, line)) return false;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        return true;
+    };
+    if (!getLine() || line != "CR3-U save 1") {
         if (error) *error = "not a CR3-U save";
         return false;
     }
@@ -743,20 +780,25 @@ bool GameState::parse(const std::string& text, std::map<std::string, std::string
     cr3Boxes.clear();
     cr3TeamLevel = 1, cr3ProfileValue = 0, cr3NewGamePlus = 0;
     cr3Sheets.clear(), cr3Presents.clear(), cr3Quests = Cr3Quests(), cr3Vs = Cr3Vs();
+    cr3AceLevels.clear(), cr3LastAttackLevel.clear(), cr3FinestArtsLevel.clear(); // (written only when held: none in the save, none)
+    // (every save's gene line has its slots and adds - the uid alone is an older save's lack)
     auto readGene = [](std::istringstream& l, Cr3Gene& g) {
         int locked = 0, stocked = 0, fresh = 0;
         if (!(l >> g.master >> g.exp >> locked >> stocked >> fresh)) return false;
         g.locked = locked != 0, g.stocked = stocked != 0, g.fresh = fresh != 0;
         for (auto& sl : g.slots) l >> sl[0] >> sl[1];
         for (int& a : g.adds) l >> a;
+        if (!l) return false;
         if (!(l >> g.uid)) g.uid = 0, l.clear(); // (an older save's: none)
+        g.uid = std::max(g.uid, 0);
         return true;
     };
+    bool located = false, ended = false;
     std::vector<std::pair<int, int>> oldWork;
     bool tabsRead = false;
     tabButtons = 0;
     for (short& n : itemCount) n = 0;
-    while (std::getline(in, line)) {
+    while (getLine()) {
         std::istringstream l(line);
         std::string key;
         if (!(l >> key)) continue;
@@ -847,7 +889,11 @@ bool GameState::parse(const std::string& text, std::map<std::string, std::string
             cr3VipTrial = trial != 0;
         } else if (key == "cr3gene") {
             Cr3Gene g;
-            if (readGene(l, g)) cr3Genes.push_back(g);
+            if (!readGene(l, g)) { // (not a gene left out - the next save would lose it: the save refused, kept as it is)
+                if (error) *error = "a gene's line is damaged";
+                return false;
+            }
+            cr3Genes.push_back(g);
         } else if (key == "cr3book") {
             for (int id; l >> id;) cr3GeneBook.insert(id);
         } else if (key == "cr3seen") {
@@ -871,7 +917,10 @@ bool GameState::parse(const std::string& text, std::map<std::string, std::string
             int g = 0;
             if (!(l >> p.item >> p.count >> p.from >> g)) continue;
             p.gene = g != 0;
-            if (p.gene && !readGene(l, p.geneData)) continue;
+            if (p.gene && !readGene(l, p.geneData)) {
+                if (error) *error = "a present's gene is damaged";
+                return false;
+            }
             cr3Presents.push_back(p);
         } else if (key == "cr3quests") {
             l >> cr3Quests.state >> cr3Quests.endedCount >> cr3Quests.selected;
@@ -916,24 +965,34 @@ bool GameState::parse(const std::string& text, std::map<std::string, std::string
             Cr3Records& r = cr3Records;
             long long seconds = 0;
             l >> seconds >> r.kills >> r.maxDamage >> r.vsMatches >> r.genesObtained >> r.merges >> r.fusions;
-            r.playSeconds = double(seconds);
+            r.playSeconds = double(std::clamp<long long>(seconds, 0, (long long)kMostPlaySeconds)); // (a damaged number: one save() can write back)
         } else if (key == "cr3offered") {
             for (int id; l >> id;) cr3Quests.offered.push_back(id);
-        } else if (extra) {
-            std::string rest;
-            std::getline(l >> std::ws, rest);
-            (*extra)[key] = rest;
+        } else if (key == "end") {
+            ended = true;
+        } else {
+            located = located || key == "area" || key == "map";
+            if (extra) {
+                std::string rest;
+                std::getline(l >> std::ws, rest);
+                (*extra)[key] = rest;
+            }
         }
     }
     for (const auto& [k, v] : oldWork) globalWork[k] = v;
     if (!tabsRead) tabButtons = (flag(4107) ? 1u : 0u) | (flag(4106) ? 2u : 0u); // (an older save's: as MenuTabAddALL would make them)
-    // (every line ends in a newline, and every save of every version closes with its extras, area
-    // first - map in the older field saves and cr3tool's imports: with that line here, nothing before
-    // it was lost)
-    if (text.empty() || text.back() != '\n' || (!extra->count("area") && !extra->count("map"))) {
+    // (every line ends in a newline, and every save closes with "end" - an older one with its extras,
+    // area first, map in the older field saves and cr3tool's imports: with that line here, nothing
+    // before it was lost)
+    if (text.empty() || text.back() != '\n' || (!ended && !located)) {
         if (error) *error = "the save is incomplete";
         return false;
     }
+    // (the uid counter past every uid held: the next gene given never shares one - GetEquipGene's)
+    cr3GeneUid = std::max(cr3GeneUid, 0); // (a damaged negative counter: from 0)
+    for (const Cr3Gene& g : cr3Genes) cr3GeneUid = std::max(cr3GeneUid, g.uid);
+    for (const Cr3Present& p : cr3Presents)
+        if (p.gene) cr3GeneUid = std::max(cr3GeneUid, p.geneData.uid);
     itemsReady = equipReady = sopiaReady = true; // (a new game's set-up not over it)
     return true;
 }

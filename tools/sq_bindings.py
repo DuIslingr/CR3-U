@@ -27,6 +27,8 @@ def lib_string(lib, addr):
     if not 0 <= o < len(lib):
         return None
     end = lib.find(b'\0', o)
+    if end < 0:  # (cut short: not a whole name)
+        return None
     s = lib[o:end]
     return s.decode('ascii') if s and all(32 <= c < 127 for c in s) else None
 

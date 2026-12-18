@@ -30,6 +30,20 @@ std::string defaultArchive(const std::string& baseDir);
 // a zip's entry (stored, or deflated: with zlib)
 bool readZipEntry(const std::string& zip, const std::string& name, std::vector<uint8_t>& out, std::string* error = nullptr);
 
+// An .apks / .xapk's deflated APK unpacked into unpacked/ beside it, or a bundle's deflated asset pack into
+// assetpacks/ (Database::open's), taken as the bundle member it is to be only when its size and its stamp (<copy>.stamp: the bundle's file name, the
+// member's CRC-32 from the bundle's central directory, its compressed and uncompressed sizes) match that
+// member - the 2.3 GB copy not read on every start. A copy with no stamp, or another's, is CRC-checked
+// once: stamped if it is that member, refused if not (to be unpacked again). stampUnpackedCopy: the stamp
+// written (whole or not at all) after a successful unpacking; an unpacking removes the old copy's stamp before its
+// bytes take the copy's place
+bool unpackedCopyMatches(const std::string& copy, const std::string& bundle, uint32_t crc, uint64_t packed, uint64_t size);
+bool stampUnpackedCopy(const std::string& copy, const std::string& bundle, uint32_t crc, uint64_t packed, uint64_t size);
+// Where in unpacked/ a bundle's deflated APK `member` goes (`members`: all the bundle's names): its file name - or, when
+// another APK of the bundle has that file name too (a/base.apk, b/base.apk), its path in the bundle, so each has a copy of
+// its own. "" when that path would leave unpacked/ (a "..", "." or empty part, a drive)
+std::string unpackedApkName(const std::string& member, const std::vector<std::string>& members);
+
 // `name` (a path inside the APK) of the Android release beside `archivePath`: from an unpacked
 // APK in its folder (the file itself, or under extracted/), else from the game's APK or split
 // bundle in the release directory. `from`: where it was found

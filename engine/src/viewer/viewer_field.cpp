@@ -1903,6 +1903,7 @@ void Viewer::stepAreaClimb(float dt, float sy) {
 
 void Viewer::drawFieldBombs(const float* vp) {
     for (const AreaDust& d : areaDust) { // (the footsteps' effects: at the feet, unturned)
+        fieldAnimDuration(d.model); // (loaded first, as the bombs' - not an empty one made here and kept)
         ViewFigure& f = fieldEffectFigs[d.model];
         if (f.meshes.empty()) continue;
         f.place = cr3::Mat34();
@@ -2440,6 +2441,8 @@ void Viewer::bindCr3FieldUiNatives(cr3::ScriptVM& vm, bool area) {
     vm.setNative("Cr3GimmickData", "RemoveBomb", [this](cr3::NativeCall&) {
         for (FieldBomb& b : fieldBombs) b = FieldBomb();
         audio.stopSe("fe_011", 0);
+        audio.stopSe("fe_012", 0); // (the fuse's loop too - the original's Fld2Bomb::Clear 0x9f76e8 stops fe_011 alone and leaves it
+                                   // looping with no bomb to end it; loadArea stops it so)
     });
     vm.setNative("Cr3GimmickData", "SetBoxDrawing", [this](cr3::NativeCall&) { boxRedraw = true; });
     // (Fld2VehicleRide / Fld2VehicleRideOut: Fld2TaskPlayer::SetStateRide(name, true) / (null, false)
@@ -2554,7 +2557,10 @@ void Viewer::bindCr3FieldUiNatives(cr3::ScriptVM& vm, bool area) {
         openScriptGeneStatus(c.integer(0), c.integer(1));
     });
     vm.setNative("InterfaceWindow", "AliveGeneStatusMenu", [this](cr3::NativeCall& c) { c.result(scriptGeneStatus && geneInspectOpen); });
-    vm.setNative("InterfaceWindow", "CreateDisposalEquipMenu_Gene", [this](cr3::NativeCall&) { openScriptGeneDisposal(); });
+    vm.setNative("InterfaceWindow", "CreateDisposalEquipMenu_Gene", [this](cr3::NativeCall&) {
+        openScriptGeneDisposal();
+        if (geneDisposal.stage) cr3Camp.geneTab = 0, cr3Camp.geneButton = false, cr3Camp.geneSkill = -1; // (its cards - not Gene Swap's Skills tab left up)
+    });
     vm.setNative("InterfaceWindow", "GetDisposalEquipMenuResult", [this](cr3::NativeCall& c) { c.result(geneDisposal.result); });
 }
 
@@ -2749,10 +2755,14 @@ bool Viewer::loadArea(std::string name, const std::string& player) { // (a copy:
     // (a script's map name may be upper case - q058_d07_00109's "D0712f": the map table's own is lower)
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
     std::string err;
-    if (!area.load(archive, name, &err)) {
+    // (loaded aside: Cr3Area::load starts from an empty one, so a failed load leaves the area that's up whole - its
+    // figures, walker and save stay consistent and the field plays on)
+    cr3::Cr3Area next;
+    if (!next.load(archive, name, &err)) {
         SDL_Log("area %s: %s", name.c_str(), err.c_str());
         return false;
     }
+    area = std::move(next);
     for (ViewFigure& f : areaFigures) unload(f);
     areaFigures.clear();
     for (AreaNpc& npc : areaNpcs) unload(npc.body), unload(npc.head), unload(npc.alt);
@@ -3089,6 +3099,7 @@ bool Viewer::enterPopPoint(const std::string& pop) {
     if (!entered) return false;
     std::vector<uint8_t> d;
     cr3::Skeleton sk;
+    bool placed = false;
     if (archive.read(map + "p.skel", d) && cr3::parseSkeleton(d, sk)) {
         std::vector<std::string> names;
         if (archive.read(map + "p.name", d)) names = cr3::parseJointNames(d);
@@ -3101,8 +3112,10 @@ bool Viewer::enterPopPoint(const std::string& pop) {
                 const cr3::Vec3 q = areaWalker->position();
                 areaCamera.reset({q[0], q[1] - areaWalker->radius, q[2]}, areaYaw), rail.started = false;
                 SDL_Log("area %s: player at %s (%.2f %.2f %.2f)", map.c_str(), pop.c_str(), q[0], q[1], q[2]);
+                placed = true;
             }
     }
+    if (!placed) SDL_Log("area %s: no pop point %s - the area's own entry place", map.c_str(), pop.c_str());
     for (AreaGimmick& g : areaGimmicks) g.inside = gimmickHolds(g);
     return true;
 }
@@ -3924,7 +3937,8 @@ void Viewer::updateArea(float dt, float sx, float sy, bool run) {
     }
     for (AreaNpc& npc : areaNpcs)
         if (npc.box) stepAreaBox(npc, dt);
-    stepFieldBombs(dt);
+    if (!areaHeld) stepFieldBombs(dt); // (held for SetEncount's battle: a lit bomb waits - its rock broken now would have its
+                                       // function, run once the script is free, dropped by the area loaded after the battle)
     stepAreaMovers(dt);
     stepStepSwitches();
     stepAreaDoors(dt);
@@ -4460,6 +4474,7 @@ void Viewer::drawFieldUi(int w, int h) {
     // the battery (BatteryWindowMenu: with the camp, the shop, the pub - Set*Parameter's
     // SetBatteryWindowParameter -, and in the field once its level is under 20%, looked at
     // every 10 s - InterfaceMain::Update)
+    updateBattery(); // (looked at whether or not it's drawn: the field's warning waits on batteryLow)
     if (campOpen || shop.stage || pub.stage) drawBattery(view);
     else if (tabShown && batteryLow) drawBattery(view);
 }
@@ -5022,6 +5037,7 @@ void Viewer::drawCr3Goods(int w, int h, const Mat4& view) {
     // from _01 toward _02 (above 0), the one after from _05 toward _04 (below); each one's icon scaled 1 - 0.5 x its distance
     // across from _03 over _03 .. _05 or _01 .. _03, the panel moved (1 - that) x (0.4, -0.4); +0x13c - the name's timer -
     // from 0 again; the "!" a panel round the arc as the others)
+    if (gs.slide != 0 && goodsArc().empty()) gs.slide = 0; // (none left round the arc - the goods gone, the "!" coming or going: no slide)
     if (gs.slide != 0) {
         const std::vector<int> arc = goodsArc();
         const int n = int(arc.size()), at = goodsArcFocus();

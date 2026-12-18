@@ -62,6 +62,11 @@ Movie::Movie() = default;
 Movie::~Movie() = default;
 
 bool Movie::open(std::vector<uint8_t> file, std::string* error) {
+    // (a second open starts over: nothing of the last movie's - its samples, decoder, sound - kept)
+    impl_.reset();
+    headers_.clear(), samples_.clear(), annexB_.clear(), pcm.clear();
+    fed_ = 0, nalLength_ = 4, width_ = height_ = 0, fps_ = 30, flushing_ = false, remaining_ = 0;
+    rate = 48000, channels = 2;
     file_ = std::move(file);
     const uint8_t* f = file_.data();
     Box moov{0, 0, 0};
@@ -79,7 +84,11 @@ bool Movie::open(std::vector<uint8_t> file, std::string* error) {
         Box stco = child(f, stbl, "stco");
         const bool co64 = !stco.type;
         if (co64) stco = child(f, stbl, "co64");
-        if (!mdhd.type || !stsd.type || !stsz.type || !stsc.type || !stco.type || stsd.len < 16) return fail(error, "no sample table");
+        // (each box as long as what is read from it below: stsd its avc1 entry's 86 bytes of fields,
+        // mdhd its time scale - a version 1's 8 bytes on -, the tables their counts)
+        if (!mdhd.type || !stsd.type || !stsz.type || !stsc.type || !stco.type || stsd.len < 94 || mdhd.len < 16 ||
+            (f[mdhd.at] == 1 && mdhd.len < 24) || stsz.len < 12 || stco.len < 8 || stsc.len < 8)
+            return fail(error, "no sample table");
         const size_t entry = stsd.at + 8; // (size, 'avc1', then 78 bytes of fields, then its boxes)
         const uint32_t codec = be32(f + entry + 4);
         if (codec != fourcc("avc1") && codec != fourcc("avc3")) return fail(error, "not H.264 (avc1)");
@@ -111,15 +120,20 @@ bool Movie::open(std::vector<uint8_t> file, std::string* error) {
         const uint32_t chunks = be32(f + stco.at + 4), runs = be32(f + stsc.at + 4);
         if ((!fixed && stsz.len < 12 + size_t(count) * 4) || stco.len < 8 + size_t(chunks) * (co64 ? 8 : 4) || stsc.len < 8 + size_t(runs) * 12)
             return fail(error, "sample table short");
+        // (one size for all: as many as the file can hold - else a count of billions made as many samples)
+        if (fixed && uint64_t(fixed) * count > file_.size()) return fail(error, "sample table past the end");
+        samples_.reserve(count);
         uint32_t sample = 0;
         for (uint32_t r = 0; r < runs && sample < count; ++r) {
             const uint32_t first = be32(f + stsc.at + 8 + 12 * r) - 1, per = be32(f + stsc.at + 12 + 12 * r);
             const uint32_t last = r + 1 < runs ? be32(f + stsc.at + 8 + 12 * (r + 1)) - 1 : chunks;
+            // (runs by their first chunk, rising: one that isn't would give its chunks' samples twice)
+            if (r + 1 < runs && last <= first) return fail(error, "sample-to-chunk runs out of order");
             for (uint32_t c = first; c < last && c < chunks && sample < count; ++c) {
                 uint64_t at = co64 ? be64(f + stco.at + 8 + 8 * size_t(c)) : be32(f + stco.at + 8 + 4 * size_t(c));
                 for (uint32_t k = 0; k < per && sample < count; ++k, ++sample) {
                     const uint32_t s = fixed ? fixed : be32(f + stsz.at + 12 + 4 * size_t(sample));
-                    if (at + s > file_.size()) return fail(error, "a sample past the end");
+                    if (at > file_.size() || s > file_.size() - at) return fail(error, "a sample past the end"); // (a co64 offset near 2^64: no wrap)
                     samples_.push_back({at, s});
                     at += s;
                 }
@@ -130,12 +144,12 @@ bool Movie::open(std::vector<uint8_t> file, std::string* error) {
     if (samples_.empty()) return fail(error, "no video track");
 #ifdef CR3_HAVE_OPENH264
     impl_ = std::make_unique<Impl>();
-    if (WelsCreateDecoder(&impl_->dec) != 0 || !impl_->dec) return fail(error, "OpenH264: no decoder");
+    if (WelsCreateDecoder(&impl_->dec) != 0 || !impl_->dec) return impl_.reset(), fail(error, "OpenH264: no decoder");
     SDecodingParam p;
     std::memset(&p, 0, sizeof p);
     p.sVideoProperty.eVideoBsType = VIDEO_BITSTREAM_AVC;
     p.eEcActiveIdc = ERROR_CON_SLICE_COPY;
-    if (impl_->dec->Initialize(&p) != 0) return fail(error, "OpenH264: not initialised");
+    if (impl_->dec->Initialize(&p) != 0) return impl_.reset(), fail(error, "OpenH264: not initialised"); // (next() not fed to it)
 #else
     return fail(error, "built without OpenH264");
 #endif
@@ -164,7 +178,7 @@ bool Movie::next(std::vector<uint8_t>& rgba) {
                 size_t len = 0;
                 for (int k = 0; k < nalLength_; ++k) len = len << 8 | file_[p + size_t(k)];
                 p += size_t(nalLength_);
-                if (p + len > s.at + s.size) break;
+                if (len > s.at + s.size - p) break; // (a length near 2^32: past the sample's end, not wrapped)
                 static const uint8_t kStart[4] = {0, 0, 0, 1};
                 annexB_.insert(annexB_.end(), kStart, kStart + 4);
                 annexB_.insert(annexB_.end(), file_.begin() + long(p), file_.begin() + long(p + len));
@@ -223,13 +237,20 @@ std::vector<Subtitle> parseSrt(const std::string& text) {
         const size_t lineStart = s.rfind('\n', arrow) == std::string::npos ? 0 : s.rfind('\n', arrow) + 1;
         const size_t lineEnd = s.find('\n', arrow);
         int h1, m1, s1, ms1, h2, m2, s2, ms2;
-        if (std::sscanf(s.c_str() + lineStart, "%d:%d:%d,%d --> %d:%d:%d,%d", &h1, &m1, &s1, &ms1, &h2, &m2, &s2, &ms2) == 8) {
+        // (each number 9 digits at most - %d past an int is undefined -, the sum in doubles: no int overflow)
+        if (std::sscanf(s.c_str() + lineStart, "%9d:%9d:%9d,%9d --> %9d:%9d:%9d,%9d", &h1, &m1, &s1, &ms1, &h2, &m2, &s2, &ms2) == 8) {
             Subtitle t;
-            t.from = float(h1 * 3600 + m1 * 60 + s1) + float(ms1) / 1000.0f;
-            t.to = float(h2 * 3600 + m2 * 60 + s2) + float(ms2) / 1000.0f;
+            t.from = float(double(h1) * 3600 + double(m1) * 60 + s1 + ms1 / 1000.0);
+            t.to = float(double(h2) * 3600 + double(m2) * 60 + s2 + ms2 / 1000.0);
             size_t q = lineEnd == std::string::npos ? s.size() : lineEnd + 1;
-            const size_t blank = s.find("\n\n", q);
-            const size_t stop = blank == std::string::npos ? s.size() : blank;
+            // (the text: to the first blank line - one of spaces or tabs alone blank too)
+            size_t stop = q;
+            while (stop < s.size()) {
+                const size_t eol = std::min(s.find('\n', stop), s.size());
+                if (s.find_first_not_of(" \t", stop) >= eol) break;
+                stop = eol + (eol < s.size());
+            }
+            if (stop > q && stop <= s.size() && s[stop - 1] == '\n') --stop;
             t.text = s.substr(q, stop - q);
             while (!t.text.empty() && (t.text.back() == '\n' || t.text.back() == ' ')) t.text.pop_back();
             out.push_back(t);

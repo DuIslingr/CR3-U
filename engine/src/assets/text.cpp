@@ -1,6 +1,8 @@
 #include "assets/text.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <climits>
 #include <cstdlib>
 #include <cstring>
 
@@ -106,7 +108,9 @@ ParsedMessage parseMessage(const std::string& t, bool defaultCentred) {
             } else if (c == 'w') {
                 size_t k = i;
                 while (k < t.size() && std::isdigit(static_cast<unsigned char>(t[k]))) ++k;
-                if (const int n = k > i ? std::atoi(t.substr(i, k - i).c_str()) : 0; n > 0) page.stops.push_back({typed(), n});
+                // (strtol - LONG_MAX past its range -, held to an int: atoi past an int's is undefined)
+                const long v = k > i ? std::strtol(t.substr(i, k - i).c_str(), nullptr, 10) : 0;
+                if (const int n = int(std::min<long>(v, INT_MAX)); n > 0) page.stops.push_back({typed(), n});
                 i = k;
             } else if (c == '@') {
                 page.stops.push_back({typed(), 0});

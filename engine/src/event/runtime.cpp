@@ -65,10 +65,15 @@ void EventRuntime::stopDialogueVoice() {
     dialogueVoice_ = 0;
 }
 
-bool EventRuntime::loadText(const std::string& name, TextData& into) {
+bool EventRuntime::loadText(const std::string& name, TextData& into, bool remember) {
     std::vector<uint8_t> d;
-    textSources_[&into] = name;
-    return archive_.read("message\\" + lower(name) + ".dat", d) && into.parse(d);
+    if (remember) textSources_[&into] = name;
+    // (parsed aside: a file missing or damaged leaves no catalogue, not the one before it - its
+    // messages under the new one's ids)
+    TextData t;
+    const bool ok = archive_.read("message\\" + lower(name) + ".dat", d) && t.parse(d);
+    into = ok ? std::move(t) : TextData();
+    return ok;
 }
 
 void EventRuntime::reloadTexts() {
@@ -382,7 +387,7 @@ void EventRuntime::bindNatives(ScriptVM& vm) {
     auto textData = [this](NativeCall& c) { loadText(c.string(0), text_); };
     auto nameData = [this](NativeCall& c) { loadText(c.string(0), names_); };
     vm.setNative("EvtWindow", "LoadSharedTextData", textData);
-    vm.setNative("EvtWindow", "UnloadSharedData", [this](NativeCall&) { text_ = TextData(); });
+    vm.setNative("EvtWindow", "UnloadSharedData", [this](NativeCall&) { text_ = TextData(), textSources_.erase(&text_); });
     // Cr3Touch.GetTouchState (Cr3UtilGetTouchState: the first finger's event bits): 1 once after a
     // tap - and, pages turning by themselves, once a call has gone on autoPage's seconds - else 0
     vm.setNative("Cr3Touch", "GetTouchState", [this](NativeCall& c) {
@@ -828,7 +833,7 @@ void EventRuntime::bindNatives(ScriptVM& vm) {
         if (itemNames_.count() == 0) loadText("ItemName", itemNames_);
         const auto own = windowText_.find(w);
         TextData announce;
-        if (own == windowText_.end()) loadText("AnnounceBattle", announce);
+        if (own == windowText_.end()) loadText("AnnounceBattle", announce, false); // (a local: not for reloadTexts)
         std::string t = (own != windowText_.end() ? own->second : announce).message(0x75, language);
         if (const size_t p = t.find("%s"); p != std::string::npos) t.replace(p, 2, itemNames_.message(id, language));
         messageWindow_ = w, message_ = 0x75, itemShown_ = id;
@@ -846,7 +851,7 @@ void EventRuntime::bindNatives(ScriptVM& vm) {
         if (id < 1) return;
         const auto own = windowText_.find(w);
         TextData announce;
-        if (own == windowText_.end()) loadText("AnnounceField", announce);
+        if (own == windowText_.end()) loadText("AnnounceField", announce, false);
         const TextData& from = own != windowText_.end() ? own->second : announce;
         auto put = [](std::string& t, const std::string& key, const std::string& with) {
             for (size_t at = t.find(key); at != std::string::npos; at = t.find(key, at + with.size())) t.replace(at, key.size(), with);
@@ -1025,6 +1030,7 @@ void EventRuntime::reset() {
     crossFade_ = CrossFade(), staffroll_ = Staffroll();
     faces_.clear();
     text_ = TextData(), names_ = TextData();
+    for (TextData* t : {&text_, &names_, &choiceText_}) textSources_.erase(t); // (unloaded: a language change doesn't read them back)
     for (auto& [n, t] : windowText_) textSources_.erase(&t);
     windowText_.clear(), tutorialPicture_ = TutorialPicture();
     openWindows_.clear(), opened_.clear(), closing_.clear();
@@ -1036,6 +1042,9 @@ void EventRuntime::reset() {
     execution_ = false;
     terminated_ = drawSkip_ = false;
     wait_ = frame_ = 0;
+    // (its own script, start()'s: one left waiting would go on in the new room at the next tick. A
+    // field's or battle's VM - update(vm) - is its owner's; FieldScript::enter replaces one left waiting)
+    vm_.reset();
 }
 
 bool EventRuntime::start(const std::string& function) { return start(function, function); }
@@ -1060,6 +1069,7 @@ bool EventRuntime::start(const std::string& name, const std::string& function) {
     const std::string script = "script\\" + lower(name) + ".nut";
     if (!archive_.read(script, bytecode, &error_) || !vm_->load(bytecode, script) || !vm_->runMain()) {
         if (error_.empty()) error_ = script + ": " + vm_->error();
+        vm_.reset(); // (nothing of it left to run - a main that waited, ScriptVM::runMain)
         return false;
     }
     const std::string fn = vm_->findFunction(function);
@@ -1438,7 +1448,9 @@ void EventRuntime::stepStaffroll() {
                                staffroll_.lines.end());
         float rem = staffroll_.scrolled;
         int steps = 0;
-        while (rem >= staffroll_.stepHeight) {
+        // (no further than the end: a script's huge speed would else loop past it - or forever, its
+        // step lost in the float's rounding)
+        while (rem >= staffroll_.stepHeight && steps < staffroll_.endSteps) {
             const int prev = steps++;
             rem -= staffroll_.stepHeight;
             if (staffroll_.emitted <= steps && prev < staffroll_.rowCount) emitStaffrollRow(rem);

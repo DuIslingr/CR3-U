@@ -152,7 +152,7 @@ archive in `translation/` is unpacked when the app starts.
   don't matter.
 - A still-encrypted Vita dump in `vita/` (its `app/`, and `addcont/` for the Prequel Trilogy) is decrypted when it is
   found, on a phone too, once there is room for the decrypted copy. Delete the dump afterwards. A dump packed as
-  `.zip`, `.rar`, `.7z` or `.vpk` in `vita/` is unpacked first (once: `vita/.unpacked` lists those done), then the
+  `.zip`, `.rar`, `.7z` or `.vpk` in `vita/` is unpacked first (once: `vita/.cr3.unpacked` lists those done), then the
   archive can go too.
 - The release downloads already contain these folders, each with a `README.txt` saying what goes in it.
 - Older layouts still work: `ipad/`, `PCSG00500/`, `PCSG00457/`, `ChaosRings3_FINAL_ENG.app/`, `Payload/` or `data/`
@@ -394,6 +394,10 @@ game's art: keep them, and anything made from them, for personal use.
    editor.
 3. Start the game. With `textures/hd/` present, HD Textures switches on by itself.
 
+A Vita3K texture pack for the Vita release converts too: export the Vita copy's textures, then
+`python3 tools/vita3k_pack.py <the pack's folder> <game folder>/textures/export` matches the pack's pictures to them
+into `<game folder>/textures/hd/` (see [Vita3K texture packs](docs/HD_ASSETS.md#vita3k-texture-packs)).
+
 Keep each picture's proportions and orientation (one scale both ways, at least the original size, at most 8192 a side).
 A replacement that doesn't fit is skipped and the log says why.
 
@@ -422,7 +426,8 @@ The full steps, limits and the add-on manifest: [docs/HD_ASSETS.md](docs/HD_ASSE
   upgrades, equipment, items, money, collections, names and records. Story flags, quests, VS progress and recruitment
   start over. The original save is kept.
 - **Vita saves:** on the title, open **Options > Other > Vita Saves > Import** and pick the folder of your decrypted Vita
-  saves. Existing saves are backed up first. Details: [docs/VITA_SAVES.md](docs/VITA_SAVES.md).
+  saves. On Android, which can't pick folders, pick a `.zip`, `.7z` or `.rar` of that folder instead. Existing saves are
+  backed up first. Details: [docs/VITA_SAVES.md](docs/VITA_SAVES.md).
 
 ## Where things are stored
 

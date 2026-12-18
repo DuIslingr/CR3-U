@@ -101,6 +101,21 @@ void Viewer::settingLine(const char* line) {
 }
 
 void Viewer::saveSettings() const {
+    if (!settingsOverride.empty()) { // (a run-only setting the Options changed: the player's from then on - saved as it is, back
+        // at the run's value too, not the file's line again)
+        std::map<std::string, std::string> run;
+        run.swap(settingsOverride);
+        const std::string plain = "\n" + settingsText(); // (as written without them - the value main's runOnly took)
+        for (const auto& [key, value] : run) {
+            const size_t at = plain.find("\n" + key + "=");
+            std::string now;
+            if (at != std::string::npos) {
+                const size_t from = at + key.size() + 2;
+                now = plain.substr(from, plain.find('\n', from) - from);
+            }
+            if (now == value) settingsOverride.insert({key, value});
+        }
+    }
     if (!settingsPersist) return;
     const std::string text = settingsText();
     if (text.empty()) return;
@@ -143,6 +158,8 @@ std::string Viewer::settingsText() const {
     if (!keepData.empty()) text += "data=" + keepData + "\n";
     if (!keepPatch.empty()) text += "patch=" + keepPatch + "\n";
     if (!settingsOverride.empty()) { // (--set and the window flags: for this run alone - a line still at their value is the file's again)
+        // (their values as this text writes them - main's: vsync=2 is vsync=1 -, "" where it writes none: a cheat off,
+        // the language 0 - then the file's own line kept while the setting is still off)
         std::string kept;
         size_t from = 0;
         while (from < text.size()) {
@@ -156,6 +173,9 @@ std::string Viewer::settingsText() const {
                 if (f != settingsFileLines.end()) kept += f->second + "\n"; // (else not in the file before: left out)
             } else kept += line + "\n";
         }
+        for (const auto& [key, value] : settingsOverride)
+            if (value.empty() && kept.find("\n" + key + "=") == std::string::npos)
+                if (const auto f = settingsFileLines.find(key); f != settingsFileLines.end()) kept += f->second + "\n";
         text = kept;
     }
     return text;
@@ -240,8 +260,9 @@ void Viewer::applySettings() {
     if (artChanged && cardView.gene) openCr3CardView(cardView.gene);
     if (hdModels != s.hdModels) hdReplacedCache.clear();
     if (!orientationApplied || appliedLock != s.lockOrientation || appliedFlip != s.landscapeFlipped) {
-        mobile::orientation(window, s.lockOrientation, s.landscapeFlipped);
-        appliedLock = s.lockOrientation, appliedFlip = s.landscapeFlipped, orientationApplied = true;
+        // (not applied - Android's activity not there yet -: tried again at the next applySettings())
+        orientationApplied = mobile::orientation(window, s.lockOrientation, s.landscapeFlipped);
+        appliedLock = s.lockOrientation, appliedFlip = s.landscapeFlipped;
     }
     hdModels = s.hdModels; // (from the next figure loaded)
 }
@@ -276,9 +297,10 @@ void Viewer::reloadTexture(const std::string& name, cr3::Texture& t) {
     }
     img.mipmaps = textureMips.count(name) ? textureMips[name] : true;
     img.ui = uiTextures.count(name) != 0;
-    cr3::Texture old = t;
-    t = dev->upload(img);
-    dev->destroy(old);
+    const cr3::Texture fresh = dev->upload(img);
+    if (!fresh.id) return (void)SDL_Log("%s: can't be uploaded again - the one before kept", name.c_str());
+    dev->destroy(t);
+    t = fresh;
 }
 
 // Every cached texture again (HD Textures turned on or off): in place, so what holds one sees the new
@@ -1800,7 +1822,7 @@ void Viewer::pointerActivate(float fx, float fy) {
     else if (townMoveClick(fx, fy)) {}
     else if (vsClick(fx, fy)) {}
     else if (cr3CampClick(fx, fy)) {}
-    else if (battleMode && choosing) battleClick(fx, fy);
+    else if (battleMode && (choosing || gameOver.stage == 8)) battleClick(fx, fy); // (the game over's Yes / No: no command chosen meanwhile)
     else if (cr3BattleMode && cr3BattleClick(fx, fy)) {}
     else if (vslash.stage == 1) vslashPointer(fx, fy, 0);
     else if (fieldMode && !eventMode && keyLock.stage != 0) unlockPointer(fx, fy, 0);
@@ -1901,7 +1923,9 @@ void Viewer::advance(float dt, float sx, float sy, bool run) {
     audio.setVolumes(float(optionVolume[0]) / 100.0f, float(optionVolume[1]) / 100.0f, float(optionVolume[2]) / 100.0f);
     audio.update(dt);
     updateVistaSlash();
-    if (optionsWasOpen && !optionsOpen && scriptSaves) writeSystem(); // (OptionMenu's end: Cr3Util_Save_SystemData)
+    if (optionsWasOpen && !optionsOpen && scriptSaves && !writeSystem()) // (OptionMenu's end: Cr3Util_Save_SystemData)
+        SDL_Log("options: the settings not saved yet"); // (as a save's system.txt: retried below)
+    if (systemPending && uiClock >= systemRetryAt) writeSystemText(systemUnwritten); // (system.txt not written: again every 5 s, by itself - no save slot rewritten for it)
     optionsWasOpen = optionsOpen;
     // (--input wait:<seconds>: tests - the inputs after it held that long, whatever runs meanwhile:
     // the field, a vista, a battle, the title)
@@ -1925,6 +1949,10 @@ void Viewer::advance(float dt, float sx, float sy, bool run) {
     if (playMode && (fieldMode || eventMode || battleMode) && !paused) playSeconds += dt; // (the save's play time)
     if (battleMode) {
         battleClock += dt;
+        // (the numbers shown: gone once over - 1.45 s at most -, or behind the camera; kept, a later battle's clock from 0 showed them again)
+        damageShown.erase(std::remove_if(damageShown.begin(), damageShown.end(),
+                                         [&](const DamageShown& d) { return d.placed && battleClock - d.start > 1.45f; }),
+                          damageShown.end());
         if (glass.running()) glass.advanceTo(battleClock - glassStart); // (its task: a frame each update)
         if (!inputScript.empty() && inputScript.front() == "skip" && scene.active && battleClock > scene.start + 1.0f) { // (--input: a tap on the scene)
             inputScript.pop_front();
@@ -2065,6 +2093,7 @@ bool Viewer::startBattle(int id, const int party[2]) {
     }
     battleCamera = battle.camera;
     battleClock = 0;
+    damageShown.clear(); // (the last battle's: its clock was another)
     battleMode = true;
     fieldMode = eventMode = false;
     dev->resetHistory();
@@ -2116,7 +2145,7 @@ bool Viewer::useMotion(BattleUnit& u, const std::string& suffix) {
         loadAnim(u.fig, size_t(it - u.fig.anims.begin()));
         time = keep;
     }
-    return true;
+    return u.fig.animLoaded; // (one not this skeleton's: as none - the stance in its place)
 }
 
 float Viewer::motionLength(BattleUnit& u, const std::string& suffix) { return useMotion(u, suffix) ? u.fig.anim.duration() : 0.0f; }
@@ -2696,7 +2725,7 @@ void Viewer::stepBattleShow() {
         }
         battleStep = BattleStep::Over;
         showIndex = showActions.size();
-        setBattleCamera(battle.camera);
+        if (gameOver.stage == 0) setBattleCamera(battle.camera); // (a loss: beginGameOver's Cam_Lose_SoloPair_00 kept)
         return;
     }
     switch (battleStep) {
@@ -2744,7 +2773,7 @@ void Viewer::stepBattleShow() {
                 menuChanged();
                 inputNext = battleClock + 0.4f;
             }
-            if (!inputScript.empty() && battleClock >= inputNext && manualStage != 2) { // (a tutorial over first)
+            if (!inputScript.empty() && battleClock >= inputNext && manualStage != 2 && inputScript.front().compare(0, 5, "wait:") != 0) { // (a tutorial over first; a wait: update()'s)
                 inputToken(inputScript.front());
                 inputScript.pop_front();
                 inputNext = battleClock + 0.4f;
@@ -3002,8 +3031,9 @@ void Viewer::finishResult() {
 }
 
 void Viewer::deathEffect(const char* name, int f, BattleUnit& u) {
+    const size_t before = commandEffects.size();
     commandEffect(name, f, false);
-    if (commandEffects.empty()) return;
+    if (commandEffects.size() == before) return; // (none made - its figure not loaded -: another command's left where it is)
     SceneEffect& fx = commandEffects.back();
     fx.follows = -1;
     fx.place = u.home;
@@ -3252,7 +3282,8 @@ void Viewer::updateResult() {
         result.transferStart = battleClock + (seat.fig.animLoaded ? seat.fig.anim.duration() : 0.5f);
         result.transferEnd = result.transferStart + kTransfer;
     } else if (result.stage == 3) {
-        if (tapped && battleClock < result.transferEnd) result.transferStart = result.transferEnd = battleClock; // (all at once)
+        if (tapped && battleClock < result.transferEnd) // (all at once: the transfer over now - resultNow's whole gain, which finishResult keeps)
+            result.transferStart = battleClock - kTransfer, result.transferEnd = battleClock;
         else if (battleClock >= result.transferEnd && result.message < 0 && (tapped || battleClock - result.transferEnd > 5.0f)) {
             finishResult();
             result.message = 0, result.messageAt = battleClock;

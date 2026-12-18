@@ -481,6 +481,7 @@ void Viewer::startRequestedCr3Battle(int fw, int fh) {
             for (size_t k = 3; k < img.rgba.size(); k += 4) img.rgba[k] = 255;
             if (cr3GlassTexture.id) dev->destroy(cr3GlassTexture);
             cr3GlassTexture = dev->upload(img);
+            caught = cr3GlassTexture.id != 0; // (not taken by the GPU: no glass to break - nor its sound, its pattern spent)
         }
     }
     if (!startCr3Battle(cr3BattleRequest.coupling, cr3BattleRequest.field)) return;
@@ -762,7 +763,7 @@ void Viewer::rollCr3Drops() {
         }
         if (pick < 0) continue;
         const int kind = pick ? kind1 : kind0, id = pick ? r.i(31) : r.i(28);
-        if (kind < 1 || kind > 7 || id <= 0) continue;
+        if (kind < 1 || kind > 7 || id <= 0 || id >= 100000) continue; // (the id within its kind's five digits)
         cr3Drops[int(fi)] = (kind - 1) * 100000 + id;
     }
 }
@@ -1123,40 +1124,74 @@ void Viewer::loadCr3BattleUnits(size_t from, size_t to) {
     }
 }
 
+// (a battle script the turn's end waits on - Battle_Turn_End_Base, Battle_Defeat_Base, a new wave's - still running, a WaitFrame
+// in it: phaseCallTurnEndEvent 0x9d002c calls it with an observer, phaseTurnEndEvent waiting for its end, its BattleCommand.SetId's
+// played then. Marked on cr3TurnEndStep - the step kept under the mark -, the actions' stage held till it is over: endCr3Actions
+// takes its commands, once)
+constexpr int kCr3ScriptWaits = 16;
+
+static bool waitCr3BattleScript(Viewer& v) {
+    if (!v.cr3BattleEvents || !v.cr3BattleEvents->running()) return false;
+    v.cr3TurnEndStep += kCr3ScriptWaits;
+    v.cr3BattleStage = Viewer::Cr3BattleStage::Action, v.cr3StageStart = v.cr3BattleClock, v.cr3ActionAt = v.cr3Actions.size();
+    SDL_Log("battle %.2f s: its script waits - its commands once it is over", v.cr3BattleClock);
+    return true;
+}
+
 void Viewer::reinforceCr3Battle(int coupling) {
-    acquireCr3Remuneration();
     std::vector<cr3::Cr3Fighter> party;
     for (const cr3::Cr3Fighter& f : cr3Rules.fighters)
         if (f.player) party.push_back(f);
     const int gauge = cr3Rules.gauge;
-    const std::vector<int> ids = cr3BattlePartyIds();
+    // (BtlSystem::CreateMonster 0x7d9960: the monsters alone made anew - the party the battle began with, whatever a
+    // script's SetBattleParty or the party has said since)
+    std::vector<int> ids;
+    for (const cr3::Cr3BattleUnit& u : cr3Battle.units)
+        if (u.player) ids.push_back(u.character);
     std::string err;
     cr3::Cr3Battle next;
     if (!next.setup(cr3BattleTables, coupling, cr3BattleFieldId, ids, uint32_t(SDL_GetTicks()) | 1u, &err, &game.cr3Armour, &game.cr3Weapon)) {
         SDL_Log("battle %d: the next wave %d: %s", cr3Battle.coupling, coupling, err.c_str());
-        return;
+        return; // (nothing banked: the won wave's victory paid once, at the result)
     }
-    // (the party's units stay - the same, first -; the monsters' figures anew)
-    size_t players = 0;
+    cr3PartyRules();
+    const char* fixedSeed = SDL_getenv("CR3_BATTLE_SEED");
+    const uint32_t seed = fixedSeed ? uint32_t(std::strtoul(fixedSeed, nullptr, 10)) + uint32_t(coupling) : uint32_t(SDL_GetTicks()) | 1u;
+    { // (a wave whose units have no usable numbers - none at all -: not put in, the won wave left for its victory)
+        cr3::Cr3BattleRules trial = cr3Rules;
+        trial.partyMpLeft.clear();
+        if (!trial.setup(cr3BattleTables, next, game.next.battleLevel, seed, &err)) {
+            SDL_Log("battle %d: the next wave %d: rules: %s", cr3Battle.coupling, coupling, err.c_str());
+            return;
+        }
+    }
+    acquireCr3Remuneration();
+    // (the party's units stay - the same, first -; the monsters' figures anew. A line-up not the one before - a boot
+    // character's coupling - loaded anew too)
+    size_t players = 0, playersWere = 0;
     while (players < next.units.size() && next.units[players].player) ++players;
-    for (size_t k = players; k < cr3BattleUnits.size(); ++k) unload(cr3BattleUnits[k].body), unload(cr3BattleUnits[k].head), unload(cr3BattleUnits[k].weapon);
-    cr3BattleUnits.resize(std::min(players, cr3BattleUnits.size()));
+    while (playersWere < cr3Battle.units.size() && cr3Battle.units[playersWere].player) ++playersWere;
+    bool sameParty = players == playersWere && players <= cr3BattleUnits.size();
+    for (size_t k = 0; sameParty && k < players; ++k)
+        sameParty = next.units[k].character == cr3Battle.units[k].character && next.units[k].figure == cr3Battle.units[k].figure;
+    const size_t kept = sameParty ? players : 0;
+    for (size_t k = kept; k < cr3BattleUnits.size(); ++k) unload(cr3BattleUnits[k].body), unload(cr3BattleUnits[k].head), unload(cr3BattleUnits[k].weapon);
+    cr3BattleUnits.resize(std::min(kept, cr3BattleUnits.size()));
     cr3BattleUnits.resize(next.units.size());
     next.field = cr3Battle.field; // (the field stays)
     cr3Battle = next;
-    loadCr3BattleUnits(players);
-    cr3PartyRules();
+    loadCr3BattleUnits(kept);
     cr3Rules.partyMpLeft.clear();
-    const char* fixedSeed = SDL_getenv("CR3_BATTLE_SEED");
-    const uint32_t seed = fixedSeed ? uint32_t(std::strtoul(fixedSeed, nullptr, 10)) + uint32_t(coupling) : uint32_t(SDL_GetTicks()) | 1u;
     if (!cr3Rules.setup(cr3BattleTables, cr3Battle, game.next.battleLevel, seed, &err)) SDL_Log("battle rules: %s", err.c_str());
     cr3Rules.gold = game.cr3Money; // (the party's money: a Steal Gold's to take from)
-    if (gaugeArg != 0) cr3Rules.gauge = std::clamp(gaugeArg * 250, -1000, 1000), cr3Rules.gaugeStarted = true, SDL_Log("battle: the break gauge at %d (test)", cr3Rules.gauge); // (--gauge -4 .. 4: tests)
+    if (gaugeArg != 0) cr3Rules.gauge = std::clamp(std::clamp(gaugeArg, -4, 4) * 250, -1000, 1000), cr3Rules.gaugeStarted = true, SDL_Log("battle: the break gauge at %d (test)", cr3Rules.gauge); // (--gauge -4 .. 4: tests)
     markCr3StoryLoss(); // (the next wave's script's)
-    for (size_t k = 0, p = 0; k < cr3Rules.fighters.size() && p < party.size(); ++k)
-        if (cr3Rules.fighters[k].player) {
-            const int unit = cr3Rules.fighters[k].unit;
-            cr3Rules.fighters[k] = party[p++], cr3Rules.fighters[k].unit = unit;
+    for (cr3::Cr3Fighter& f : cr3Rules.fighters) // (each member's numbers as the wave before left them - by who it is; one new as set up)
+        if (f.player) {
+            const auto was = std::find_if(party.begin(), party.end(), [&](const cr3::Cr3Fighter& p) { return p.id == f.id; });
+            if (was == party.end()) continue;
+            const int unit = f.unit;
+            f = *was, f.unit = unit;
         }
     cr3Rules.gauge = gauge;
     cr3HpShown.clear(), cr3MpShown.clear();
@@ -1176,6 +1211,7 @@ void Viewer::reinforceCr3Battle(int coupling) {
     runCr3BattleScript("Battle_Turn_End_Base");
     freezeCr3Shown();
     cr3TurnEndStep = 3;
+    if (waitCr3BattleScript(*this)) return;
     if (playCr3TurnEndActions(cr3Rules.scriptCommands(std::exchange(cr3ScriptCommands, {})))) return;
     beginCr3Turn();
 }
@@ -1206,6 +1242,20 @@ bool Viewer::startCr3Battle(int coupling, int fieldId) {
         SDL_Log("battle %d: %s", coupling, err.c_str());
         return false;
     }
+    // (the rules' random numbers: the clock's, or CR3_BATTLE_SEED's for a battle to replay)
+    const char* fixedSeed = SDL_getenv("CR3_BATTLE_SEED");
+    const uint32_t seed = fixedSeed ? uint32_t(std::strtoul(fixedSeed, nullptr, 10)) : uint32_t(SDL_GetTicks()) | 1u;
+    cr3PartyRules();
+    cr3Rules.partyMpLeft = game.cr3Mp; // (the MP the last battle left)
+    cr3Rules.lastAttackLevel = game.cr3LastAttackLevel, cr3Rules.finestArtsLevel = game.cr3FinestArtsLevel; // (the finishers' tiers: CrxCharacterData +0x14 / +0x18)
+    cr3Rules.fieldEffects.clear();
+    cr3Rules.cheer = game.cr3Cheer; // (the cheer points: calculateAssist's - crx_game_data + 0x1e77c)
+    // (a coupling with no one of usable numbers - none at all, a broken table's -: no battle - an empty one would be won at
+    // once -, before its field, units or lights are loaded over the field's or the event's)
+    if (!cr3Rules.setup(cr3BattleTables, cr3Battle, game.next.battleLevel, seed, &err)) {
+        SDL_Log("battle %d: rules: %s", coupling, err.c_str());
+        return false;
+    }
     unload(cr3BattleField);
     cr3BattleField = ViewFigure();
     cr3LastAttack = Cr3LastAttack(), cr3White = Ramp{0, 0}, cr3StageHidden = false;
@@ -1218,18 +1268,9 @@ bool Viewer::startCr3Battle(int coupling, int fieldId) {
     if (!cr3BattleCam.load(archive, "Cam_bt")) SDL_Log("battle: no Cam_bt");
     cr3BattleClock = 0, cr3BattleStage = Cr3BattleStage::In, cr3BattleStarted = false, cr3BattleInSkipped = false;
     dropSpark(cr3BattleSpark), cr3BattleSpark.fx.reset(), cr3BattleSparkClock = 0;
-    // (the rules' random numbers: the clock's, or CR3_BATTLE_SEED's for a battle to replay)
-    const char* fixedSeed = SDL_getenv("CR3_BATTLE_SEED");
-    const uint32_t seed = fixedSeed ? uint32_t(std::strtoul(fixedSeed, nullptr, 10)) : uint32_t(SDL_GetTicks()) | 1u;
     cr3CamRng.seed(seed ^ 0x5bd1e995u), cr3LastGlobalCam.clear(); // (the global cameras' picks: from the same seed, a stream of their own)
-    cr3PartyRules();
-    cr3Rules.partyMpLeft = game.cr3Mp; // (the MP the last battle left)
-    cr3Rules.lastAttackLevel = game.cr3LastAttackLevel, cr3Rules.finestArtsLevel = game.cr3FinestArtsLevel; // (the finishers' tiers: CrxCharacterData +0x14 / +0x18)
-    cr3Rules.fieldEffects.clear();
-    cr3Rules.cheer = game.cr3Cheer; // (the cheer points: calculateAssist's - crx_game_data + 0x1e77c)
-    if (!cr3Rules.setup(cr3BattleTables, cr3Battle, game.next.battleLevel, seed, &err)) SDL_Log("battle rules: %s", err.c_str());
     cr3Rules.gold = game.cr3Money; // (the party's money: a Steal Gold's to take from)
-    if (gaugeArg != 0) cr3Rules.gauge = std::clamp(gaugeArg * 250, -1000, 1000), cr3Rules.gaugeStarted = true, SDL_Log("battle: the break gauge at %d (test)", cr3Rules.gauge); // (--gauge -4 .. 4: tests)
+    if (gaugeArg != 0) cr3Rules.gauge = std::clamp(std::clamp(gaugeArg, -4, 4) * 250, -1000, 1000), cr3Rules.gaugeStarted = true, SDL_Log("battle: the break gauge at %d (test)", cr3Rules.gauge); // (--gauge -4 .. 4: tests)
     for (size_t k = 0; foeEffectArg > 0 && k < cr3Rules.fighters.size(); ++k) // (--foe-effect: tests - 22, an endure that never ends)
         if (!cr3Rules.fighters[k].player) cr3Rules.giveEffect(int(k), foeEffectArg, true), SDL_Log("battle: fighter %zu holds status effect %d (test)", k, foeEffectArg);
     for (size_t k = 0; k < cr3Rules.fighters.size(); ++k) {
@@ -1244,14 +1285,14 @@ bool Viewer::startCr3Battle(int coupling, int fieldId) {
     applyVsBattleStart(); // (VS: the lifeline items, the wildcards)
     markCr3StoryLoss();
     applyCr3Cheats(true); // (Options' Cheats into the rules - none in VS)
-    cr3GaugeShown = 0;
+    cr3GaugeShown = cr3Rules.gauge; // (even, but where a VS wildcard or --gauge set it: shown, and the scripts' GetBreakPoint, as it is)
     rollCr3StartMode();
     if (cr3Cheating) applyCr3Cheats(false); // (the gauge pinned, shown so)
     cr3AnimCommon.clear();
     if (const cr3::MbeFile::Table* t = cr3BattleTables.model.table("AnimCommon"))
         for (size_t r = 0; r < t->rows.size(); ++r) {
             cr3::MbeFile::Row row;
-            if (!cr3BattleTables.model.row(*t, r, "ip", row)) continue;
+            if (!cr3BattleTables.model.row(*t, r, "ip", row) || row.i(0) < 0 || row.i(0) > 0xffff) continue; // (a type out of reason: no index, no table that big)
             if (size_t(row.i(0)) >= cr3AnimCommon.size()) cr3AnimCommon.resize(size_t(row.i(0)) + 1);
             cr3AnimCommon[size_t(row.i(0))] = row.s(1);
         }
@@ -1351,7 +1392,8 @@ void Viewer::updateCr3Battle(float dt) {
             if (!scripted) beginCr3AutoTurn();
             return;
         }
-        const bool own = !inputScript.empty() && isCr3BattleToken(inputScript.front());
+        const bool own = !inputScript.empty() && (isCr3BattleToken(inputScript.front()) || // (an escape's question: its yes / no the input's own)
+                                                  (cr3BattleStage == Cr3BattleStage::Escape && (inputScript.front() == "yes" || inputScript.front() == "no")));
         if (!scripted && autoBattle && !own && cr3BattleClock - cr3StageStart > 0.6f) { // (--input auto: attack the first monster alive; auto:gene its first gene command on a foe first)
             if (cr3BattleStage == Cr3BattleStage::Menu) autoGeneSkip = -1, chooseCr3GetSet(0);
             else if (cr3BattleStage == Cr3BattleStage::Command) { // (a button a status shuts - menuEnabled - passed over: a guard at last)
@@ -1523,9 +1565,12 @@ void Viewer::setCr3Motion(size_t k, const std::string& suffix, bool loop, bool h
         const auto it = std::find(part->anims.begin(), part->anims.end(), base + "_" + suffix + ".anim");
         if (it == part->anims.end()) continue;
         const float keep = time;
-        loadAnim(*part, size_t(it - part->anims.begin()));
+        const size_t want = size_t(it - part->anims.begin()), was = part->animIndex;
+        const bool had = part->animLoaded;
+        loadAnim(*part, want);
+        if (!part->animLoaded && had) loadAnim(*part, was); // (one that won't read or fit the skeleton: the motion before kept)
         time = keep;
-        found = found || part == &u.body;
+        found = found || (part == &u.body && part->animLoaded && part->animIndex == want);
     }
     if (!found) return;
     u.motion = suffix, u.motionStart = cr3BattleClock, u.motionLoop = loop, u.motionHold = hold;
@@ -2380,6 +2425,23 @@ void Viewer::playCr3Choices() {
     }
     cr3ArgSource = -1;
     commentCr3TurnStart(), freezeCr3Shown(), cr3Actions = cr3Rules.turn(cr3Choices);
+    // (an item is used up as its command is worked out - BtlDamageChunk::Calculate 0x97ac10's CrxItemManager::Consume, past
+    // the no-action, MP and ban tests -: taken off when chosen here, so no two members choose the last one, and given back
+    // where its command never ran - its user fallen first, asleep, short of MP, its command changed, the battle over first)
+    for (auto it = cr3TurnItems.begin(); it != cr3TurnItems.end();) {
+        const int who = it->first;
+        const auto choice = std::find_if(cr3Choices.begin(), cr3Choices.end(), [&](const std::array<int, 3>& c) { return c[0] == who; });
+        const bool used = choice != cr3Choices.end() && std::any_of(cr3Actions.begin(), cr3Actions.end(), [&](const cr3::Cr3Action& a) {
+            return a.command == (*choice)[1] && (a.source == who || std::find(a.partners.begin(), a.partners.end(), who) != a.partners.end());
+        });
+        if (used) {
+            ++it;
+            continue;
+        }
+        game.cr3Items[it->second] = std::min(game.cr3Items[it->second] + 1, 99);
+        SDL_Log("battle: fighter %d's item %d not used - given back", who, it->second);
+        it = cr3TurnItems.erase(it);
+    }
     cr3CountRecords();
     cr3ActionAt = 0;
     cr3BattleStage = Cr3BattleStage::Action, cr3StageStart = cr3BattleClock;
@@ -3477,7 +3539,18 @@ std::string Viewer::cr3AssistantName() {
 }
 
 void Viewer::endCr3Actions() {
+    if (cr3TurnEndStep >= kCr3ScriptWaits) { // (the script waited on over: its commands, then on from its step)
+        cr3TurnEndStep -= kCr3ScriptWaits;
+        if (playCr3TurnEndActions(cr3Rules.scriptCommands(std::exchange(cr3ScriptCommands, {})))) return;
+    }
     if (cr3ForcedEnd == 3) { // (Battle.ForceEnd: over - no victory, no result)
+        // (ended from Battle_Defeat_Base with the party still down - its script waited, so the loss below wasn't
+        // reached: lost all the same - phaseDefeatEventStart set the result 1 before the script - and the field
+        // goes on with EventBattleLose's evt002, not evt000)
+        if (cr3DefeatPlayed && !cr3BattleLost && cr3Rules.outcome() == 2) {
+            cr3BattleLost = true;
+            SDL_Log("battle %d: lost", cr3Battle.coupling);
+        }
         SDL_Log("battle %d: ended by its script", cr3Battle.coupling);
         cr3ForcedEnd = -1;
         return endCr3Battle();
@@ -3509,6 +3582,7 @@ void Viewer::endCr3Actions() {
             cr3DefeatPlayed = true;
             runCr3BattleScript("Battle_Defeat_Base");
             freezeCr3Shown();
+            if (waitCr3BattleScript(*this)) return;
             if (playCr3TurnEndActions(cr3Rules.scriptCommands(std::exchange(cr3ScriptCommands, {})))) return;
         }
         cr3BattleStage = Cr3BattleStage::Lost, cr3StageStart = cr3BattleClock;
@@ -3520,6 +3594,7 @@ void Viewer::endCr3Actions() {
             cr3TurnEndStep = 1;
             runCr3BattleScript("Battle_Turn_End_Base");
             freezeCr3Shown();
+            if (waitCr3BattleScript(*this)) return;
             if (playCr3TurnEndActions(cr3Rules.scriptCommands(std::exchange(cr3ScriptCommands, {})))) return;
         }
         if (cr3TurnEndStep == 1) {
@@ -3984,6 +4059,12 @@ bool Viewer::cr3BattleKey(SDL_Keycode k) {
                 : cr3BattleStage == Cr3BattleStage::Escape ? (cr3EscapeAsk ? 2 : 0)
                 : cr3BattleStage == Cr3BattleStage::List ? std::max(int(cr3List.size()), 1)
                 : cr3BattleStage == Cr3BattleStage::Target ? (allTargets ? 1 : int(cr3Targets().size())) : 0;
+    if (n == 0 && cr3BattleStage == Cr3BattleStage::Target) { // (a side with none to aim at, changed to: the back key, and the Vita's
+        if (k == SDLK_BACKSPACE) return backCr3Battle("the back key"), true; // change row - the only one -, still taken)
+        if (!vitaButtons() || !cr3TargetCanChange() || !(k == SDLK_UP || k == SDLK_DOWN || enter)) return false;
+        if (enter) cr3TargetChanged = !cr3TargetChanged, cr3Focus = 0, audio.playSe("com_003", false), SDL_Log("battle: target side changed");
+        return true;
+    }
     if (n == 0) return false;
     const int before = cr3Focus;
     if (k == SDLK_UP || k == SDLK_DOWN) {

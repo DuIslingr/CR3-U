@@ -277,11 +277,16 @@ void Viewer::readSystem() {
         std::istringstream l(line);
         std::string key;
         l >> key;
-        if (key == "flags")
+        if (key == "flags") { // (braced: an unbraced else would bind to the range check, and the options never read)
             for (int n; l >> n;)
                 if (n >= 0 && n < kSystemFlags) systemFlags.push_back(n); // (all this file holds)
-        else if (key == "options")
-            for (int& o : systemOptions) l >> o;
+        } else if (key == "options") { // (taken whole or not at all: one cut short - its volumes -1 - would silence the audio.
+            // The hands last, an older record's without them)
+            int o[6] = {-1, -1, -1, -1, -1, -1}, n = 0;
+            while (n < 6 && l >> o[n]) ++n;
+            o[1] = std::clamp(o[1], 0, 2); // (the quality: 0 High, 1 Middle, 2 Low - a damaged one would overflow its arrows' steps)
+            if (n >= 5) std::memcpy(systemOptions, o, sizeof o);
+        }
     }
 }
 
@@ -298,20 +303,31 @@ void Viewer::applySystem(bool importFlags) {
     if (systemOptions[5] == 0 || systemOptions[5] == 1) campOptions.hands = systemOptions[5];
 }
 
-void Viewer::writeSystem() {
+// system.txt written (false: not - systemPending, tried again in 5 s on its own, so a save that
+// wrote its slot is reported as failed but its slot not rewritten for it). The retry writes the text this made (systemUnwritten),
+// not one made anew - the flags then may be another session's
+bool Viewer::writeSystem() {
     systemRead = systemFound = true;
     systemFlags.clear();
     for (int n = 0; n < kSystemFlags; ++n)
         if (game.flag(n)) systemFlags.push_back(n);
-    const int o[6] = {optionLanguage, optionQuality, optionVolume[0], optionVolume[1], optionVolume[2], campOptions.hands};
+    const int o[6] = {languageToSave(), optionQuality, optionVolume[0], optionVolume[1], optionVolume[2], campOptions.hands};
     std::memcpy(systemOptions, o, sizeof o);
     std::string text = "CR3-U system 1\nflags";
     for (int n : systemFlags) text += " " + std::to_string(n);
     text += "\noptions";
     for (int v : o) text += " " + std::to_string(v);
     text += "\n";
+    return writeSystemText(text);
+}
+bool Viewer::writeSystemText(const std::string& text) {
     std::string error;
-    if (!crstorage::replaceFile(savePath("system.txt"), text, &error)) SDL_Log("system save failed: %s", error.c_str());
+    const bool ok = crstorage::replaceFile(savePath("system.txt"), text, &error);
+    if (!ok) SDL_Log("system save failed: %s - tried again in 5 s", error.c_str());
+    systemPending = !ok, systemRetryAt = ok ? 0 : uiClock + 5.0f;
+    if (ok) systemUnwritten.clear();
+    else if (&text != &systemUnwritten) systemUnwritten = text;
+    return ok;
 }
 
 // Fresh game / retry boundary. System settings are applied by newGame;
@@ -676,7 +692,10 @@ float Viewer::eventLead() const {
 void Viewer::updateEvent(float dt) {
     if (event && !event->mapAnimPaused) vistaMapTime += dt;
     eventClock = std::min(eventClock + dt, 0.25f);
-    for (; eventClock >= cr3::EventRuntime::kTick && eventMode; eventClock -= cr3::EventRuntime::kTick) stepEvent();
+    while (eventClock >= cr3::EventRuntime::kTick && eventMode) { // (the tick taken first: a step that starts the next vista
+        eventClock -= cr3::EventRuntime::kTick;                     // resets the clock, and its own isn't debited)
+        stepEvent();
+    }
     if (eventMode) stepScriptCollect(dt); // (a scene's CollectListDisp - s101_d02_00601's gift - as the field's)
 }
 
@@ -1602,7 +1621,7 @@ void Viewer::enterCr3Save(bool vs) {
     }
     // A failed existing load is never an empty slot. In particular,
     // do not let the prologue's autosave overwrite an unreadable file.
-    cr3Playing = cr3SavePending = false;
+    cr3Playing = cr3SavePending = false; // (systemPending kept: its retry writes the text it made, not this load's flags)
     cr3SaveRetryAt = 0;
     if (startCr3Title()) {
         cr3Title.stage = 4;
@@ -2175,6 +2194,7 @@ void Viewer::resetSessionUi() {
     inputDialog.open = false;
     areaMode = cr3BattleMode = cr3Playing = cr3SavePending = false;
     cr3SaveRetryAt = 0;
+    // (systemPending kept: a failed system.txt is tried again with the text it made then - the session left, not the next one's)
     areaEvents.reset();
     cr3BattleEvents.reset();
     geneLabWasOpen = false;
@@ -2548,14 +2568,16 @@ bool Viewer::writeSave(const char* file) {
     extra["map"] = field.info().name, extra["place"] = pos;
     extra["saved"] = std::to_string(static_cast<long long>(std::time(nullptr))); // (the calendar's: cr3_savedata's time)
     extra["playtime"] = std::to_string(static_cast<long>(playSeconds * 20.0)); // (+0x10: frames of 0.05 s)
-    extra["options"] = std::to_string(optionLanguage) + " " + std::to_string(optionQuality) + " " + std::to_string(optionVolume[0]) + " " +
+    extra["options"] = std::to_string(languageToSave()) + " " + std::to_string(optionQuality) + " " + std::to_string(optionVolume[0]) + " " +
                        std::to_string(optionVolume[1]) + " " + std::to_string(optionVolume[2]);
     const std::string text = game.save(extra), path = savePath(file);
     std::string error;
     const bool ok = crstorage::replaceFile(path, text, &error);
     if (!ok) SDL_Log("save failed: %s", error.c_str());
     SDL_Log("save: %s %s", path.c_str(), ok ? "written" : "not written");
-    if (ok && std::strcmp(file, "save1.txt") == 0) writeSystem(); // (SaveConfirmationMenu: Cr3Util_Save_SystemData too)
+    if (ok && std::strcmp(file, "save1.txt") == 0) { // (SaveConfirmationMenu: Cr3Util_Save_SystemData too - its failure the save's)
+        return writeSystem();
+    }
     return ok;
 }
 
@@ -2570,19 +2592,19 @@ bool Viewer::writeCr3Save() {
     extra["area"] = area.name, extra["place"] = pos;
     extra["saved"] = std::to_string(static_cast<long long>(std::time(nullptr)));
     extra["playtime"] = std::to_string(static_cast<long>(playSeconds * 20.0));
-    extra["options"] = std::to_string(optionLanguage) + " " + std::to_string(optionQuality) + " " + std::to_string(optionVolume[0]) + " " +
+    extra["options"] = std::to_string(languageToSave()) + " " + std::to_string(optionQuality) + " " + std::to_string(optionVolume[0]) + " " +
                        std::to_string(optionVolume[1]) + " " + std::to_string(optionVolume[2]);
     const std::string text = game.save(extra), path = savePath(cr3SaveFile().c_str());
     std::string error;
     const bool ok = crstorage::replaceFile(path, text, &error);
     if (!ok) SDL_Log("save failed: %s", error.c_str());
     SDL_Log("save: %s %s (%s)", path.c_str(), ok ? "written" : "not written", area.name.c_str());
+    const bool system = ok && writeSystem(); // (not written: reported, and retried on its own - systemPending -, the slot done)
     if (cr3Playing) {
         cr3SavePending = !ok;
         cr3SaveRetryAt = ok ? 0 : uiClock + 5.0f;
     }
-    if (ok) writeSystem();
-    return ok;
+    return ok && system;
 }
 
 std::string Viewer::readSaveText(int slot) {
@@ -2611,7 +2633,8 @@ bool Viewer::loadCr3Save() {
         return SDL_Log("continue: %s (%s)", err.empty() ? "no area saved" : err.c_str(), savePath(cr3SaveFile().c_str()).c_str()), false;
     int o[5] = {optionLanguage, optionQuality, optionVolume[0], optionVolume[1], optionVolume[2]};
     if (std::sscanf(extra["options"].c_str(), "%d %d %d %d %d", &o[0], &o[1], &o[2], &o[3], &o[4]) == 5)
-        optionLanguage = o[0], optionQuality = o[1], optionVolume[0] = o[2], optionVolume[1] = o[3], optionVolume[2] = o[4], languageFromSlot();
+        optionLanguage = o[0], optionQuality = std::clamp(o[1], 0, 2), optionVolume[0] = o[2], optionVolume[1] = o[3], optionVolume[2] = o[4],
+        languageFromSlot();
     // CR3 keeps story flags in each slot; system.txt may belong to a different slot.
     applySystem(false);
     playSeconds = double(std::atol(extra["playtime"].c_str())) / 20.0;
@@ -2649,7 +2672,8 @@ bool Viewer::continueSave(const std::string& binary, const std::string& dataPath
     if (!game.load(text, &extra, &err)) return SDL_Log("continue: %s (%s)", err.c_str(), savePath().c_str()), false;
     int o[5] = {optionLanguage, optionQuality, optionVolume[0], optionVolume[1], optionVolume[2]};
     if (std::sscanf(extra["options"].c_str(), "%d %d %d %d %d", &o[0], &o[1], &o[2], &o[3], &o[4]) == 5)
-        optionLanguage = o[0], optionQuality = o[1], optionVolume[0] = o[2], optionVolume[1] = o[3], optionVolume[2] = o[4], languageFromSlot();
+        optionLanguage = o[0], optionQuality = std::clamp(o[1], 0, 2), optionVolume[0] = o[2], optionVolume[1] = o[3], optionVolume[2] = o[4],
+        languageFromSlot();
     applySystem(); // (the system data's flags and options over the save's)
     const std::string map = extra["map"].empty() ? "d1020" : extra["map"];
     playSeconds = double(std::atol(extra["playtime"].c_str())) / 20.0;
@@ -2966,13 +2990,14 @@ void Viewer::drawChoice(cr3::EventRuntime& ev, int w, int h) {
         float px, py;
         if (lit && cr3UiCallNth(menu, "call_comMsg" + c + "Panel", kk, px, py)) cr3UiPut("commsg" + lc + "panel", "", 0, px, py, view, a);
         for (const Placed& q : o.placed) drawUiText(q.text, size - 4, q.x, q.y, w, h, true, cursor ? a * (lit ? 0.227f : 0.88f) : a, q.width);
+        choiceRects.push_back({false, 1e9f, 1e9f, 1e9f, 1e9f}); // (its place in the options' order - none hit till its row is set)
         if (!cr3UiCallNth(menu, "call_comMsg" + c + "Panel", kk, px, py)) continue;
         UiFig& panel = uiFig("commsg" + lc + "panel");
         panel.fig.place = cr3::Mat34();
         panel.fig.place.m[0] = panel.fig.place.m[5] = panel.fig.place.m[10] = cr3UiScale;
         panel.fig.place.m[3] = px, panel.fig.place.m[7] = py, panel.fig.place.m[11] = cr3UiZ;
         poseUi(panel, "commsg" + lc + "panel", 0);
-        if (o.row) choiceRects.push_back({false, o.left, o.top, o.right, o.bottom});
+        if (o.row) choiceRects.back() = {false, o.left, o.top, o.right, o.bottom};
         float ex, ey;
         if (kk == ev.choiceAnswer() && cr3UiCall(panel, "call_comBtnEffe", ex, ey)) cr3UiPut("combtneffe", "", std::max(ev.choiceClosing(), 0.0f) + (closing ? 0.0f : ev.choiceAge()), ex, ey, view);
     }
@@ -3286,12 +3311,14 @@ bool Viewer::createSavePlus(int source, int destination) {
         extra["saved"] = std::to_string(static_cast<long long>(std::time(nullptr)));
         extra["playtime"] = oldExtra.count("playtime") ? oldExtra["playtime"] : "0";
         extra["options"] = oldExtra.count("options") ? oldExtra["options"] :
-            std::to_string(optionLanguage) + " " + std::to_string(optionQuality) + " " +
+            std::to_string(languageToSave()) + " " + std::to_string(optionQuality) + " " +
             std::to_string(optionVolume[0]) + " " + std::to_string(optionVolume[1]) + " " + std::to_string(optionVolume[2]);
         vitaimport::Plan plan;
         plan.slots = 1;
         plan.files[cr3SaveFile(destination + 1)] = fresh.save(extra);
-        vitaimport::install(plan, std::filesystem::path(savePath()).parent_path().u8string());
+        std::string leftover;
+        vitaimport::install(plan, std::filesystem::path(savePath()).parent_path().u8string(), {}, &leftover);
+        if (!leftover.empty()) SDL_Log("New Game Plus: %s", leftover.c_str());
         SDL_Log("title: New Game Plus %d from file %d into file %d", fresh.cr3NewGamePlus, source + 1, destination + 1);
         return true;
     } catch (const std::exception& e) {
@@ -4203,8 +4230,8 @@ void Viewer::drawEventUi() {
             float sx, sy, ex, ey;
             const std::vector<cr3::Mat34> fw = vistaFastButton.fig.skeleton.world(
                 vistaFastButton.fig.posed.empty() ? vistaFastButton.fig.skeleton.basePose : vistaFastButton.fig.posed, vistaFastButton.fig.place);
-            std::vector<uint8_t> nd;
-            const std::vector<std::string> jn = archive.read("commsgfbmenu.name", nd) ? cr3::parseJointNames(nd) : std::vector<std::string>();
+            static std::vector<std::string> jn; // (its joints' names, read once - not each frame it's up)
+            if (std::vector<uint8_t> nd; jn.empty() && archive.read("commsgfbmenu.name", nd)) jn = cr3::parseJointNames(nd);
             bool haveS = false, haveE = false;
             for (size_t j = 0; j < jn.size() && j < fw.size(); ++j) {
                 if (jn[j] == "tapAreaS02") sx = fw[j].m[3] / 10.0f, sy = fw[j].m[7] / 10.0f, haveS = true;

@@ -484,9 +484,15 @@ public:
         cmd_ = f.cmd;
         frameDepth_ = false;
         if (active_ != Upscaler::Off) {
-            // Sub-pixel jitter: Halton (2, 3) over the upscaler's phase count
-            const int phases = Fsr3::jitterPhaseCount(sw, w);
-            Fsr3::jitter(int(jitterIndex_++ % uint32_t(std::max(phases, 1))), phases, jitter_[0], jitter_[1]);
+            // Sub-pixel jitter: Halton (2, 3) over the upscaler's phase count - none where DLSS / FSR 4
+            // couldn't start at these sizes (the scene stretched plainly: a jittered one would shimmer)
+            const bool plain = (active_ == Upscaler::Dlss && dlss_.failedAt(sw, sh, w, h)) || (active_ == Upscaler::Fsr4 && fsr4_.failedAt(sw, sh, w, h));
+            if (plain) {
+                jitter_[0] = jitter_[1] = 0;
+            } else {
+                const int phases = Fsr3::jitterPhaseCount(sw, w);
+                Fsr3::jitter(int(jitterIndex_++ % uint32_t(std::max(phases, 1))), phases, jitter_[0], jitter_[1]);
+            }
             beginScenePass();
         } else {
             jitter_[0] = jitter_[1] = 0;
@@ -1317,6 +1323,7 @@ private:
         ci.ppEnabledExtensionNames = ext.data();
         if (portability) ci.flags |= 0x00000001; // (VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR)
 #ifdef __APPLE__
+        ci.pNext = MetalFx::instanceExportInfo(); // (VK_EXT_metal_objects: the device and queue MetalFX takes, declared here)
         // (MoltenVK: each vkQueueSubmit committed to its Metal queue before it returns - the order
         // MetalFX's scaler, committed between two, relies on)
         setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "1", 1);
