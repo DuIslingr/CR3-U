@@ -1,43 +1,44 @@
-# CR3-U v0.7.5
+# CR3-U v0.8.0
 
-RecompLauncher support, a portable install by default, a command-line flag for every setting, and
-safer setup. Since [v0.7.4](https://github.com/DuIslingr/CR3-U/releases/tag/v0.7.4); everything in its
-notes still applies.
+A full review of the port's code, with hundreds of fixes, safer setup and save import, an Android
+launcher icon, and a converter for Vita3K texture packs. Since
+[v0.7.5](https://github.com/DuIslingr/CR3-U/releases/tag/v0.7.5); everything in its notes still applies.
 
 ## New
 
-- **RecompLauncher:** CR3-U is listed on [RecompLauncher](https://recomplauncher.com/game/cr3-u).
-  Its Easy Setup prepares your copy of the game, and its settings page has the port's settings.
-  Started from it, the port keeps your copy, saves, settings and log in the launcher's data folder.
-  Every download carries `recomplauncher.json` at its top, as does the AppImage.
-- **Portable by default:** saves, `settings.ini` and the log go in `user/` beside the program (Windows'
-  ZIP and the Linux `.tar.gz`), so the game's folder holds everything. The AppImage, the macOS app, a
-  folder you can't write to, and phones use the per-user folder as before. The first portable start
-  copies an earlier install's saves and settings from the per-user folder and leaves the originals
-  where they were. `--portable`, `--per-user` and `--user-dir <folder>` choose where they go.
-- **Command line:** `--help` (or `-h`) lists the flags. New flags: `--fullscreen`, `--borderless`,
-  `--windowed`, `--width` and `--height`, and `--set <key>=<value>` for any `settings.ini` setting.
-  A `--set` value lasts for that run only and isn't saved into your settings.
-- **`--prepare`** (for launchers) sets up a copy of the game with no window. It exits with 0 when set
-  up, 1 when it failed, 2 for bad arguments and 3 when cancelled. A copy set up earlier is kept until
-  the new one reads, and is put back if the setup fails or is cut short.
+- **Vita3K texture packs:** `tools/vita3k_pack.py` turns a Vita3K texture pack for the Vita release
+  (PCSG00500) into the port's HD textures, matching each picture by its content. docs/HD_ASSETS.md
+  ("Vita3K texture packs") has the three steps. It needs Python with NumPy and Pillow
+  ([#14](https://github.com/DuIslingr/CR3-U/issues/14)).
+- **Android launcher icon:** the app shows the port's own icon (two rings) instead of Android's
+  default robot, adaptive and themed on Android 8 and later.
+- **Vita saves on Android:** the save import takes the exported saves as a `.zip`, `.7z` or `.rar`.
+  An import that's cut short (the app closed or killed partway) is finished at the next start; if it
+  can only be partly finished, the game says so and names the folder holding your previous saves.
+- **Sharing a folder with the other Chaos Rings ports:** CR1-U, CRO-U, CR2-U and CR3-U can share one
+  game folder (an AppImage's, `/Applications`) and the Prequel Trilogy's `vita/PCSG00457/`. Each port
+  now stages, sets aside and cleans up only its own files, and setups in the shared Vita folder take
+  turns, so one port's setup never removes another's copy.
 
 ## Fixed
 
-- **A broken or fake `.ipa`, `.apks` or archive** no longer crashes the setup.
-- **The setup's cleanup** never follows a symbolic link out of the game's folder. Before, it could
-  delete the files the link pointed to.
-- **`--prepare` with an iOS folder** finds the `.app` inside it. On Linux and macOS it searched
-  without end.
-- **The Frame Rate setting's help** now says the game runs at 30 a second, not 20.
-- **`--help`** lists every cheat.
-- **The README** is shorter and easier to follow. The feature list is in `docs/FEATURES.md`, and the
-  build and test notes are in `docs/DEVELOPMENT.md`.
-
-### Thanks
-
-- [Xarishark](https://github.com/Xarishark) for RecompLauncher support
-  ([#13](https://github.com/DuIslingr/CR3-U/pull/13)).
+- **Hundreds of fixes from a full code review** of the engine, the battle rules, saves, setup and the
+  tools. Among them:
+  - Damaged or crafted game files, saves and archives are refused instead of read past their end.
+  - Saves are written whole or not at all, and a failed save is tried again.
+  - A defeat scripted to end a battle while the party is down now counts as a loss.
+  - Camp: a member's worn item can't be taken in an exchange the game wouldn't allow.
+  - Battle: unused items are refunded; waves and scripted turns settle in the right order.
+  - Menus: arrows only move the cursor, and Back steps back.
+  - Music: a track played once ends when it's heard, and keeps time while muted.
+  - A failed area load keeps the area you're in, and its fade is undone.
+- **Setup and `--prepare`:** the copy set up before is kept until the new one reads, and is put back
+  whole if a setup fails or is cut short. This includes the other games' parts in the shared Vita
+  folder, and nothing is carried out of a linked folder.
+- **Settings:** a `--set`, `--language` or `--fullscreen`-style flag lasts for that run only. Changing
+  the same setting in Options, or Reset, keeps your choice.
+- **Scripts can't touch files:** the script VM's file functions are disabled.
+- **Upscalers:** a DLSS or FSR 4 size that fails to start no longer shimmers.
 
 ## Downloads
 
