@@ -1,6 +1,7 @@
 // The release's parsers on malformed input (CodeRabbit parts 5a and 5b): doboz, an MDB1 inside a zip
 // member, an MP4's video and sound tables, CAF packet tables, ATRAC9 configs, Spark effects and EA04
 // animations, a PVRTC texture. Synthetic files built here; no game assets.
+#include <algorithm>
 #include "assets/image.hpp"
 #include "assets/movie.hpp"
 #include "assets/mvgl.hpp"
@@ -493,7 +494,9 @@ int main() {
             put((left / "unpacked" / "base.apk").string(), stale);
             cr3::Database db;
             std::string why; // (no release in either: the open fails on the main archive it took - named in the error)
-            check(!db.open(left.string(), &why) && why.find("unpacked/x/base.apk") != std::string::npos,
+            const bool opened = db.open(left.string(), &why);
+            std::replace(why.begin(), why.end(), '\\', '/'); // (Windows names the path with backslashes)
+            check(!opened && why.find("unpacked/x/base.apk") != std::string::npos,
                   "unpacked APKs: a copy an earlier layout left in unpacked/ taken as the release's");
         }
         // an empty main archive in a .zip, MDB1 bytes after it: no release (its size 0 isn't "to the file's end")
