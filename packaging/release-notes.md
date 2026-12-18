@@ -22,11 +22,16 @@ launcher icon, and a converter for Vita3K texture packs. Since
 
 ## Fixed
 
+The complete list, including bugs the original game has too: [docs/FIXES_0.8.0.md](https://github.com/DuIslingr/CR3-U/blob/v0.8.0/docs/FIXES_0.8.0.md)
+
+- **Original game bugs fixed:**
+  - World Select: from point 13 on, a dungeon's ticket showed another dungeon's collection count.
+  - The bomb fuse no longer keeps hissing after a script removes the bombs.
+  - Cheer points are spent only when an assist reaches someone.
 - **Hundreds of fixes from a full code review** of the engine, the battle rules, saves, setup and the
   tools. Among them:
   - Damaged or crafted game files, saves and archives are refused instead of read past their end.
   - Saves are written whole or not at all, and a failed save is tried again.
-  - A defeat scripted to end a battle while the party is down now counts as a loss.
   - Camp: a member's worn item can't be taken in an exchange the game wouldn't allow.
   - Battle: unused items are refunded; waves and scripted turns settle in the right order.
   - Menus: arrows only move the cursor, and Back steps back.
