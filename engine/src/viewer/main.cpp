@@ -49,6 +49,9 @@
 #include "viewer/viewer.hpp"
 #include <SDL3/SDL_main.h>
 #include <csignal> // (--prepare's cancel: exit code 3)
+#include <mutex>
+#include "assets/vita3k_pack.hpp"
+#include "platform/vita3k_pack_archive.hpp"
 #include <memory>
 #if !defined(_WIN32)
 #include <unistd.h> // (geteuid: the vita-shared test)
@@ -1696,6 +1699,14 @@ static int printHelp() {
         "  --language ja|en|fan-en|fan-es\n"
         "                     the game text's language\n"
         "\n"
+        "HD textures\n"
+        "  --convert-vita3k [<pack folder or archive>]\n"
+        "                     convert a Vita3K texture pack - its .dds files, or the .zip / .7z / .rar it came in - (else\n"
+        "                     the one in textures/vita3k/ in the game folder) into\n"
+        "                     textures/hd/ without a window, as a start does by itself, printing 'progress <0..1> <text>'\n"
+        "                     lines. Exit codes: 0 converted (or already), 1 the conversion failed, 2 bad arguments (no\n"
+        "                     pack there), 3 cancelled\n"
+        "\n"
         "Where saves, settings.ini and the log go (portable by default)\n"
         "  (default)          user/ beside the program; the per-user folder where that can't be written (an AppImage,\n"
         "                     a macOS .app, a system install). A first portable start copies the per-user install's saves\n"
@@ -1903,6 +1914,42 @@ static int prepareGame(int argc, char** argv) {
     return progress(1, "Set up"), 0;
 }
 
+// The copy's pictures, as --export-textures exports them and a Vita3K pack is matched against (assets/vita3k_pack.hpp)
+static std::vector<std::string> textureNames(const cr3::Database& db) { return cr3::vita3k::gameTextureNames(db); }
+
+// A Vita3K texture pack (assets/vita3k_pack.hpp) into the HD textures' folder: once a pack and copy, before the title -
+// or --convert-vita3k's. The copy's pictures read from its archive (one read at a time, decoded on the workers).
+// `window`: a progress window the player can cancel; else `progress <0..1> <text>` lines, `stop` (a signal) cancelling
+static cr3::vita3k::Outcome convertVita3kPack(const cr3::Database& db, const std::string& packDir, const std::string& outDir, bool window,
+                                              const volatile std::sig_atomic_t* stop, cr3::vita3k::Summary& summary) {
+    namespace vk = cr3::vita3k;
+    const vk::Originals originals = vk::gamePictures(db);
+    std::function<bool(const std::string&, double)> shown;
+    if (window) shown = cr3::cancellableProgressWindow(cr3SetupGame());
+    int lastLine = -1; // (a line a stage and a percent: not one a tick)
+    const auto progress = [&](const vk::Progress& p) {
+        const std::string done = std::to_string(p.done), total = std::to_string(p.total);
+        std::string label;
+        switch (p.stage) {
+        case vk::Stage::Originals: label = trf("Vita3K texture pack: reading the game's pictures ({0} of {1})", {done, total}); break;
+        case vk::Stage::Matching: label = trf("Vita3K texture pack: matching its pictures ({0} of {1})", {done, total}); break;
+        case vk::Stage::Settling: label = trf("Vita3K texture pack: telling look-alikes apart ({0} of {1})", {done, total}); break;
+        case vk::Stage::Writing: label = trf("Vita3K texture pack: writing HD textures ({0} of {1})", {done, total}); break;
+        }
+        if (window) return shown(label, p.fraction);
+        const int at = int(p.stage) * 1000 + int(p.fraction * 100);
+        if (at != lastLine) lastLine = at, std::printf("progress %.2f %s\n", p.fraction, label.c_str()), std::fflush(stdout);
+        return !(stop && *stop);
+    };
+    vk::Options options;
+    if (const char* log = SDL_getenv("CR3_VITA3K_MATCHES")) options.matchesLog = log; // (developers: the comparisons, as the tool's _matches.jsonl)
+    if (const char* t = SDL_getenv("CR3_VITA3K_THREADS")) options.threads = std::atoi(t);
+    options.openArchive = cr3::vita3k::packArchiveOpener(); // (the pack as downloaded: a .zip, .7z or .rar)
+    return vk::convert(packDir, outDir, originals, options, progress, summary);
+}
+
+static volatile std::sig_atomic_t vita3kStop = 0; // (--convert-vita3k's SIGINT / SIGTERM: cancelled, as the window's button)
+
 int main(int argc, char** argv) {
     // (before anything reads the profile folder: --user-dir / --portable / --per-user; --help)
     for (int i = 1; i < argc; ++i) {
@@ -1920,6 +1967,10 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--selftest-set") == 0) return setOverrideSelfTest();
     if (argc > 1 && std::strcmp(argv[1], "--selftest-quit") == 0) return quitSelfTest();
     if (argc > 1 && std::strcmp(argv[1], "--selftest-vita-shared") == 0) return vitaSharedSelfTest();
+    if (argc > 1 && std::strcmp(argv[1], "--selftest-vita3k-pick") == 0) {
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+        return SDL_Init(0) ? cr3::vita3kPickSelfTest() : 1;
+    }
     if (argc>1 && std::strcmp(argv[1],"--selftest-save-slots")==0) return saveSlotSafetySelfTest();
     if (argc>1 && std::strcmp(argv[1],"--selftest-new-session")==0) return newSessionSelfTest();
     if (argc>1 && std::strcmp(argv[1],"--selftest-field-restore")==0) return fieldRestoreSelfTest();
@@ -1946,6 +1997,8 @@ int main(int argc, char** argv) {
     std::string exportDir; // --export-textures [dir]: every image as <hash>.png (upright), for tools/hd_textures.py (textures/export/ in the game folder without one)
     bool exportTextures = false;
     bool exportModels = false; // --export-models [dir]: every figure as <figure>.glb (models/export/ in the game folder without one)
+    bool convertVita3k = false; // --convert-vita3k [pack]: a Vita3K texture pack into the HD textures, no window (textures/vita3k/ without one)
+    std::string vita3kPackArg;
     std::string exportModelsDir;
     bool exportAnimations = true; // --no-animations: --export-models without them (they are for previewing; a character's run to hundreds of MB)
     std::string eventName, vista = "null", fontPath, playFrom, callEntry = "evt000";
@@ -2120,6 +2173,10 @@ int main(int argc, char** argv) {
             exportTextures = true;
             if (next && next[0] != '-') exportDir = next, ++i;
         }
+        else if (a == "--convert-vita3k") {
+            convertVita3k = true;
+            if (next && next[0] != '-') vita3kPackArg = next, ++i;
+        }
         else if (a == "--export-models") {
             exportModels = true;
             if (next && next[0] != '-') exportModelsDir = next, ++i;
@@ -2144,7 +2201,7 @@ int main(int argc, char** argv) {
     // the log, also into cr3view.log in the profile folder (the last start's kept as cr3view.prev.log): the Windows
     // build has no console, so a report can come with it. Not for captures, exports or a test's virtual controller.
     // iOS's in the app's Documents - its game folder, seen in the Files app and over USB -: no console there either
-    if (capture.empty() && !exportTextures && !exportModels && !std::getenv("CR3_PAD_SCRIPT")) {
+    if (capture.empty() && !exportTextures && !exportModels && !convertVita3k && !std::getenv("CR3_PAD_SCRIPT")) {
         static std::FILE* logFile = nullptr;
 #ifdef SDL_PLATFORM_IOS
         const char* docs = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
@@ -2209,7 +2266,7 @@ int main(int argc, char** argv) {
       // app's folder only once there is something in it)
         const std::vector<std::string> g = dataPlaces();
         if (!g.empty())
-            for (const char* f : {"ios", "android", "vita", "font", "translation"}) SDL_CreateDirectory((g.front() + f).c_str());
+            for (const char* f : {"ios", "android", "vita", "font", "translation", "textures", "textures/vita3k"}) SDL_CreateDirectory((g.front() + f).c_str());
     }
 #endif
     startUiText(dataPlaces()); // (the setup's messages, its progress windows in the player's language)
@@ -2325,13 +2382,14 @@ int main(int argc, char** argv) {
             return false;
         };
         Viewer::Settings& s = v.settings;
-        if (capture.empty() && !exportTextures && !exportModels) {
+        if (capture.empty() && !exportTextures && !exportModels && !convertVita3k) {
             v.settingsPersist = true;
             v.loadSettings();
-        }
+        } else if (convertVita3k)
+            v.loadSettings(); // (read alone: the language the game would start in - the pictures it matches against)
         for (const std::string& kv : setArgs) // (--set and the window flags: over settings.ini, for this run)
             if (!setForRun(v, kv)) std::fprintf(stderr, "--set %s: key=value (a settings.ini line)\n", kv.c_str());
-        if (capture.empty() && !exportTextures && !exportModels) {
+        if (capture.empty() && !exportTextures && !exportModels && !convertVita3k) {
             if (!given("--page")) page = 0; // (played: a page waits for a tap, as the game's - --page n turns them by themselves, its voice heard out)
             if (!given("--renderer")) renderer = s.renderer ? "opengl" : "vulkan";
             if (!given("--fps")) fps = s.fps;
@@ -2355,7 +2413,7 @@ int main(int argc, char** argv) {
         s.hdTextures = hdArg == 1;
     }
     cr3::showSetupNotes(cr3SetupGame()); // (what the setup told on its way - an archive it unpacked can go -: once, now it is through)
-    if (resumed.outcome == vitaimport::Resumed::Partial && capture.empty() && !exportTextures && !exportModels &&
+    if (resumed.outcome == vitaimport::Resumed::Partial && capture.empty() && !exportTextures && !exportModels && !convertVita3k &&
         !std::getenv("CR3_PAD_SCRIPT")) // (before the title: its slots are a mix of the import's and the previous saves)
         cr3::setupTell(cr3SetupGame(), tr("An import of Vita saves was cut short and could only be partly finished: some saves are "
                                           "the imported ones, the others are still the ones from before. The game tries to finish "
@@ -2365,7 +2423,7 @@ int main(int argc, char** argv) {
     std::string err;
     // (a repacked .apks: its asset packs - ~1.3 GB - unpacked on the first start before any window; a progress
     // window over it, else the game seems to hang - GitHub issue 6. Not for captures and exports: logged)
-    if (capture.empty() && !exportTextures && !exportModels)
+    if (capture.empty() && !exportTextures && !exportModels && !convertVita3k)
         v.archive.setUnpackProgress(cr3::progressWindow(cr3SetupGame(), tr("First start - unpacking")));
     const bool opened = v.archive.open(data, &err);
     v.archive.setUnpackProgress({}); // (its window closed)
@@ -2420,7 +2478,7 @@ int main(int argc, char** argv) {
         std::string names;
         for (const std::string& n : v.archive.unpackFailed()) names += (names.empty() ? "" : ", ") + n;
         SDL_Log("asset packs not unpacked: %s", names.c_str());
-        if (capture.empty())
+        if (capture.empty() && !convertVita3k)
             cr3::setupTell(cr3SetupGame(), (trf("Couldn't unpack the game's asset packs from the .apks ({0}) into the assetpacks folder beside it - is "
                                           "there about 1.3 GB free?",
                                           {names}) +
@@ -2435,7 +2493,67 @@ int main(int argc, char** argv) {
         v.cardArtwork.configure(v.archive, std::move(sources));
         v.cardArtwork.setEnabled(v.settings.originalCardArt);
     }
+    // a Vita3K texture pack in textures/vita3k/: converted into textures/hd/ (CR3_HD_TEXTURES's folder if set) - at a
+    // start, once a pack and copy, before the title, in a window the player can cancel (tried again at the next start);
+    // or --convert-vita3k's, without a window. A pack converted already, or none: nothing to do
+    if (convertVita3k || (capture.empty() && !exportTextures && !exportModels && !std::getenv("CR3_PAD_SCRIPT"))) {
+        namespace vk = cr3::vita3k;
+        const char* env = SDL_getenv("CR3_HD_TEXTURES");
+        const std::string outDir = env && *env ? std::string(env) : gameFolder + "textures/hd/";
+        const std::string packDir = vita3kPackArg.empty() ? gameFolder + "textures/vita3k/" : vita3kPackArg;
+        if (convertVita3k)
+            for (const int sig : {SIGINT, SIGTERM}) std::signal(sig, [](int) { vita3kStop = 1; });
+        vk::Summary sum;
+        const vk::Outcome outcome = convertVita3kPack(v.archive, packDir, outDir, !convertVita3k, convertVita3k ? &vita3kStop : nullptr, sum);
+        switch (outcome) {
+        case vk::Outcome::NoPack: break;
+        case vk::Outcome::UpToDate: SDL_Log("vita3k pack: %s converted already", packDir.c_str()); break;
+        case vk::Outcome::Cancelled: SDL_Log("vita3k pack: cancelled - converted at the next start"); break;
+        case vk::Outcome::Failed:
+            SDL_Log("vita3k pack: %s", sum.error.c_str());
+            if (!convertVita3k) cr3::setupTell(cr3SetupGame(), trf("The Vita3K texture pack in\n{0}\ncan't be converted: {1}", {packDir, sum.error}));
+            break;
+        case vk::Outcome::Converted:
+            if (env && *env) break;
+            // (textures/hd/ new with it: read, and HD Textures on unless the settings or the command line say otherwise)
+            hdFolder = outDir;
+            if (!v.settings.hdSet && !std::any_of(argv + 1, argv + argc, [](const char* a) { return !std::strcmp(a, "--hd-textures") || !std::strcmp(a, "--no-hd-textures"); }))
+                hdArg = 1, v.settings.hdTextures = true;
+            break;
+        }
+        if (convertVita3k) {
+            const auto line = [](const std::string& t) { std::printf("%s\n", t.c_str()), std::fflush(stdout); };
+            switch (outcome) {
+            case vk::Outcome::NoPack: return line("No Vita3K texture pack (.dds files, or a .zip, .7z or .rar of them) in " + packDir), 2;
+            case vk::Outcome::UpToDate: return line("progress 1 Converted already"), 0;
+            case vk::Outcome::Cancelled: return line("Cancelled"), 3;
+            case vk::Outcome::Failed: return line(sum.error), 1;
+            case vk::Outcome::Converted:
+                line("progress 1 Converted: " + std::to_string(sum.matched) + " of " + std::to_string(sum.originals) + " pictures matched, " +
+                     std::to_string(sum.written) + " written, " + std::to_string(sum.removed) + " removed, " + std::to_string(sum.kept) + " kept, in " +
+                     std::to_string(int(sum.seconds + 0.5)) + " s");
+                return 0;
+            }
+        }
+    }
     v.hdDir = hdFolder;
+    if (capture.empty() && !exportTextures && !exportModels && !convertVita3k) { // (Options' Vita3K Texture Pack: picked in the game)
+        const char* env = SDL_getenv("CR3_HD_TEXTURES");
+        v.vita3kOut = env && *env ? std::string(env) : gameFolder + "textures/hd/";
+        const std::vector<std::string> copyPatches = patches;
+        Viewer* vp = &v;
+        v.vita3kPick.configure(
+            gameFolder + "textures/vita3k/", v.vita3kOut,
+            [data, copyPatches](cr3::Language lang, std::string& err) -> std::unique_ptr<cr3::Database> {
+                // (the game's data again, for the conversion's thread alone, in the language the game shows - its pictures)
+                auto db = std::make_unique<cr3::Database>();
+                if (!db->open(data, &err)) return nullptr;
+                for (const std::string& p : copyPatches) addTranslations(*db, p, false);
+                cr3::applyLanguage(*db, lang);
+                return db;
+            },
+            [vp] { return vp->languages.empty() ? cr3::Language::FanEnglish : vp->languages[std::min(vp->languageIndex, vp->languages.size() - 1)].id; });
+    }
     { // (movies/: cNN.mp4 the release lacks - the iPad's c04..c11 - from another; CR3_MOVIES elsewhere)
         const char* env = SDL_getenv("CR3_MOVIES");
         v.moviesDir = env && *env ? std::string(env) : gameFolder + "movies";
@@ -2559,11 +2677,10 @@ int main(int argc, char** argv) {
         std::printf("exporting to %s\n", exportDir.c_str());
         std::set<uint64_t> seen;
         int written = 0, failed = 0, dupes = 0, kinds[4] = {0, 0, 0, 0};
-        for (const auto& e : v.archive.entries()) {
-            if (e.name.rfind("images\\", 0) != 0 || e.name.size() < 12 || e.name.compare(e.name.size() - 4, 4, ".img") != 0) continue;
+        for (const std::string& name : textureNames(v.archive)) {
             std::vector<uint8_t> file;
             cr3::Image img;
-            if (!v.archive.read(e.name, file) || !cr3::decodeImg(file, img)) { ++failed; continue; }
+            if (!v.archive.read(name, file) || !cr3::decodeImg(file, img)) { ++failed; continue; }
             const uint64_t h = cr3::imageHash(img);
             if (!seen.insert(h).second) { ++dupes; continue; }
             const std::string path = exportDir + cr3::hashName(h) + ".png";
@@ -3215,6 +3332,7 @@ int main(int argc, char** argv) {
         Uint64 seenResumes = 0; // (frameClock.resumes() last seen: the surface made anew after each)
         while (running) {
             SDL_Event e;
+            v.vita3kPickPoll();
             if (v.window && v.inputDialogShown() != SDL_TextInputActive(v.window)) { // (the text entry's typing: a phone's keyboard up with it)
                 if (v.inputDialogShown()) SDL_StartTextInput(v.window);
                 else SDL_StopTextInput(v.window);

@@ -1,5 +1,6 @@
 #pragma once
 #include "platform/vita_import_ui.hpp"
+#include "viewer/vita3k_pick.hpp"
 #include "platform/atomic_file.hpp"
 #include "platform/ui_text.hpp"
 #include <SDL3/SDL.h>
@@ -4267,6 +4268,9 @@ struct Viewer {
     // The header title 7, its line the tab's (0x19f .. 0x1a1); left - the volumes kept
     // (Cr3Util_Save_SystemData)
     vitaimport::Session saveImport;
+    cr3::Vita3kPick vita3kPick; // (Options > Graphics > Vita3K Texture Pack: picked, copied, converted - viewer/vita3k_pick.hpp)
+    std::string vita3kOut;      // (the folder it writes into: the HD textures' - read from once it has)
+    void vita3kPickPoll();      // (every frame: a conversion that wrote HD textures - they're read)
     struct Cr3CampOptions {
         int tab = 0;
         int otherRow = 0; // 0 resolution, 1 the language (where there's more than one), 2 Vita save import, 3 Credits, 4 Copyright Notice,

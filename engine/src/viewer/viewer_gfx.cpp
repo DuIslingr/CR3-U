@@ -304,6 +304,15 @@ void Viewer::reloadTexture(const std::string& name, cr3::Texture& t) {
 }
 
 // Every cached texture again (HD Textures turned on or off): in place, so what holds one sees the new
+void Viewer::vita3kPickPoll() {
+    if (!vita3kPick.poll()) return;
+    // (the pictures written: read from their folder, HD Textures on)
+    if (!vita3kOut.empty()) hdDir = vita3kOut;
+    if (settings.hdTextures && hdTextures) reloadTextures();
+    else settings.hdTextures = true, applySettings();
+    saveSettings();
+}
+
 void Viewer::reloadTextures() {
     hdLoaded = hdMissing = 0;
     for (auto& [name, t] : textures)
@@ -423,6 +432,8 @@ auto Viewer::settingRows() -> std::vector<SettingRow> {
                         have ? trf("Upscaled textures from {0}", {shortDir(hdDir)}) : trf("None in {0} yet (the README's HD textures)", {shortDir(hdDir)}),
                         true, [&s](int) { s.hdTextures = !s.hdTextures; }});
     }
+    if (vita3kPick.configured()) // (a pack's archive picked - a phone's way: Android has no folder to put it in -, made into HD textures)
+        rows.push_back({tr("Vita3K Texture Pack"), vita3kPick.value(), vita3kPick.help(), true, [this](int) { vita3kPick.press(window); }});
     {
         SDL_PathInfo info;
         const bool have = !modelsDir.empty() && SDL_GetPathInfo(modelsDir.c_str(), &info) && info.type == SDL_PATHTYPE_DIRECTORY;

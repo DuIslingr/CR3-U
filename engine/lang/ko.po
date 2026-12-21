@@ -84,6 +84,22 @@ msgstr ""
 "Vita판의 PCSG00500 폴더(또는 프리퀄 트릴로지의 PCSG00457), 또는 NoNpDrm 덤프: 그 폴더, 또는 .zip, .rar, .7z, .vpk 압축 파일(발견되면 압축 해제 및 복호화)"
 
 #: src/viewer/main.cpp
+msgid "Vita3K texture pack: reading the game's pictures ({0} of {1})"
+msgstr ""
+
+#: src/viewer/main.cpp
+msgid "Vita3K texture pack: matching its pictures ({0} of {1})"
+msgstr ""
+
+#: src/viewer/main.cpp
+msgid "Vita3K texture pack: telling look-alikes apart ({0} of {1})"
+msgstr ""
+
+#: src/viewer/main.cpp
+msgid "Vita3K texture pack: writing HD textures ({0} of {1})"
+msgstr ""
+
+#: src/viewer/main.cpp
 msgid "Could not find your copy of the game."
 msgstr "게임 사본을 찾을 수 없습니다."
 
@@ -155,6 +171,13 @@ msgstr ""
 msgid "The game will run without its sound, voices and movies."
 msgstr "게임은 사운드, 음성, 동영상 없이 실행됩니다."
 
+#: src/viewer/main.cpp
+msgid ""
+"The Vita3K texture pack in\n"
+"{0}\n"
+"can't be converted: {1}"
+msgstr ""
+
 #: src/viewer/setup.cpp
 msgid "Any file"
 msgstr "모든 파일"
@@ -224,6 +247,10 @@ msgstr "Payload/<name>.app이 없습니다(iOS 앱이 아님)"
 #: src/viewer/setup.cpp
 msgid "{0}: can't be made"
 msgstr "{0}: 만들 수 없습니다"
+
+#: src/viewer/setup.cpp
+msgid "Cancel"
+msgstr ""
 
 #: src/viewer/setup.cpp
 msgid "no work.bin (its licence) to decrypt it with"
@@ -1048,6 +1075,10 @@ msgid "None in {0} yet (the README's HD textures)"
 msgstr "{0}에 아직 없음(README의 HD textures 참고)"
 
 #: src/viewer/viewer_gfx.cpp
+msgid "Vita3K Texture Pack"
+msgstr ""
+
+#: src/viewer/viewer_gfx.cpp
 msgid "HD Models"
 msgstr "HD 모델"
 
@@ -1230,3 +1261,85 @@ msgstr "응원 MAX"
 msgid ""
 "The cheer points full in every battle; your saved points kept (not in VS)"
 msgstr "모든 전투에서 응원 포인트 가득. 모아 둔 포인트는 유지(배틀 모드 제외)"
+
+#: src/viewer/vita3k_pick.cpp
+msgid "The file picked can't be read ({0})."
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "The file picked isn't a .zip, .7z or .rar."
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "The pack needs {0} MB free in {1}."
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "The pack can't be copied into {0} ({1})."
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "The game's data can't be read ({0})."
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "The file picker can't be opened: {0}"
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid ""
+"{0} HD textures made from the pack ({1} of the game's {2} pictures matched)."
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "The pack is converted already."
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "Cancelled. The next start carries on."
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "No pack in textures/vita3k/."
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "The pack can't be converted: {0}"
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "Pick"
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "Picking"
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "Copying {0}%"
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid ""
+"A Vita3K texture pack's .zip, .7z or .rar: copied into textures/vita3k/ and made into HD textures"
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "Copying the pack into textures/vita3k/ - press to cancel"
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "Reading the game's pictures - press to cancel"
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "Matching the pack's pictures - press to cancel"
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "Telling look-alikes apart - press to cancel"
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "Writing HD textures - press to cancel"
+msgstr ""
