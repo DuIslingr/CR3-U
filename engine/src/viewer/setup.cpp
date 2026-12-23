@@ -260,6 +260,11 @@ Script& script() {
     }();
     return s;
 }
+
+bool& headless() { // (setSetupHeadless: no window, the notes logged alone)
+    static bool on = false;
+    return on;
+}
 std::string answer(const std::string& asked) {
     Script& s = script();
     if (s.left.empty()) {
@@ -845,13 +850,14 @@ struct Progress {
     SDL_Renderer* r = nullptr;
     SDL_FRect cancelRect{0, 0, 0, 0};
     bool quit = false; // (SDL_EVENT_QUIT seen while cancellable: pushed again as the window goes)
+    std::vector<SDL_Gamepad*> pads; // (cancellable: a gamepad's A, B, Start or Back presses the button too)
 #endif
     std::string label;
     std::string cancel; // (a Cancel button's label: "" none)
     bool cancelled = false;
     Uint64 last = 0;
     Progress(const char* title, const std::string& what, const std::string& cancelLabel = {}) : label(what), cancel(cancelLabel) {
-        if (script().on) { // (a test's: no window)
+        if (script().on || headless()) { // (a test's, a command's: no window)
             SDL_Log("setup: %s", what.c_str());
             return;
         }
@@ -859,11 +865,20 @@ struct Progress {
         screen = std::make_unique<Screen>(title, 760, cancel.empty() ? 300 : 360);
         show(0, true);
 #else
+        if (!cancel.empty() && SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+            int n = 0;
+            if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) {
+                for (int k = 0; k < n; ++k)
+                    if (SDL_Gamepad* p = SDL_OpenGamepad(ids[k])) pads.push_back(p);
+                SDL_free(ids);
+            }
+        }
         if (SDL_CreateWindowAndRenderer(title, 520, cancel.empty() ? 120 : 170, 0, &win, &r)) show(0, true);
 #endif
     }
 #ifndef CR_SETUP_SCREEN
     ~Progress() {
+        for (SDL_Gamepad* p : pads) SDL_CloseGamepad(p);
         if (r) SDL_DestroyRenderer(r);
         if (win) SDL_DestroyWindow(win);
         if (quit) {
@@ -892,7 +907,12 @@ struct Progress {
             while (SDL_PollEvent(&e)) {
                 if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_TERMINATING) quit = cancelled = true;
                 else if (e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_AC_BACK || e.key.key == SDLK_ESCAPE)) cancelled = true;
-                else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+                else if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
+                    if (SDL_Gamepad* p = SDL_OpenGamepad(e.gdevice.which)) pads.push_back(p);
+                } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+                    const auto b = SDL_GamepadButton(e.gbutton.button);
+                    if (b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_START || b == SDL_GAMEPAD_BUTTON_BACK) cancelled = true;
+                } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
                     float px = e.button.x, py = e.button.y;
                     SDL_RenderCoordinatesFromWindow(r, e.button.x, e.button.y, &px, &py);
                     const SDL_FRect& b = cancelRect;
@@ -935,9 +955,9 @@ void note(const SetupGame& g, const std::string& text, bool quiet) {
     SDL_Log("setup: %s", text.c_str());
     if (script().on) tell(g, text);
 #ifdef CR_SETUP_SCREEN
-    else if (!quiet) pendingNotes().push_back(text);
+    else if (!quiet && !headless()) pendingNotes().push_back(text);
 #else
-    else if (!quiet) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, g.title, text.c_str(), nullptr);
+    else if (!quiet && !headless()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, g.title, text.c_str(), nullptr);
 #endif
 }
 
@@ -1116,6 +1136,7 @@ std::string findVitaGame(const std::string& picked, const SetupGame& g) {
 }
 
 bool setupScripted() { return script().on; }
+void setSetupHeadless(bool on) { headless() = on; }
 
 int setupAsk(const SetupGame& g, const std::string& text, const std::vector<std::pair<int, const char*>>& buttons) {
     return ask(g, text, buttons, SDL_MESSAGEBOX_INFORMATION);

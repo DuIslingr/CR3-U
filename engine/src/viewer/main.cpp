@@ -2270,6 +2270,8 @@ int main(int argc, char** argv) {
     }
 #endif
     startUiText(dataPlaces()); // (the setup's messages, its progress windows in the player's language)
+    // (a capture's, an export's, --convert-vita3k's: no setup window - a copy dropped in unpacked all the same, told in the log)
+    cr3::setSetupHeadless(!capture.empty() || exportTextures || exportModels || convertVita3k);
     std::vector<std::string> searched; // (where a copy was looked for: the message if none)
     if (data.empty()) { // (CR3_DATA, else a copy in a game folder: vita/, android/, ios/ ...)
         searched = dataPlaces();
@@ -2537,9 +2539,11 @@ int main(int argc, char** argv) {
         }
     }
     v.hdDir = hdFolder;
-    if (capture.empty() && !exportTextures && !exportModels && !convertVita3k) { // (Options' Vita3K Texture Pack: picked in the game)
+    // (Options' Vita3K Texture Pack: picked in the game - an archive, so not in a build that can't open one)
+    if (capture.empty() && !exportTextures && !exportModels && !convertVita3k && cr3::vita3k::packArchivesSupported()) {
         const char* env = SDL_getenv("CR3_HD_TEXTURES");
         v.vita3kOut = env && *env ? std::string(env) : gameFolder + "textures/hd/";
+        if (v.vita3kOut.back() != '/' && v.vita3kOut.back() != '\\') v.vita3kOut += '/'; // (as hdDir: the pictures' names put after it)
         const std::vector<std::string> copyPatches = patches;
         Viewer* vp = &v;
         v.vita3kPick.configure(

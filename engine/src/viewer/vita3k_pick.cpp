@@ -92,8 +92,13 @@ void Vita3kPick::start(const std::string& picked) {
     const OpenCopy open = open_;
     const Language language = language_ ? language_() : Language::FanEnglish;
     worker_ = std::thread([sh, picked, packDir, outDir, open, language] {
-        const auto fail = [&](const std::string& why) {
-            sh->outcome = vita3k::Outcome::Failed, sh->error = why;
+        // (the message's English and its arguments: translated on the game's thread, in poll() - the table isn't the
+        // worker's to read while the game may change the language)
+        const auto fail = [&](const char* pattern, std::vector<std::string> args = {}) {
+            {
+                std::lock_guard<std::mutex> l(sh->m);
+                sh->outcome = vita3k::Outcome::Failed, sh->errorPattern = pattern, sh->errorArgs = std::move(args);
+            }
             sh->finished = true;
         };
         // 1. the pick copied into textures/vita3k/ - unless it is there already (a desktop's pick in the folder)
@@ -103,18 +108,18 @@ void Vita3kPick::start(const std::string& picked) {
             const bool there = picked.compare(0, 10, "content://") != 0 && fs::equivalent(pathOf(picked).parent_path(), pathOf(packDir), ec);
             if (!there) {
                 std::unique_ptr<SDL_IOStream, decltype(&SDL_CloseIO)> in(SDL_IOFromFile(picked.c_str(), "rb"), &SDL_CloseIO);
-                if (!in) return fail(trf("The file picked can't be read ({0}).", {SDL_GetError()}));
+                if (!in) return fail(N_("The file picked can't be read ({0})."), {SDL_GetError()});
                 const Sint64 size = SDL_GetIOSize(in.get());
                 uint8_t head[8] = {};
                 const size_t got = SDL_ReadIO(in.get(), head, sizeof head);
                 const std::string ext = kindOf(head, got);
-                if (ext.empty()) return fail(tr("The file picked isn't a .zip, .7z or .rar."));
+                if (ext.empty()) return fail(N_("The file picked isn't a .zip, .7z or .rar."));
                 const fs::space_info room = fs::space(pathOf(packDir), ec);
                 if (!ec && size > 0 && room.available < uint64_t(size) + (64u << 20))
-                    return fail(trf("The pack needs {0} MB free in {1}.", {std::to_string(size >> 20), packDir}));
+                    return fail(N_("The pack needs {0} MB free in {1}."), {std::to_string(size >> 20), packDir});
                 const std::string to = packDir + "picked-pack" + ext, part = to + ".part";
                 std::unique_ptr<SDL_IOStream, decltype(&SDL_CloseIO)> out(SDL_IOFromFile(part.c_str(), "wb"), &SDL_CloseIO);
-                if (!out) return fail(trf("The pack can't be copied into {0} ({1}).", {packDir, SDL_GetError()}));
+                if (!out) return fail(N_("The pack can't be copied into {0} ({1})."), {packDir, SDL_GetError()});
                 bool ok = SDL_WriteIO(out.get(), head, got) == got;
                 std::vector<uint8_t> buf(size_t(1) << 20);
                 uint64_t total = got;
@@ -127,16 +132,31 @@ void Vita3kPick::start(const std::string& picked) {
                 ok = ok && SDL_GetIOStatus(in.get()) != SDL_IO_STATUS_ERROR;
                 ok = SDL_CloseIO(out.release()) && ok;
                 if (sh->cancel || !ok) {
+                    const std::string why = SDL_GetError();
                     SDL_RemovePath(part.c_str());
-                    if (sh->cancel) return (void)(sh->outcome = vita3k::Outcome::Cancelled, sh->finished = true);
-                    return fail(trf("The pack can't be copied into {0} ({1}).", {packDir, SDL_GetError()}));
+                    if (sh->cancel) return (void)(sh->outcome = vita3k::Outcome::Cancelled, sh->copyCancelled = true, sh->finished = true);
+                    return fail(N_("The pack can't be copied into {0} ({1})."), {packDir, why});
                 }
-                for (const char* other : {".zip", ".7z", ".rar"}) // (the pack picked before: this one in its place)
-                    if (ext != other) SDL_RemovePath((packDir + "picked-pack" + other).c_str());
+                // (a pack's archive - it opens, it holds .dds files - before it takes the place of the one picked before:
+                // the next start converts what is there)
+                {
+                    std::string why;
+                    std::vector<vita3k::ArchiveEntry> entries;
+                    const std::unique_ptr<vita3k::ArchiveReader> r = vita3k::packArchiveOpener()(part, why);
+                    if (!r || !r->list(entries, why) || entries.empty()) {
+                        SDL_RemovePath(part.c_str());
+                        if (why.empty()) why = "no .dds files in it";
+                        SDL_Log("vita3k pack: %s isn't a pack: %s", picked.c_str(), why.c_str());
+                        return fail(N_("The file picked isn't a Vita3K texture pack ({0})."), {why});
+                    }
+                }
                 if (!SDL_RenamePath(part.c_str(), to.c_str())) {
+                    const std::string why = SDL_GetError();
                     SDL_RemovePath(part.c_str());
-                    return fail(trf("The pack can't be copied into {0} ({1}).", {packDir, SDL_GetError()}));
+                    return fail(N_("The pack can't be copied into {0} ({1})."), {packDir, why});
                 }
+                for (const char* other : {".zip", ".7z", ".rar"}) // (the pack picked before: this one in its place now)
+                    if (ext != other) SDL_RemovePath((packDir + "picked-pack" + other).c_str());
                 SDL_Log("vita3k pack: %s copied into %s (%llu bytes)", picked.c_str(), to.c_str(), (unsigned long long)total);
             }
         }
@@ -144,7 +164,7 @@ void Vita3kPick::start(const std::string& picked) {
         sh->stage = int(vita3k::Stage::Originals), sh->percent = 0;
         std::string why;
         std::unique_ptr<Database> db = open ? open(language, why) : nullptr;
-        if (!db) return fail(trf("The game's data can't be read ({0}).", {why}));
+        if (!db) return fail(N_("The game's data can't be read ({0})."), {why});
         const vita3k::Originals originals = vita3k::gamePictures(*db);
         vita3k::Options options;
         options.openArchive = vita3k::packArchiveOpener();
@@ -191,7 +211,8 @@ bool Vita3kPick::poll() {
     std::string error;
     {
         std::lock_guard<std::mutex> l(shared_->m);
-        r = shared_->outcome, sum = shared_->summary, error = shared_->error;
+        r = shared_->outcome, sum = shared_->summary;
+        if (shared_->errorPattern) error = trf(shared_->errorPattern, shared_->errorArgs);
     }
     switch (r) {
     case vita3k::Outcome::Converted:
@@ -200,7 +221,9 @@ bool Vita3kPick::poll() {
         SDL_Log("vita3k pack: converted in the game - %zu written", sum.written);
         return true;
     case vita3k::Outcome::UpToDate: message_ = tr("The pack is converted already."); return true;
-    case vita3k::Outcome::Cancelled: message_ = tr("Cancelled. The next start carries on."); break;
+    case vita3k::Outcome::Cancelled: // (while it copied: the copy gone, nothing for the next start to carry on with)
+        message_ = shared_->copyCancelled ? tr("Cancelled. Nothing was copied: pick the pack again to convert it.") : tr("Cancelled. The next start carries on.");
+        break;
     case vita3k::Outcome::NoPack: message_ = tr("No pack in textures/vita3k/."); break;
     case vita3k::Outcome::Failed:
         message_ = error.empty() ? trf("The pack can't be converted: {0}", {sum.error}) : error;
@@ -335,6 +358,25 @@ int vita3kPickSelfTest() {
     check(pngs == 1, "the picture written (" + std::to_string(pngs) + " pictures; " + picName + ")");
     // the same file picked again, from the folder itself: not copied, converted already
     check(run(pick, pack + "picked-pack.zip") && pick.help().find("already") != std::string::npos, "picked again: " + pick.help());
+    // a .7z that holds no pack: refused before it takes the place of the pack picked before
+    {
+        const std::string notPack = (root / "downloads" / "photos.7z").string();
+        archive* a = archive_write_new();
+        archive_write_set_format_7zip(a);
+        bool ok = archive_write_open_filename(a, notPack.c_str()) == ARCHIVE_OK;
+        archive_entry* e = archive_entry_new();
+        archive_entry_set_pathname(e, "notes.txt");
+        archive_entry_set_filetype(e, AE_IFREG), archive_entry_set_perm(e, 0644), archive_entry_set_size(e, 2);
+        ok = ok && archive_write_header(a, e) == ARCHIVE_OK && archive_write_data(a, "hi", 2) == 2;
+        archive_entry_free(e);
+        ok = archive_write_close(a) == ARCHIVE_OK && ok;
+        archive_write_free(a);
+        check(ok, "a .7z without a pack written");
+        check(!run(pick, notPack) && pick.help().find("isn't a Vita3K texture pack") != std::string::npos, "no pack in it: refused - " + pick.help());
+        check(fs::exists(pack + "picked-pack.zip") && fs::file_size(pack + "picked-pack.zip") == fs::file_size(zip) && !fs::exists(pack + "picked-pack.7z") &&
+                  !fs::exists(pack + "picked-pack.7z.part"),
+              "the pack picked before kept, nothing of it left");
+    }
     std::error_code ec;
     fs::remove_all(root, ec);
     std::printf(problems ? "vita3k pick: %d problems\n" : "vita3k pick: all good\n", problems);

@@ -12,13 +12,16 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>
 #include <list>
 #include <map>
 #include <memory>
@@ -26,6 +29,17 @@
 #include <set>
 #include <thread>
 #include <unordered_map>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#include <share.h>
+#include <sys/stat.h>
+#else
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
 
 // (The float arithmetic below must stay NumPy's, one rounding an operation: this file is built without
 // floating-point contraction - CMakeLists.txt - and never with fast-math)
@@ -492,9 +506,9 @@ std::string withSlash(std::string d) {
 }
 
 struct Stamp {
-    int64_t size = -1, mtimeNs = -1; // (-1, -1: a picture a run set out to write - its own, whatever is there now)
+    int64_t size = -1, mtimeNs = -1; // (-1, -1: none)
     bool operator==(const Stamp& o) const { return size == o.size && mtimeNs == o.mtimeNs; }
-    bool planned() const { return size < 0; }
+    bool none() const { return size < 0; }
 };
 
 bool stampOf(const std::string& path, Stamp& s) {
@@ -523,6 +537,8 @@ bool encodePng(const uint8_t* rgba, int w, int h, std::vector<uint8_t>& out) {
     chunk("IHDR", ihdr, 13);
     z_stream z{};
     if (deflateInit(&z, kPngLevel) != Z_OK) return false;
+    // (let go however it ends - an allocation below can throw)
+    const std::unique_ptr<z_stream, int (*)(z_stream*)> zEnd(&z, [](z_stream* s) { return deflateEnd(s); });
     const size_t rowLen = size_t(w) * 4;
     std::vector<uint8_t> cand(5 * (rowLen + 1)), zero(rowLen, 0), idat;
     std::vector<uint8_t> buf(size_t(1) << 18);
@@ -572,24 +588,36 @@ bool encodePng(const uint8_t* rgba, int w, int h, std::vector<uint8_t>& out) {
         }
     }
     ok = ok && pump(nullptr, 0, Z_FINISH);
-    deflateEnd(&z);
     if (!ok) return false;
     if (!idat.empty()) chunk("IDAT", idat.data(), idat.size());
     chunk("IEND", nullptr, 0);
     return true;
 }
 
-// written beside it as <name>.part, then renamed over it: never a half-written picture under its own name
+// the whole file written and closed (a picture's <name>.png.part: renamed over its name once its stamp is recorded)
 bool writeWhole(const std::string& path, const std::vector<uint8_t>& data, std::string* why) {
-    const std::string part = path + ".part";
-    SDL_IOStream* f = SDL_IOFromFile(part.c_str(), "wb");
+    SDL_IOStream* f = SDL_IOFromFile(path.c_str(), "wb");
     if (!f) return *why = SDL_GetError(), false;
     bool ok = SDL_WriteIO(f, data.data(), data.size()) == data.size() && SDL_FlushIO(f);
     if (!ok) *why = SDL_GetError();
     if (!SDL_CloseIO(f) && ok) ok = false, *why = SDL_GetError();
-    if (ok && !SDL_RenamePath(part.c_str(), path.c_str())) ok = false, *why = SDL_GetError();
-    if (!ok) SDL_RemovePath(part.c_str());
+    if (!ok) SDL_RemovePath(path.c_str());
     return ok;
+}
+
+// a pack's loose file read whole; false and why - `retry` where reading it again may do (it couldn't be opened or read
+// now), not where it is no pack's picture (too large)
+bool readPackFile(const std::string& path, std::vector<uint8_t>& out, std::string& why, bool& retry) {
+    retry = false;
+    const std::unique_ptr<SDL_IOStream, bool (*)(SDL_IOStream*)> f(SDL_IOFromFile(path.c_str(), "rb"), &SDL_CloseIO);
+    if (!f) return retry = true, why = "can't be opened", false;
+    const Sint64 n = SDL_GetIOSize(f.get());
+    if (n < 0) return retry = true, why = "can't be read", false;
+    // (the size first: a file far over the largest picture's - 8192 x 8192, 4 bytes a pixel - is no pack's)
+    if (uint64_t(n) > kDdsMaxPixels * 4 + 4096) return why = "too large", false;
+    out.resize(size_t(n));
+    if (SDL_ReadIO(f.get(), out.data(), out.size()) != out.size()) return retry = true, why = "can't be read", false;
+    return true;
 }
 
 bool isHashName(const std::string& n) {
@@ -836,6 +864,19 @@ private:
     int key_ = 0; // (flip_'s score: [1] the rows the other way up)
     std::vector<Decision> decisions_;
     size_t unreadableOriginals_ = 0;
+    // (a picture - the pack's or the game's - that couldn't be read now but might be another time: out of memory, a
+    // file that couldn't be opened. Its matches unknown, not absent: nothing an earlier run wrote removed, the state
+    // not recorded - the next start tries again)
+    std::atomic<size_t> unsure_{0};
+    std::mutex unsureM_;
+    std::string unsureWhy_;
+    void unsure(const std::string& what) {
+        if (unsure_++ == 0) {
+            std::lock_guard<std::mutex> l(unsureM_);
+            unsureWhy_ = what;
+        }
+    }
+    size_t removeFailed_ = 0; // (pictures an earlier run wrote that couldn't be removed: still listed, the run a failure)
 
     static size_t defaultQueue() {
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
@@ -923,8 +964,9 @@ bool Converter::indexOriginals() {
                 for (const float v : var) m += v;
                 e.stdev = double(std::sqrt(meanOf(m, 4)));
                 s.ok = true;
-            } catch (const std::exception&) {
+            } catch (const std::exception& ex) {
                 all[i].ok = false;
+                unsure(std::string("a picture of the game's: ") + ex.what());
             }
         },
         [&](size_t done) { return tick(Stage::Originals, done, originals_.count); });
@@ -1094,6 +1136,7 @@ void Converter::matchPack(size_t p, DdsPicture* pic, const std::string& error) {
     } catch (const std::exception& ex) {
         res = PackResult();
         res.error = std::string("can't be compared: ") + ex.what();
+        unsure(files_[p].rel + ": " + res.error);
     }
 }
 
@@ -1201,7 +1244,8 @@ bool Converter::settle() {
                         }
                         return;
                     }
-                } catch (const std::exception&) {
+                } catch (const std::exception& ex) {
+                    unsure(files_[size_t(p)].rel + ": " + ex.what());
                 }
                 std::lock_guard<std::mutex> l(m);
                 for (const Need& n : uses) unread[n.j] = 1;
@@ -1232,7 +1276,8 @@ bool Converter::settle() {
                         return;
                     }
                 }
-            } catch (const std::exception&) {
+            } catch (const std::exception& ex) {
+                unsure(std::string("look-alikes told apart: ") + ex.what());
             }
         },
         [&](size_t done) { return tick(Stage::Settling, which.size() + done, which.size() + todo.size()); });
@@ -1281,22 +1326,50 @@ bool Converter::write(std::vector<std::string>& csvWritten) {
         }
         jobs[d.pack].push_back({int(e), results_[size_t(d.pack)].cands[size_t(d.cand)].premul[key_]});
     }
-    // what an earlier run (the Python tool's too) wrote: <out>/vita3k_pack_written.json
-    const std::string manifest = out_ + "vita3k_pack_written.json";
+    // what an earlier run (the Python tool's too) wrote: <out>/vita3k_pack_written.json's "files", each picture's stamp
+    // as written. Before a run writes, it lists there what it sets out to write ("planned": each with the stamp of the
+    // one of its own there before, [-1, -1] none), and as it writes each picture it records the picture's stamp in
+    // vita3k_pack_written.journal, before the picture takes its name. A run cut short anyhow leaves a planned picture
+    // its own where the journal or the stamp before says what is there now - one changed since (the player's) left alone
+    const std::string manifest = out_ + "vita3k_pack_written.json", journal = out_ + "vita3k_pack_written.journal";
     std::map<std::string, Stamp> before;
     {
+        std::map<std::string, Stamp> planned;
+        const auto stamps = [](const Json* o, std::map<std::string, Stamp>& to) {
+            if (!o || o->kind != Json::Object) return;
+            for (const auto& [name, st] : o->members)
+                if (isHashName(name) && st.kind == Json::Array && st.items.size() == 2 && st.items[0].kind == Json::Number && st.items[1].kind == Json::Number)
+                    to[name] = {std::strtoll(st.items[0].text.c_str(), nullptr, 10), std::strtoll(st.items[1].text.c_str(), nullptr, 10)};
+        };
         Json m;
-        if (readJson(manifest, m) && m.kind == Json::Object)
-            if (const Json* files = m.get("files"); files && files->kind == Json::Object)
-                for (const auto& [name, st] : files->members)
-                    if (isHashName(name) && st.kind == Json::Array && st.items.size() == 2 && st.items[0].kind == Json::Number && st.items[1].kind == Json::Number)
-                        before[name] = {std::strtoll(st.items[0].text.c_str(), nullptr, 10), std::strtoll(st.items[1].text.c_str(), nullptr, 10)};
+        if (readJson(manifest, m) && m.kind == Json::Object) stamps(m.get("files"), before), stamps(m.get("planned"), planned);
+        for (auto it = before.begin(); it != before.end();) { // (no stamp in "files": planned, none of its own there before)
+            if (it->second.none()) planned.emplace(it->first, Stamp()), it = before.erase(it);
+            else ++it;
+        }
+        if (!planned.empty()) {
+            std::map<std::string, std::vector<Stamp>> wrote;
+            std::ifstream in(fsPath(journal));
+            std::string name;
+            for (Stamp s; in >> name >> s.size >> s.mtimeNs;)
+                if (isHashName(name)) wrote[name].push_back(s);
+            for (const auto& [n, prior] : planned) {
+                before.erase(n);
+                Stamp now;
+                if (!stampOf(out_ + n + ".png", now)) continue; // (none there: nothing to own)
+                bool own = !prior.none() && prior == now;
+                if (const auto j = wrote.find(n); j != wrote.end())
+                    for (const Stamp& s : j->second) own = own || s == now;
+                if (own) before[n] = now;
+                else SDL_Log("vita3k pack: %s.png - a run cut short set out to write it, changed since: left alone", n.c_str());
+            }
+        }
     }
     const auto ours = [&](const std::string& name) { // (a picture there this tool wrote, unchanged since)
         Stamp now;
         if (!stampOf(out_ + name + ".png", now)) return true; // (none there)
         const auto it = before.find(name);
-        return it != before.end() && (it->second.planned() || it->second == now);
+        return it != before.end() && it->second == now;
     };
     std::vector<std::pair<int, std::vector<Target>>> work;
     for (auto& [p, targets] : jobs) {
@@ -1315,22 +1388,42 @@ bool Converter::write(std::vector<std::string>& csvWritten) {
         while (s.size() > 1 && s.back() == '/') s.pop_back();
         return s;
     }();
-    const auto saveManifest = [&](const std::map<std::string, Stamp>& files) {
-        std::string t = "{\"out\": " + jsonString(outReal) + ", \"files\": {";
-        bool first = true;
-        for (const auto& [name, st] : files)
-            t += (first ? "" : ", ") + jsonString(name) + ": [" + std::to_string(st.size) + ", " + std::to_string(st.mtimeNs) + "]", first = false;
-        t += "}}";
-        std::string why;
-        if (!crstorage::replaceFile(manifest, t, &why)) SDL_Log("vita3k pack: %s: %s", manifest.c_str(), why.c_str());
+    const auto saveManifest = [&](const std::map<std::string, Stamp>& files, const std::map<std::string, Stamp>& planned, std::string& why) {
+        const auto list = [](const std::map<std::string, Stamp>& l) {
+            std::string t;
+            for (const auto& [name, st] : l)
+                t += (t.empty() ? "" : ", ") + jsonString(name) + ": [" + std::to_string(st.size) + ", " + std::to_string(st.mtimeNs) + "]";
+            return "{" + t + "}";
+        };
+        const std::string t = "{\"out\": " + jsonString(outReal) + ", \"files\": " + list(files) + (planned.empty() ? "" : ", \"planned\": " + list(planned)) + "}";
+        return crstorage::replaceFile(manifest, t, &why);
     };
-    // (first the pictures it sets out to write, as its own: a run cut short anyhow leaves them known)
+    std::unique_ptr<SDL_IOStream, bool (*)(SDL_IOStream*)> jot(nullptr, &SDL_CloseIO);
     {
-        std::map<std::string, Stamp> planned = before;
+        std::map<std::string, Stamp> planned;
         for (const auto& [p, targets] : work)
-            for (const Target& t : targets) planned[exports_[size_t(t.exp)].name] = Stamp();
-        if (planned != before || !SDL_GetPathInfo(manifest.c_str(), nullptr)) saveManifest(planned);
+            for (const Target& t : targets) {
+                const std::string& name = exports_[size_t(t.exp)].name;
+                const auto it = before.find(name);
+                planned[name] = it == before.end() ? Stamp() : it->second;
+            }
+        std::string why;
+        if (!saveManifest(before, planned, why)) return fatal_ = manifest + " can't be written: " + why, false;
+        // (begun again: what it held is in the list now)
+        jot.reset(SDL_IOFromFile(journal.c_str(), "wb"));
+        if (!jot && !work.empty()) return fatal_ = journal + " can't be written: " + SDL_GetError(), false;
+        // (the state: the folder's no longer, until the run is through - one cut short now leaves the pack to convert again)
+        const std::string state = out_ + "vita3k_pack.json";
+        if (SDL_GetPathInfo(state.c_str(), nullptr) && !SDL_RemovePath(state.c_str())) return fatal_ = state + " can't be replaced: " + SDL_GetError(), false;
     }
+    const auto record = [&](const std::string& name, const Stamp& st) { // (the journal's line: under m)
+        const std::string line = name + " " + std::to_string(st.size) + " " + std::to_string(st.mtimeNs) + "\n";
+        return jot && SDL_WriteIO(jot.get(), line.data(), line.size()) == line.size() && SDL_FlushIO(jot.get());
+    };
+    const auto journalDone = [&] { // (all of it in the list now)
+        jot.reset();
+        SDL_RemovePath(journal.c_str());
+    };
     std::mutex m;
     std::map<std::string, Stamp> written;
     std::atomic<size_t> failed{0};
@@ -1397,16 +1490,33 @@ bool Converter::write(std::vector<std::string>& csvWritten) {
                         }
                         o = &mask;
                     }
+                    // (written as <name>.png.part, its stamp recorded, then renamed over its name - which keeps the
+                    // stamp -: never a half-written picture under its name, nor one of its own the journal doesn't know)
                     std::vector<uint8_t> png;
-                    const std::string path = out_ + ex.name + ".png";
+                    const std::string path = out_ + ex.name + ".png", part = path + ".part";
                     Stamp st;
                     if (!encodePng(o->data(), nw, nh, png)) why = "the PNG can't be made";
-                    else if (writeWhole(path, png, &why) && stampOf(path, st)) why.clear();
-                    else if (why.empty()) why = "can't be written";
+                    else if (!writeWhole(part, png, &why)) {
+                        if (why.empty()) why = "can't be written";
+                    } else if (!stampOf(part, st)) why = "can't be written";
+                    else {
+                        {
+                            std::lock_guard<std::mutex> l(m);
+                            if (!record(ex.name, st)) why = "its record can't be written into " + journal;
+                        }
+                        if (why.empty() && !SDL_RenamePath(part.c_str(), path.c_str())) why = SDL_GetError(), why = why.empty() ? "can't be written" : why;
+                        Stamp now; // (a file system that stamped it again as it was renamed: that one recorded too)
+                        if (why.empty() && stampOf(path, now) && !(now == st)) {
+                            std::lock_guard<std::mutex> l(m);
+                            record(ex.name, now), st = now;
+                        }
+                    }
+                    if (!why.empty()) SDL_RemovePath(part.c_str());
                     std::lock_guard<std::mutex> l(m);
                     ++pictures;
                     if (!why.empty()) {
                         csvWritten[size_t(t.exp)] = "failed: " + why, ++failed;
+                        why.clear();
                         continue;
                     }
                     written[ex.name] = st;
@@ -1420,27 +1530,39 @@ bool Converter::write(std::vector<std::string>& csvWritten) {
         [&](size_t) { return tick(Stage::Writing, pictures, total); });
     // (an archive that couldn't be read through: as a failure - nothing removed)
     sum_.written = written.size(), sum_.failed = failed;
-    if (!go || failed) { // (cut short, or not all written: nothing removed; what it wrote listed as its own, for the next run)
+    // cut short, not all written, or a picture whose matches are unknown (unsure_): nothing removed; what it wrote listed
+    // as its own, for the next run
+    if (!go || failed || unsure_) {
         std::map<std::string, Stamp> files = before;
         for (const auto& [name, st] : written) files[name] = st;
-        saveManifest(files);
+        std::string why;
+        if (!saveManifest(files, {}, why)) { // (the journal kept: the next run knows its pictures from it)
+            SDL_Log("vita3k pack: %s: %s", manifest.c_str(), why.c_str());
+            if (go) return fatal_ = manifest + " can't be written: " + why, false;
+            return false;
+        }
+        journalDone();
         return go;
     }
     // what an earlier run wrote that this decision doesn't: removed - the game would still draw it - unless changed since
+    // (one that can't be removed: still listed, the run a failure - the next start tries again)
     std::map<std::string, std::string> gone;
+    std::map<std::string, Stamp> files = written;
     for (const auto& [name, st] : before) {
         if (written.count(name)) continue;
         const std::string path = out_ + name + ".png";
         Stamp now;
         if (!stampOf(path, now)) continue;
-        if (!st.planned() && !(st == now)) {
+        if (!(st == now)) {
             gone[name] = "kept: an earlier run wrote it, changed since", ++sum_.kept;
             continue;
         }
         if (SDL_RemovePath(path.c_str())) gone[name] = "removed: an earlier run wrote it", ++sum_.removed;
-        else gone[name] = "kept: can't be removed", ++sum_.kept;
+        else gone[name] = std::string("kept: can't be removed (") + SDL_GetError() + ")", ++sum_.kept, ++removeFailed_, files[name] = now;
     }
-    saveManifest(written);
+    std::string why;
+    if (!saveManifest(files, {}, why)) return fatal_ = manifest + " can't be written: " + why, false;
+    journalDone();
     for (size_t e = 0; e < exports_.size(); ++e) {
         const auto it = gone.find(exports_[e].name);
         if (it == gone.end()) continue;
@@ -1510,21 +1632,26 @@ bool Converter::forEachPack(const std::vector<int>& which, const PackFn& fn, con
     const auto safely = [&](int p, DdsPicture* pic, const std::string& why) {
         try {
             fn(p, pic, why);
-        } catch (const std::exception&) {
+        } catch (const std::exception& e) {
+            unsure(files_[size_t(p)].rel + ": " + e.what());
         }
     };
     if (!loose.empty() && !runAll(
                               loose.size(), threads_,
                               [&](size_t j) {
                                   const int p = loose[j];
+                                  const std::string& rel = files_[size_t(p)].rel;
                                   DdsPicture pic;
                                   std::string why;
+                                  bool retry = false, ok = false;
                                   try {
-                                      if (loadDds(root_ + files_[size_t(p)].rel, pic, &why)) safely(p, &pic, std::string());
-                                      else safely(p, nullptr, why);
+                                      std::vector<uint8_t> bytes;
+                                      ok = readPackFile(root_ + rel, bytes, why, retry) && decodeDds(bytes, pic, &why);
                                   } catch (const std::exception& e) {
-                                      safely(p, nullptr, e.what());
+                                      why = e.what(), retry = true;
                                   }
+                                  if (retry) unsure(rel + ": " + why); // (it may read another time: its matches unknown)
+                                  safely(p, ok ? &pic : nullptr, ok ? std::string() : why);
                                   ++done;
                               },
                               [&](size_t) { return tick(done); }))
@@ -1557,7 +1684,8 @@ bool Converter::streamArchive(int source, const std::vector<int>& ps, const Pack
             ok = a.reader->read(
                 [&](size_t i) {
                     std::lock_guard<std::mutex> l(m);
-                    // (all it wants read: the rest - a solid block's, decoded to pass over - left alone)
+                    // (all it wants read: the rest - a solid block's, decoded to pass over - left alone. Asked between
+                    // entries too - kBetween, the other files' -: stopped there as well)
                     return stop || seen.size() == want.size() ? -1 : want.count(i) ? 1 : 0;
                 },
                 [&](size_t i, std::vector<uint8_t>& bytes, const std::string& e) {
@@ -1570,7 +1698,7 @@ bool Converter::streamArchive(int source, const std::vector<int>& ps, const Pack
                     queued += bytes.size();
                     queue.push_back({p, std::move(bytes), e});
                     cv.notify_all();
-                    return true;
+                    return seen.size() < want.size(); // (the last it wants: stopped now, not at the next entry)
                 },
                 err);
         } catch (const std::exception& e) {
@@ -1597,11 +1725,13 @@ bool Converter::streamArchive(int source, const std::vector<int>& ps, const Pack
             DdsPicture pic;
             std::string why = job.error;
             bool ok = false;
+            bool retry = why == kEntryOutOfMemory; // (it may read another time: its matches unknown)
             try {
                 ok = why.empty() && decodeDds(job.bytes, pic, &why);
             } catch (const std::exception& e) {
-                why = e.what();
+                why = e.what(), retry = true;
             }
+            if (retry) unsure(files_[size_t(job.p)].rel + ": " + why);
             job.bytes = std::vector<uint8_t>();
             fn(job.p, ok ? &pic : nullptr, why);
             ++done;
@@ -1627,8 +1757,12 @@ bool Converter::streamArchive(int source, const std::vector<int>& ps, const Pack
     reader.join();
     if (!go) return false;
     if (!readOk) return fatal_ = a.name + " can't be read: " + readError, false;
-    for (const int p : ps) // (listed, and not there now: the archive changed under it)
-        if (!seen.count(p)) fn(p, nullptr, "not in " + a.name + " any more"), ++done;
+    for (const int p : ps) // (listed, and not there now: the archive changed under it - read again, it may match)
+        if (!seen.count(p)) {
+            const std::string why = "not in " + a.name + " any more";
+            unsure(files_[size_t(p)].rel + ": " + why);
+            fn(p, nullptr, why), ++done;
+        }
     tick(done);
     return true;
 }
@@ -1767,6 +1901,15 @@ Outcome Converter::run(const std::vector<PackFile>& files, const std::string& ke
         sum_.error = std::to_string(sum_.failed) + " pictures couldn't be written into " + out_;
         return Outcome::Failed;
     }
+    if (removeFailed_) {
+        sum_.error = std::to_string(removeFailed_) + " pictures an earlier conversion wrote can't be removed from " + out_ + " - tried again at the next start";
+        return Outcome::Failed;
+    }
+    if (unsure_) {
+        std::lock_guard<std::mutex> l(unsureM_);
+        sum_.error = std::to_string(unsure_) + " pictures couldn't be read now (" + unsureWhy_ + ") - tried again at the next start";
+        return Outcome::Failed;
+    }
     size_t flat = 0;
     for (const Export& e : exports_) flat += e.stdev < 1;
     const auto n = [](size_t v) { return std::to_string(v); };
@@ -1878,8 +2021,12 @@ bool upToDate(const std::string& outDir, const std::string& key) {
 
 std::vector<std::string> gameTextureNames(const Database& db) {
     std::vector<std::string> out;
+    // (images_eng\'s too: the mobile releases' English pictures - what their English run draws in their place)
     for (const auto& e : db.entries())
-        if (e.name.rfind("images\\", 0) == 0 && e.name.size() >= 12 && e.name.compare(e.name.size() - 4, 4, ".img") == 0) out.push_back(e.name);
+        for (const char* folder : {"images\\", "images_eng\\"}) {
+            const size_t n = std::strlen(folder);
+            if (e.name.size() > n + 4 && e.name.compare(0, n, folder) == 0 && e.name.compare(e.name.size() - 4, 4, ".img") == 0) out.push_back(e.name);
+        }
     return out;
 }
 
@@ -1894,8 +2041,14 @@ Originals gamePictures(const Database& db) {
     for (const std::string& n : *names) {
         const Database::Entry* e = db.find(n);
         if (!e) continue;
-        const uint64_t v[4] = {e->size, e->stored, uint64_t(int64_t(e->file)), e->overlay ? 1u : 0u};
+        // (where it is read from - an overlay's own, a loose file's path and stamp too: two translations' files alike in
+        // name and size told apart, one replaced by another of its size)
+        const std::string from = db.sourceOf(n) + '\n' + (e->overlay ? db.overlayPath() : std::string());
+        Stamp loose;
+        if (e->file < 0) stampOf(db.sourceOf(n), loose);
+        const uint64_t v[7] = {e->size, e->stored, uint64_t(int64_t(e->file)), e->overlay ? 1u : 0u, e->offset, uint64_t(loose.size), uint64_t(loose.mtimeNs)};
         mix(n.data(), n.size() + 1);
+        mix(from.data(), from.size() + 1);
         mix(v, sizeof v);
     }
     o.key = std::string(db.kindName()) + " " + std::to_string(names->size()) + " " + hashName(h);
@@ -1912,12 +2065,48 @@ Originals gamePictures(const Database& db) {
     return o;
 }
 
+namespace {
+// <out>/vita3k_pack.lock, held from the state's check to its record: one conversion into a folder at a time - the
+// start's, the picker's, --convert-vita3k's, another copy of the game's. Let go however the run ends (POSIX: flock
+// LOCK_EX | LOCK_NB; Windows: opened _SH_DENYRW)
+struct OutLock {
+    bool held = false, busy = false;
+    int fd = -1;
+    explicit OutLock(const std::string& path) {
+#ifdef _WIN32
+        held = _wsopen_s(&fd, fsPath(path).wstring().c_str(), _O_CREAT | _O_RDWR, _SH_DENYRW, _S_IREAD | _S_IWRITE) == 0 && fd >= 0;
+        busy = !held && _doserrno == 32; // (ERROR_SHARING_VIOLATION: another has it open)
+#else
+        fd = ::open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0644);
+        held = fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) == 0;
+        busy = fd >= 0 && !held && errno == EWOULDBLOCK;
+#endif
+    }
+    ~OutLock() {
+#ifdef _WIN32
+        if (fd >= 0) _close(fd);
+#else
+        if (fd >= 0) ::close(fd);
+#endif
+    }
+    OutLock(const OutLock&) = delete;
+    OutLock& operator=(const OutLock&) = delete;
+};
+} // namespace
+
 Outcome convert(const std::string& packDir, const std::string& outDir, const Originals& originals, const Options& options,
                 const std::function<bool(const Progress&)>& progress, Summary& summary) {
     summary = Summary();
     const std::vector<PackFile> files = listPack(packDir);
     if (files.empty()) return Outcome::NoPack;
     const std::string key = stateKey(files, originals.key);
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(fsPath(outDir), ec);
+    }
+    const OutLock lock(withSlash(outDir) + "vita3k_pack.lock");
+    if (lock.busy) return summary.error = "another conversion into " + outDir + " is running now", Outcome::Failed;
+    if (!lock.held) SDL_Log("vita3k pack: %svita3k_pack.lock can't be taken - converting without it", withSlash(outDir).c_str()); // (a file system without locks)
     if (upToDate(outDir, key)) return Outcome::UpToDate;
     if (!originals.count || !originals.decode) return summary.error = "no pictures in the copy of the game", Outcome::Failed;
     Converter c(packDir, outDir, originals, options, progress, summary);

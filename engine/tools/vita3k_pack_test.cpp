@@ -17,6 +17,12 @@
 #include <archive_entry.h>
 #endif
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#endif
+
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -318,6 +324,8 @@ void conversion() {
     check(load(out / (names[3] + ".png")) == std::vector<uint8_t>{7, 7, 7, 7}, "one changed since kept");
     check(fs::exists(out / (names[0] + ".png")) && load(out / "0123456789abcdef.png") == std::vector<uint8_t>{1, 2, 3}, "the rest as they were");
     // cancelled while it writes: no half-written picture, nothing removed, finished by the next run
+    const std::string keyBefore = vk::stateKey(vk::listPack(pack.string()), o.key); // (converted: the folder's state)
+    check(vk::upToDate(out.string(), keyBefore), "the converted pack's state recorded");
     save(files[1], upscaleDds(original(16, 16, 2, false), 4)); // (pics[1] upright: its own)
     {
         cr3::Image up = pics[1];
@@ -360,6 +368,7 @@ void conversion() {
     }
     check(pngs >= 3 && pngs < 9, "cut short: some written, not all - " + std::to_string(pngs)); // (the first there before)
     check(!vk::upToDate(out.string(), vk::stateKey(vk::listPack(pack.string()), o.key)), "cut short: not marked converted");
+    check(!vk::upToDate(out.string(), keyBefore), "cut short: the pack converted before no longer marked converted either - the folder holds this run's");
     save(out / (names[5] + ".png.part"), {1}); // (as a run stopped dead - the power gone - leaves one)
     r = vk::convert(pack.string(), out.string(), o, opt, progress, sum);
     check(r == vk::Outcome::Converted && sum.removed == 0, "the next run finishes it");
@@ -368,6 +377,103 @@ void conversion() {
     check(vk::convert(pack.string(), out.string(), o, opt, progress, sum) == vk::Outcome::UpToDate, "then converted");
     // no pack: nothing
     check(vk::convert((root / "none").string(), out.string(), o, opt, progress, sum) == vk::Outcome::NoPack, "no pack");
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+// a file's stamp as the converter takes it (SDL's: size, modification time in ns)
+std::pair<long long, long long> stampOf(const fs::path& p) {
+    SDL_PathInfo info{};
+    if (!SDL_GetPathInfo(p.string().c_str(), &info)) return {-1, -1};
+    return {(long long)info.size, (long long)info.modify_time};
+}
+
+// what it owns, kept apart from what isn't: a run killed while it wrote, the manifest that can't be written, the state
+// of a pack it no longer holds, a picture that couldn't be read now, two conversions into one folder at once
+void ownership() {
+    namespace vk = cr3::vita3k;
+    const fs::path root = fs::temp_directory_path() / ("cr-vita3k-own-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const fs::path pack = root / "vita3k", out = root / "hd";
+    std::vector<cr3::Image> pics = {original(16, 16, 1, false), original(16, 16, 2, false), original(32, 16, 3, false)};
+    std::vector<std::string> names;
+    for (size_t i = 0; i < pics.size(); ++i) {
+        names.push_back(cr3::hashName(cr3::imageHash(pics[i])));
+        save(pack / ("p" + std::to_string(i) + ".dds"), upscaleDds(pics[i], 4));
+    }
+    vk::Originals o;
+    o.count = pics.size();
+    o.key = "test copy";
+    o.decode = [&](size_t i, cr3::Image& im) { return im = pics[i], true; };
+    vk::Options opt;
+    opt.threads = 2;
+    const auto progress = [](const vk::Progress&) { return true; };
+    vk::Summary sum;
+    check(vk::convert(pack.string(), out.string(), o, opt, progress, sum) == vk::Outcome::Converted && sum.written == 3, "converted: " + sum.error);
+    // 1. a run killed while it wrote (as it leaves things): all three planned, the journal knowing the first as written;
+    // the second the player's since (changed, the journal not knowing it), the third the one of its own there before
+    const std::vector<uint8_t> first = load(out / (names[0] + ".png"));
+    const auto s0 = stampOf(out / (names[0] + ".png")), s2 = stampOf(out / (names[2] + ".png"));
+    save(out / (names[1] + ".png"), {9, 9, 9});
+    const auto s1 = stampOf(out / (names[1] + ".png"));
+    const auto st = [](std::pair<long long, long long> s) { return "[" + std::to_string(s.first) + ", " + std::to_string(s.second) + "]"; };
+    {
+        const std::string m = "{\"out\": \"" + out.generic_string() + "\", \"files\": {}, \"planned\": {\"" + names[0] + "\": [-1, -1], \"" + names[1] +
+                              "\": [-1, -1], \"" + names[2] + "\": " + st(s2) + "}}";
+        save(out / "vita3k_pack_written.json", std::vector<uint8_t>(m.begin(), m.end()));
+        const std::string j = names[0] + " " + std::to_string(s0.first) + " " + std::to_string(s0.second) + "\n" + names[1] + " " +
+                              std::to_string(s1.first + 1) + " " + std::to_string(s1.second) + "\n";
+        save(out / "vita3k_pack_written.journal", std::vector<uint8_t>(j.begin(), j.end()));
+        fs::remove(out / "vita3k_pack.json");
+    }
+    check(vk::convert(pack.string(), out.string(), o, opt, progress, sum) == vk::Outcome::Converted, "after a run killed while it wrote: " + sum.error);
+    check(sum.written == 2 && sum.kept == 1, "its own pictures written again, the changed one kept: " + std::to_string(sum.written) + " written, " +
+                                                  std::to_string(sum.kept) + " kept");
+    check(load(out / (names[1] + ".png")) == std::vector<uint8_t>{9, 9, 9}, "the player's picture under a planned name left alone");
+    check(load(out / (names[0] + ".png")) == first, "the one the journal knew: its own");
+    check(!fs::exists(out / "vita3k_pack_written.journal"), "the journal gone once all is listed");
+    {
+        const std::vector<uint8_t> j = load(out / "vita3k_pack_written.json");
+        const std::string t(j.begin(), j.end());
+        check(t.find(names[1]) == std::string::npos && t.find(names[0]) != std::string::npos && t.find("planned") == std::string::npos,
+              "the list: its own alone, nothing planned - " + t);
+    }
+    // 2. the list can't be written: refused before a picture is written, not marked converted
+    fs::remove(out / (names[1] + ".png"));
+    save(pack / "p1.dds", upscaleDds(pics[1], 8)); // (changed: converted again)
+    const std::vector<uint8_t> list = load(out / "vita3k_pack_written.json");
+    fs::remove(out / "vita3k_pack_written.json");
+    fs::create_directories(out / "vita3k_pack_written.json" / "in-the-way");
+    check(vk::convert(pack.string(), out.string(), o, opt, progress, sum) == vk::Outcome::Failed && sum.error.find("vita3k_pack_written.json") != std::string::npos,
+          "the list can't be written: refused - " + sum.error);
+    check(!fs::exists(out / (names[1] + ".png")), "nothing written without its record");
+    check(!vk::upToDate(out.string(), vk::stateKey(vk::listPack(pack.string()), o.key)), "not marked converted");
+    fs::remove_all(out / "vita3k_pack_written.json");
+    save(out / "vita3k_pack_written.json", list);
+    check(vk::convert(pack.string(), out.string(), o, opt, progress, sum) == vk::Outcome::Converted && sum.written == 3, "then converted: " + sum.error);
+#ifndef _WIN32
+    // 3. a pack file that can't be read now (no permission - as one the system won't give yet): its matches unknown -
+    // nothing removed on its account, not marked converted; once it reads, converted
+    if (::geteuid() != 0) {
+        save(pack / "p2.dds", upscaleDds(pics[2], 8)); // (changed, so converted again)
+        fs::permissions(pack / "p2.dds", fs::perms::none);
+        check(vk::convert(pack.string(), out.string(), o, opt, progress, sum) == vk::Outcome::Failed && sum.error.find("tried again") != std::string::npos,
+              "a pack file that can't be read now: a failure, tried again - " + sum.error);
+        check(fs::exists(out / (names[2] + ".png")), "its earlier picture not removed");
+        check(!vk::upToDate(out.string(), vk::stateKey(vk::listPack(pack.string()), o.key)), "not marked converted");
+        fs::permissions(pack / "p2.dds", fs::perms::owner_read | fs::perms::owner_write);
+        check(vk::convert(pack.string(), out.string(), o, opt, progress, sum) == vk::Outcome::Converted && sum.written >= 1, "once it reads: converted - " + sum.error);
+    }
+    // 4. another conversion into the folder now: refused, nothing touched
+    {
+        save(pack / "p0.dds", upscaleDds(pics[0], 8));
+        const int fd = ::open((out / "vita3k_pack.lock").string().c_str(), O_CREAT | O_RDWR, 0644);
+        check(fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) == 0, "the lock taken");
+        check(vk::convert(pack.string(), out.string(), o, opt, progress, sum) == vk::Outcome::Failed && sum.error.find("another conversion") != std::string::npos,
+              "another conversion running: refused - " + sum.error);
+        if (fd >= 0) ::close(fd);
+        check(vk::convert(pack.string(), out.string(), o, opt, progress, sum) == vk::Outcome::Converted, "let go: converted - " + sum.error);
+    }
+#endif
     std::error_code ec;
     fs::remove_all(root, ec);
 }
@@ -459,6 +565,18 @@ void archives() {
         check(got == std::vector<std::string>{"PCSG00500/Genes/one.dds", "PCSG00500/Genes/two.dds", "PCSG00500/three.dds", "PCSG00500/mask.dds"},
               "the .dds inside it alone - not the link, the names leaving it, the other file");
     }
+    { // (stopped between entries too - the other files passed over, a solid block decoded to do so -: none read after)
+        std::string why;
+        auto reader = opt.openArchive(sz.string(), why);
+        size_t got = 0, between = 0;
+        const bool ok = reader && reader->read(
+                                      [&](size_t i) {
+                                          if (i == vk::ArchiveReader::kBetween) return ++between, got ? -1 : 0;
+                                          return 1;
+                                      },
+                                      [&](size_t, std::vector<uint8_t>&, const std::string&) { return ++got, true; }, why);
+        check(ok && got == 1 && between >= 1, "stopped at the file after the first .dds: " + std::to_string(got) + " read - " + why);
+    }
     const std::vector<vk::PackFile> listed = vk::listPack(pack.string());
     check(listed.size() == 1 && listed[0].archive && listed[0].rel == "PCSG00500-pack.7z", "the archive is the pack");
     vk::Outcome r = vk::convert(pack.string(), out.string(), o, opt, progress, sum);
@@ -542,6 +660,7 @@ int main() {
     decoders();
     arithmetic();
     conversion();
+    ownership();
     archives();
     if (problems) return std::fprintf(stderr, "vita3k pack: %d problems\n", problems), 1;
     std::printf("vita3k pack: all good\n");

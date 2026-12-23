@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <cstring>
+#include <memory>
 
 namespace cr3 {
 
@@ -160,14 +161,15 @@ bool decodeDds(const std::vector<uint8_t>& file, DdsPicture& out, std::string* e
 
 bool loadDds(const std::string& path, DdsPicture& out, std::string* error) {
     out = DdsPicture();
-    SDL_IOStream* f = SDL_IOFromFile(path.c_str(), "rb");
+    // (closed however it ends - the allocation below can throw)
+    std::unique_ptr<SDL_IOStream, bool (*)(SDL_IOStream*)> f(SDL_IOFromFile(path.c_str(), "rb"), &SDL_CloseIO);
     if (!f) return fail(error, "can't be opened");
-    const Sint64 n = SDL_GetIOSize(f);
+    const Sint64 n = SDL_GetIOSize(f.get());
     // (the size first: a file far over the largest picture's - 8192 x 8192, 4 bytes a pixel - is no pack's)
-    if (n < 0 || uint64_t(n) > kDdsMaxPixels * 4 + 4096) return SDL_CloseIO(f), fail(error, n < 0 ? "can't be read" : "too large");
+    if (n < 0 || uint64_t(n) > kDdsMaxPixels * 4 + 4096) return fail(error, n < 0 ? "can't be read" : "too large");
     std::vector<uint8_t> file(static_cast<size_t>(n));
-    const bool read = SDL_ReadIO(f, file.data(), file.size()) == file.size();
-    SDL_CloseIO(f);
+    const bool read = SDL_ReadIO(f.get(), file.data(), file.size()) == file.size();
+    f.reset();
     if (!read) return fail(error, "can't be read");
     return decodeDds(file, out, error);
 }

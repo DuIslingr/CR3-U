@@ -10,10 +10,14 @@
 // What a run writes in the out folder, as the Python tool does: <hash>.png (staged as <hash>.png.part, then
 // renamed - never a half-written picture), vita3k_pack.csv (every original and pack file, its match),
 // vita3k_pack_written.json (the pictures written: {"out", "files": {name: [size, mtime_ns]}} - a later run removes
-// those its own decision no longer writes, unless changed since) and vita3k_pack.json (the totals, and the game's
-// "state": the pack's listing and the copy it was converted for - an unchanged pack isn't converted again). Every
-// other picture in the folder is left alone, one of the same name too. A cancelled or failed run removes nothing
-// and records what it wrote: the next run finishes it.
+// those its own decision no longer writes, unless changed since; while a run writes, "planned" too, and each
+// picture's stamp in vita3k_pack_written.journal before it takes its name: a run cut short anyhow leaves no picture
+// it can't tell its own from one changed since) and vita3k_pack.json (the totals, and the game's "state": the pack's
+// listing and the copy it was converted for - an unchanged pack isn't converted again; removed before a run writes,
+// recorded once it is through). Every other picture in the folder is left alone, one of the same name too. A
+// cancelled or failed run removes nothing and records what it wrote: the next run finishes it - as does one that
+// couldn't read a picture it might read another time (out of memory, a file that couldn't be opened): its matches
+// unknown, nothing removed on their account. One conversion into a folder at a time (vita3k_pack.lock).
 
 #include "assets/image.hpp"
 
@@ -69,16 +73,19 @@ struct ArchiveEntry {
 };
 class ArchiveReader {
 public:
+    static constexpr size_t kBetween = size_t(-1); // (`want`'s index between entries - the archive's other files -: -1 stops)
     virtual ~ArchiveReader() = default;
     // the .dds entries; false (and `error`) if the archive can't be read
     virtual bool list(std::vector<ArchiveEntry>& out, std::string& error) = 0;
     // from the front, in order: each entry `want` says 1 to read whole (`bytes`; or an `entryError` - too large,
-    // damaged) and hands to `got`, which returns false to stop; 0 passes it over, -1 stops. False (and `error`) if the
-    // archive can't be read through; stopped: true
+    // damaged, kEntryOutOfMemory) and hands to `got`, which returns false to stop; 0 passes it over, -1 stops. Between
+    // entries - the archive's other files, each passed over (a solid block's decoded) - it is asked too, with kBetween:
+    // -1 stops there. False (and `error`) if the archive can't be read through; stopped: true
     using Want = std::function<int(size_t index)>;
     using Got = std::function<bool(size_t index, std::vector<uint8_t>& bytes, const std::string& entryError)>;
     virtual bool read(const Want& want, const Got& got, std::string& error) = 0;
 };
+inline constexpr const char* kEntryOutOfMemory = "out of memory"; // (an entry's error: it may read another time)
 // opens an archive for reading (null: it can't be - `error` says why)
 using ArchiveOpener = std::function<std::unique_ptr<ArchiveReader>(const std::string& path, std::string& error)>;
 
@@ -91,8 +98,9 @@ struct Originals {
     std::string key; // what tells this copy's pictures from another's (part of the state's key)
 };
 
-// The copy's pictures as --export-textures exports them and a pack is matched against: images\*.img, by name, each
-// read the game's way (the active language's overlay over the release's). Its key: the archives' entries, not read
+// The copy's pictures as --export-textures exports them and a pack is matched against: images\*.img and images_eng\*.img
+// (the mobile releases' English), by name, each read the game's way (the active language's overlay over the
+// release's). Its key: the entries and where they're read from (a loose file's stamp too), not read
 Originals gamePictures(const Database& db);
 std::vector<std::string> gameTextureNames(const Database& db);
 

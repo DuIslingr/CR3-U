@@ -212,9 +212,10 @@ const char* tr(const char* english) {
 
 std::string tr(const std::string& english) { return tr(english.c_str()); }
 
-std::string trf(const char* pattern, std::initializer_list<std::string> args) {
+std::string trf(const char* pattern, std::initializer_list<std::string> args) { return trf(pattern, std::vector<std::string>(args)); }
+
+std::string trf(const char* pattern, const std::vector<std::string>& a) {
     const std::string p = tr(pattern);
-    const std::vector<std::string> a(args);
     std::string out;
     out.reserve(p.size());
     for (size_t i = 0; i < p.size(); ++i) { // one pass: an argument's own "{1}" stays as it is

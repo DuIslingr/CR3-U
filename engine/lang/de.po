@@ -1333,6 +1333,10 @@ msgid "The pack can't be copied into {0} ({1})."
 msgstr ""
 
 #: src/viewer/vita3k_pick.cpp
+msgid "The file picked isn't a Vita3K texture pack ({0})."
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
 msgid "The game's data can't be read ({0})."
 msgstr ""
 
@@ -1347,6 +1351,10 @@ msgstr ""
 
 #: src/viewer/vita3k_pick.cpp
 msgid "The pack is converted already."
+msgstr ""
+
+#: src/viewer/vita3k_pick.cpp
+msgid "Cancelled. Nothing was copied: pick the pack again to convert it."
 msgstr ""
 
 #: src/viewer/vita3k_pick.cpp

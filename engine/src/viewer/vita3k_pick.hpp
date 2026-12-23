@@ -18,6 +18,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace cr3 {
 class Database;
@@ -53,7 +54,9 @@ private:
         std::atomic<int> stage{-1}; // (-1 copying; else vita3k::Stage)
         vita3k::Outcome outcome = vita3k::Outcome::NoPack;
         vita3k::Summary summary;
-        std::string error; // (the copy's)
+        const char* errorPattern = nullptr; // (the copy's failure: its English, translated on the game's thread)
+        std::vector<std::string> errorArgs;
+        bool copyCancelled = false; // (cancelled while it copied)
     };
     void start(const std::string& picked);
     void join();

@@ -133,6 +133,9 @@ std::function<void(const std::string&, double)> progressWindow(const SetupGame& 
 // window closed press it): called with the label and 0 .. 1, false once it is pressed. Under CRU_SETUP_ANSWERS: no
 // window, never cancelled
 std::function<bool(const std::string&, double)> cancellableProgressWindow(const SetupGame& game);
+// No setup window from here on (`on`): a capture's, an export's, --convert-vita3k's - progress and notes logged alone
+// (a dropped copy's unpacking too), no note kept for showSetupNotes
+void setSetupHeadless(bool on);
 
 // An .ipa's Payload/<name>.app unpacked into `folder` (<folder>/<name>.app/); its path in `app`.
 // `progress` (0 .. 1) as it goes. `accept`: the unpacked app checked before it takes the place of one

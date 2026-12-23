@@ -67,7 +67,13 @@ picture and pack file with its match and score, `vita3k_pack.json` the totals (a
 converted, so an unchanged pack isn't converted again). A later conversion removes the pictures an
 earlier one wrote (listed in `vita3k_pack_written.json`) that it no longer writes, unless they were
 changed since, and leaves every other picture in `textures/hd/` alone - one of the player's own
-under a name a match would take too.
+under a name a match would take too. A conversion cut short - cancelled, the game closed, the power
+gone - leaves no picture it can't tell from one changed since (each written picture's stamp is
+recorded first, in `vita3k_pack_written.journal`), and the next start finishes it. One that couldn't
+read a picture now (out of memory, a file it wasn't allowed to open) removes nothing on its account
+and tries again at the next start. One conversion into a folder runs at a time
+(`vita3k_pack.lock`). The phone and tablet releases' English pictures (`images_eng`) are matched
+too, so an English game there gets them in HD as well.
 
 For developers, `tools/vita3k_pack.py` is the same matcher in Python (3, with NumPy and Pillow), for
 trying other limits: the game's converter makes the same decisions with the tool's defaults, and the

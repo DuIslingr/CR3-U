@@ -102,7 +102,7 @@ public:
         bool stopped = false, failed = false;
         std::vector<uint8_t> bytes;
         const bool through = entries(a.get(), error, [&](const std::string& name, int64_t size) {
-            if (name.empty()) return true;
+            if (name.empty()) return want(ArchiveReader::kBetween) >= 0 || !(stopped = true); // (cancelled, or all it wants read: not on through the rest)
             const size_t i = index++;
             const int w = want(i);
             if (w < 0) return !(stopped = true);
@@ -128,7 +128,7 @@ public:
                         bytes.insert(bytes.end(), buf, buf + n);
                     }
                 } catch (const std::bad_alloc&) {
-                    entryError = "out of memory";
+                    entryError = kEntryOutOfMemory;
                 }
             }
             if (!entryError.empty()) bytes = std::vector<uint8_t>();
