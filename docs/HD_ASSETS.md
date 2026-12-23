@@ -30,36 +30,76 @@ anything shared.
 
 ### Vita3K texture packs
 
-A texture pack made for the Vita release in Vita3K (`PCSG00500`: a folder of `.dds` files named by
-Vita3K's own hashes) becomes HD textures with `tools/vita3k_pack.py`. Vita3K's names don't carry
-over, so it matches the pictures by what they show:
+A texture pack made for the Vita release in Vita3K (`PCSG00500`: `.dds` files named by Vita3K's own
+hashes) works in the game. Put the pack into `textures/vita3k/` in the game folder - the `.zip`, `.7z`
+or `.rar` you downloaded, as it is, or its `.dds` files unpacked, in folders or not - and start the
+game. The first start after that converts it before the title, in a window with a progress bar: a
+few minutes for a pack of 4,000 files (about four from a 2.3 GB `.7z`, two from the files unpacked).
+The pictures it makes go into `textures/hd/`, and HD Textures switches on. Cancel stops it; the next
+start carries on. Once converted, a start doesn't convert it again; a pack changed - an archive or
+files added, removed or replaced - is converted again at the next start, and a language with other
+pictures too. Several archives, or an archive and loose files, count as one pack. Nothing else is
+needed: no Python, no command line, and nothing unpacked to disk. The pack can be deleted afterwards
+(the pictures in `textures/hd/` stay).
+
+On a phone - Android 11 and later have no folder you can put the pack in - pick it in the game
+instead: **Options > Graphics > Vita3K Texture Pack**, then choose the pack's `.zip`, `.7z` or `.rar`
+in the file picker (Downloads, a memory card, a cloud drive). It is copied into `textures/vita3k/`
+(a pack picked before is replaced) and converted while you play; the row shows how far it is, and
+pressing it again cancels. Once done, the HD textures are on. It needs room for the archive's copy
+and the pictures (about 6 GB for that pack). The same row works on a desktop and an iPhone or iPad
+(there the Files app's `textures/vita3k/` works too).
+
+`cr3view --convert-vita3k [<pack folder or archive>]` does the same without a window (the pack in
+`textures/vita3k/` without one given) and exits: 0 converted (or already), 1 failed (a damaged
+archive too), 2 no pack there, 3 cancelled (Ctrl+C). It prints `progress <0..1> <text>` lines, as
+`--prepare` does.
+
+Vita3K's names don't carry over, so the pack's pictures are matched to the game's by what they
+show. Each picture of the game is compared with the pack's pictures of its shape, boxed down to its
+size: the RMS error over premultiplied RGB and alpha, both row orders tried (the pack's is found
+from the matches - Chaos Rings III's is top row first). Look-alikes - a portrait's expressions, a
+title in two languages - are told apart where they differ from each other; near-empty and flat
+pictures, and any picture that two different pack files fit about equally, are left out rather than
+guessed. The pack's premultiplied files are divided back out, the Vita's masks (alpha-only) come out
+in alpha, and every output keeps its original's shape. `textures/hd/vita3k_pack.csv` lists every
+picture and pack file with its match and score, `vita3k_pack.json` the totals (and what was
+converted, so an unchanged pack isn't converted again). A later conversion removes the pictures an
+earlier one wrote (listed in `vita3k_pack_written.json`) that it no longer writes, unless they were
+changed since, and leaves every other picture in `textures/hd/` alone - one of the player's own
+under a name a match would take too. A conversion cut short - cancelled, the game closed, the power
+gone - leaves no picture it can't tell from one changed since (each written picture's stamp is
+recorded first, in `vita3k_pack_written.journal`), and the next start finishes it. One that couldn't
+read a picture now (out of memory, a file it wasn't allowed to open) removes nothing on its account
+and tries again at the next start. One conversion into a folder runs at a time
+(`vita3k_pack.lock`). The phone and tablet releases' English pictures (`images_eng`) are matched
+too, so an English game there gets them in HD as well.
+
+For developers, `tools/vita3k_pack.py` is the same matcher in Python (3, with NumPy and Pillow), for
+trying other limits: the game's converter makes the same decisions with the tool's defaults, and the
+same pictures, to the byte (`--threshold`, `--relative` and the rest are the tool's alone; `--help`):
 
 1. Export the Vita copy's pictures - the same copy, fan translation and all, the pack was made with:
    `cr3view --data <the Vita copy> --export-textures <export folder>`.
-2. `python3 tools/vita3k_pack.py <the pack's folder> <export folder> [<out>]`. The game reads
-   `<game folder>/textures/hd/`: the default out, `hd/` beside the export folder, is that for the
-   game folder's `textures/export/`; for an export folder elsewhere give `<game folder>/textures/hd`
-   as `<out>` (or point `CR3_HD_TEXTURES` at the out folder). It needs Python 3 with NumPy and
-   Pillow; four processes, under 3 GB in all, a few minutes for a pack of 4,000 files.
+2. `python3 tools/vita3k_pack.py <the pack's folder> <export folder> [<out>]`. The default out,
+   `hd/` beside the export folder, is the game's for the game folder's `textures/export/`; for an
+   export folder elsewhere give `<game folder>/textures/hd` as `<out>` (or point `CR3_HD_TEXTURES` at
+   the out folder). Four processes, under 3 GB in all, a few minutes for a pack of 4,000 files.
+   `--reuse` decides again with other limits, comparing again only the pack files whose look-alike
+   verdicts those limits change. Its output replaces the game's conversion (the next start converts
+   again, unless the pack's folder is empty or gone). For output from a version without
+   `vita3k_pack_written.json`, start from an empty `<out>`; a second pack into the same folder needs
+   its own `--log`.
 
-Each export is compared with the pack's pictures of its shape, boxed down to its size: the RMS
-error over premultiplied RGB and alpha, both row orders tried (the pack's is found from the matches -
-Chaos Rings III's is top row first). Look-alikes - a portrait's expressions, a title in two
-languages - are told apart where they differ from each other; near-empty and flat pictures, and
-any export that two different pictures fit about equally, are left out rather than guessed. The
-pack's premultiplied files are divided back out, the Vita's masks (alpha-only) come out in alpha,
-and every output keeps its original's shape. `<out>/vita3k_pack.csv` lists every export and pack
-file with its match and score, `vita3k_pack.json` the totals; `--reuse` decides again with other
-limits (`--threshold`, `--relative`; `--help`), comparing again only the pack files whose look-alike
-verdicts those limits change. A later run removes the pictures an earlier one wrote (listed in
-`vita3k_pack_written.json`) that its own decision no longer writes, unless they were changed since,
-and leaves every other picture in `<out>` alone: for output from a version without that list, start
-from an empty `<out>`; a second pack into the same folder needs its own `--log`.
+`CR3_VITA3K_MATCHES=<file>` makes the game write its comparisons as the tool's
+`vita3k_pack_matches.jsonl` (one line a pack file), to compare the two.
 
 What a pack can't cover: the text strips Vita3K dumps (16:1 and wider - the port draws its own text)
-and pictures of the other language match nothing, and an export the pack has no picture for stays
-the original. One pack, measured: 4,782 exports, 3,986 pack files; 3,106 exports matched, none
-ambiguous; 856 pack files matched nothing (689 of them strips, 145 16 x 16).
+and pictures of the other language match nothing, and a picture the pack has none for stays the
+original. One pack, measured: 4,782 of the game's pictures, 3,986 pack files; 3,106 pictures matched,
+none ambiguous; 856 pack files matched nothing (689 of them strips, 145 16 x 16). The game converts it
+in about two minutes on 8 threads, 1.6 GB at most; from its `.7z` (solid LZMA2, read front to back
+twice, never unpacked), in about three and a half, 2.1 GB at most. Files and pictures identical.
 
 ## HD models
 

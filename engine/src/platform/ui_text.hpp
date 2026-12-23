@@ -42,6 +42,7 @@ const char* tr(const char* english);
 std::string tr(const std::string& english);
 // tr(pattern) with "{0}", "{1}" ... replaced by `args` (a translation may put them in any order)
 std::string trf(const char* pattern, std::initializer_list<std::string> args);
+std::string trf(const char* pattern, const std::vector<std::string>& args); // (the arguments gathered beforehand)
 
 // A translation shown only if `covers` says the font has every glyph of it, else the English. Call
 // again (with a new `generation`) when the font changes

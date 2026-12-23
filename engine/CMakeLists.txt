@@ -57,6 +57,8 @@ add_library(cr3core STATIC
     src/assets/maptable.cpp
     src/assets/release.cpp
     src/assets/hd_texture.cpp
+    src/assets/dds.cpp
+    src/assets/vita3k_pack.cpp
     src/assets/gltf_figure.cpp
     src/assets/addons.cpp
     src/assets/text.cpp
@@ -99,6 +101,20 @@ add_library(cr3core STATIC
     third_party/stb/stb_image.c
     third_party/gltf_libs.c
 )
+# The Vita3K pack converter (assets/vita3k_pack.cpp): its float arithmetic NumPy's to the bit - one rounding an
+# operation, no fused multiply-adds - so it decides as tools/vita3k_pack.py does; built optimised even in a build
+# without a type (a developer's), where a pack's minutes would be tens of minutes. Its workers: std::thread
+find_package(Threads REQUIRED)
+target_link_libraries(cr3core PUBLIC Threads::Threads)
+if(MSVC)
+    set_source_files_properties(src/assets/vita3k_pack.cpp PROPERTIES COMPILE_OPTIONS "/fp:precise")
+else()
+    set(CR3_VITA3K_FLAGS -ffp-contract=off -fno-fast-math)
+    if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+        list(APPEND CR3_VITA3K_FLAGS -O2)
+    endif()
+    set_source_files_properties(src/assets/vita3k_pack.cpp src/assets/dds.cpp PROPERTIES COMPILE_OPTIONS "${CR3_VITA3K_FLAGS}")
+endif()
 # The iPad's music (AAC in CAF): FAAD2 - the system's when pkg-config finds it, else the copy in
 # third_party/faad2 (FAAD2 2.11.1's libfaad, CR1:U's). CR3_BUNDLED_FAAD2=ON forces the bundled one.
 option(CR3_BUNDLED_FAAD2 "Build the bundled FAAD2 even if the system has one" OFF)
@@ -429,6 +445,7 @@ set(VIEWER_SOURCES
     src/viewer/viewer_camp.cpp
     src/viewer/audio.cpp
     src/viewer/setup.cpp
+    src/viewer/vita3k_pick.cpp
     src/platform/vita_import_archive.cpp
     src/gfx/gl.cpp
     src/gfx/gl_device.cpp
@@ -522,6 +539,8 @@ if(NOT LibArchive_FOUND AND CR_FETCH_DEPS)
     set(LibArchive_FOUND TRUE)
     set(LibArchive_VERSION "3.8.11 (built here)")
 endif()
+# (a Vita3K texture pack as downloaded - .zip, .7z, .rar -: the converter's reader, platform/vita3k_pack_archive.cpp)
+target_sources(cr3view PRIVATE src/platform/vita3k_pack_archive.cpp)
 if(LibArchive_FOUND)
     target_link_libraries(cr3view PRIVATE LibArchive::LibArchive)
     target_compile_definitions(cr3view PRIVATE CR_HAVE_LIBARCHIVE=1)
@@ -618,6 +637,8 @@ if(NOT ANDROID AND NOT IOS)
     add_test(NAME viewer-set-override COMMAND cr3view --selftest-set)
     add_test(NAME viewer-quit COMMAND cr3view --selftest-quit)
     add_test(NAME viewer-vita-shared COMMAND cr3view --selftest-vita-shared)
+    add_test(NAME viewer-vita3k-pick COMMAND cr3view --selftest-vita3k-pick)
+    set_tests_properties(viewer-vita3k-pick PROPERTIES SKIP_RETURN_CODE 77)
     set_tests_properties(viewer-vista-pause PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(gom-camera-tests tools/gom_camera_test.cpp)
     target_link_libraries(gom-camera-tests PRIVATE cr3core)
@@ -635,6 +656,14 @@ if(NOT ANDROID AND NOT IOS)
     target_include_directories(hd-texture-tests PRIVATE src third_party)
     target_link_libraries(hd-texture-tests PRIVATE cr3core)
     add_test(NAME hd-texture COMMAND hd-texture-tests)
+    add_executable(vita3k-pack-tests tools/vita3k_pack_test.cpp src/platform/vita3k_pack_archive.cpp)
+    target_include_directories(vita3k-pack-tests PRIVATE src third_party)
+    target_link_libraries(vita3k-pack-tests PRIVATE cr3core SDL3::SDL3)
+    if(LibArchive_FOUND) # (a pack as an archive: read, and written for the test - libarchive's writer)
+        target_link_libraries(vita3k-pack-tests PRIVATE LibArchive::LibArchive)
+        target_compile_definitions(vita3k-pack-tests PRIVATE CR_HAVE_LIBARCHIVE=1)
+    endif()
+    add_test(NAME vita3k-pack COMMAND vita3k-pack-tests)
     add_executable(asset-bounds-tests tools/asset_bounds_test.cpp)
     target_link_libraries(asset-bounds-tests PRIVATE cr3core)
     add_test(NAME asset-bounds COMMAND asset-bounds-tests)

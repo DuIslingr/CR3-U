@@ -394,9 +394,10 @@ game's art: keep them, and anything made from them, for personal use.
    editor.
 3. Start the game. With `textures/hd/` present, HD Textures switches on by itself.
 
-A Vita3K texture pack for the Vita release converts too: export the Vita copy's textures, then
-`python3 tools/vita3k_pack.py <the pack's folder> <game folder>/textures/export` matches the pack's pictures to them
-into `<game folder>/textures/hd/` (see [Vita3K texture packs](docs/HD_ASSETS.md#vita3k-texture-packs)).
+A Vita3K texture pack for the Vita release works too: put the `.zip`, `.7z` or `.rar` you downloaded (or its folder)
+into `textures/vita3k/` in the game folder and start the game. The first start converts it into `textures/hd/` (a few
+minutes, with a progress bar you can cancel) - no Python needed. On a phone, pick the archive in **Options > Graphics >
+Vita3K Texture Pack** (see [Vita3K texture packs](docs/HD_ASSETS.md#vita3k-texture-packs)).
 
 Keep each picture's proportions and orientation (one scale both ways, at least the original size, at most 8192 a side).
 A replacement that doesn't fit is skipped and the log says why.

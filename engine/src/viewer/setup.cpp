@@ -260,6 +260,11 @@ Script& script() {
     }();
     return s;
 }
+
+bool& headless() { // (setSetupHeadless: no window, the notes logged alone)
+    static bool on = false;
+    return on;
+}
 std::string answer(const std::string& asked) {
     Script& s = script();
     if (s.left.empty()) {
@@ -410,6 +415,58 @@ public:
         SDL_RenderPresent(r_);
     }
 
+    // the bar with a button under it (`cancel`'s label): true once it is pressed - a click, Return, Space, Escape, a
+    // gamepad's A, B or Start, Android's back -, or the window is closed. The program asked to end (SIGTERM, a logout):
+    // pressed too, and the request handed on as the screen goes
+    bool progressCancel(const std::string& label, double f, const std::string& cancel) {
+        if (!r_) return false;
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            switch (e.type) {
+            case SDL_EVENT_QUIT: quit_ = cancel_ = true; break;
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED: cancel_ = true; break;
+            case SDL_EVENT_KEY_DOWN:
+                if (!e.key.repeat && (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_AC_BACK || e.key.key == SDLK_RETURN ||
+                                      e.key.key == SDLK_KP_ENTER || e.key.key == SDLK_SPACE))
+                    cancel_ = true;
+                break;
+            case SDL_EVENT_GAMEPAD_ADDED:
+                if (SDL_Gamepad* p = SDL_OpenGamepad(e.gdevice.which)) pads_.push_back(p);
+                break;
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
+                const auto b = SDL_GamepadButton(e.gbutton.button);
+                if (b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_START || b == SDL_GAMEPAD_BUTTON_BACK) cancel_ = true;
+                break;
+            }
+            case SDL_EVENT_MOUSE_BUTTON_UP: {
+                float px = e.button.x, py = e.button.y;
+                SDL_RenderCoordinatesFromWindow(r_, e.button.x, e.button.y, &px, &py);
+                const SDL_FRect& b = cancelRect_;
+                if (e.button.button == SDL_BUTTON_LEFT && px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) cancel_ = true;
+                break;
+            }
+            default:
+                break;
+            }
+        }
+        begin();
+        const float u = unit(), x = pad(), wid = width() - 2 * x;
+        float y = height() * 0.25f;
+        y = paragraph(label, x, y, wid, 1.0f) + 0.6f * u;
+        const SDL_FRect track{x, y, wid, 0.9f * u}, bar{x, y, float(wid * std::clamp(f, 0.0, 1.0)), 0.9f * u};
+        SDL_SetRenderDrawColor(r_, 50, 60, 72, 255);
+        SDL_RenderFillRect(r_, &track);
+        SDL_SetRenderDrawColor(r_, 90, 200, 200, 255);
+        SDL_RenderFillRect(r_, &bar);
+        const float bh = 1.9f * u, bw = std::max(5.5f * u, lineWidth(cancel, 1.0f) + 2 * u);
+        cancelRect_ = {width() - x - bw, height() - pad() - bh, bw, bh};
+        SDL_SetRenderDrawColor(r_, cancel_ ? 52 : 90, cancel_ ? 60 : 200, cancel_ ? 72 : 200, 255);
+        SDL_RenderFillRect(r_, &cancelRect_);
+        line(cancel, cancelRect_.x + (bw - lineWidth(cancel, 1.0f)) / 2, cancelRect_.y + (bh - u) / 2, 1.0f, cancel_ ? 230 : 16);
+        SDL_RenderPresent(r_);
+        return cancel_;
+    }
+
     // the question: `text`, the buttons (id, label) along its foot; the first focused. Left / right (the
     // d-pad, the stick, the arrows, Tab) move, A or B / Return or Space press the one focused, a click
     // one under it; Escape (or the window closed) the button with id `escape` (none: -1, nothing)
@@ -516,6 +573,8 @@ private:
     std::vector<std::pair<std::string, Tex>> cache_; // (lines drawn: their size in the key)
     int ow_ = 0, oh_ = 0;
     bool quit_ = false; // (SDL_EVENT_QUIT seen: pushed again as the screen goes)
+    bool cancel_ = false; // (progressCancel's button pressed)
+    SDL_FRect cancelRect_{0, 0, 0, 0};
 
     void pump() {
         SDL_Event e;
@@ -789,25 +848,44 @@ struct Progress {
 #else
     SDL_Window* win = nullptr;
     SDL_Renderer* r = nullptr;
+    SDL_FRect cancelRect{0, 0, 0, 0};
+    bool quit = false; // (SDL_EVENT_QUIT seen while cancellable: pushed again as the window goes)
+    std::vector<SDL_Gamepad*> pads; // (cancellable: a gamepad's A, B, Start or Back presses the button too)
 #endif
     std::string label;
+    std::string cancel; // (a Cancel button's label: "" none)
+    bool cancelled = false;
     Uint64 last = 0;
-    Progress(const char* title, const std::string& what) : label(what) {
-        if (script().on) { // (a test's: no window)
+    Progress(const char* title, const std::string& what, const std::string& cancelLabel = {}) : label(what), cancel(cancelLabel) {
+        if (script().on || headless()) { // (a test's, a command's: no window)
             SDL_Log("setup: %s", what.c_str());
             return;
         }
 #ifdef CR_SETUP_SCREEN
-        screen = std::make_unique<Screen>(title, 760, 300);
+        screen = std::make_unique<Screen>(title, 760, cancel.empty() ? 300 : 360);
         show(0, true);
 #else
-        if (SDL_CreateWindowAndRenderer(title, 520, 120, 0, &win, &r)) show(0, true);
+        if (!cancel.empty() && SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
+            int n = 0;
+            if (SDL_JoystickID* ids = SDL_GetGamepads(&n)) {
+                for (int k = 0; k < n; ++k)
+                    if (SDL_Gamepad* p = SDL_OpenGamepad(ids[k])) pads.push_back(p);
+                SDL_free(ids);
+            }
+        }
+        if (SDL_CreateWindowAndRenderer(title, 520, cancel.empty() ? 120 : 170, 0, &win, &r)) show(0, true);
 #endif
     }
 #ifndef CR_SETUP_SCREEN
     ~Progress() {
+        for (SDL_Gamepad* p : pads) SDL_CloseGamepad(p);
         if (r) SDL_DestroyRenderer(r);
         if (win) SDL_DestroyWindow(win);
+        if (quit) {
+            SDL_Event q{};
+            q.type = SDL_EVENT_QUIT;
+            SDL_PushEvent(&q);
+        }
     }
 #endif
     void show(double f, bool now = false) {
@@ -816,19 +894,39 @@ struct Progress {
         const Uint64 t = SDL_GetTicks();
         if (!now && t - last < 50) return;
         last = t;
-        screen->progress(label, f, pendingNotes());
+        if (!cancel.empty()) cancelled = screen->progressCancel(label, f, cancel);
+        else screen->progress(label, f, pendingNotes());
 #else
         if (!r) return;
         const Uint64 t = SDL_GetTicks();
         if (!now && t - last < 50) return;
         last = t;
-        SDL_PumpEvents();
-        // (520 x 120, centred and scaled up to the window: a phone's is the whole screen)
-        int ow = 520, oh = 120;
+        if (cancel.empty()) SDL_PumpEvents();
+        else { // (the button: a tap or a click on it, Android's back, the program asked to end)
+            SDL_Event e;
+            while (SDL_PollEvent(&e)) {
+                if (e.type == SDL_EVENT_QUIT || e.type == SDL_EVENT_TERMINATING) quit = cancelled = true;
+                else if (e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_AC_BACK || e.key.key == SDLK_ESCAPE)) cancelled = true;
+                else if (e.type == SDL_EVENT_GAMEPAD_ADDED) {
+                    if (SDL_Gamepad* p = SDL_OpenGamepad(e.gdevice.which)) pads.push_back(p);
+                } else if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+                    const auto b = SDL_GamepadButton(e.gbutton.button);
+                    if (b == SDL_GAMEPAD_BUTTON_SOUTH || b == SDL_GAMEPAD_BUTTON_EAST || b == SDL_GAMEPAD_BUTTON_START || b == SDL_GAMEPAD_BUTTON_BACK) cancelled = true;
+                } else if (e.type == SDL_EVENT_MOUSE_BUTTON_UP) {
+                    float px = e.button.x, py = e.button.y;
+                    SDL_RenderCoordinatesFromWindow(r, e.button.x, e.button.y, &px, &py);
+                    const SDL_FRect& b = cancelRect;
+                    if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) cancelled = true;
+                }
+            }
+        }
+        // (520 x 120 - 170 with the button -, centred and scaled up to the window: a phone's is the whole screen)
+        const float lh = cancel.empty() ? 120.0f : 170.0f;
+        int ow = 520, oh = int(lh);
         SDL_GetCurrentRenderOutputSize(r, &ow, &oh);
-        const float k = std::max(1.0f, std::min(float(ow) / 560.0f, float(oh) / 160.0f));
+        const float k = std::max(1.0f, std::min(float(ow) / 560.0f, float(oh) / (lh + 40.0f)));
         SDL_SetRenderScale(r, k, k);
-        const float x = std::max(0.0f, (float(ow) / k - 520) / 2), y = std::max(0.0f, (float(oh) / k - 120) / 2);
+        const float x = std::max(0.0f, (float(ow) / k - 520) / 2), y = std::max(0.0f, (float(oh) / k - lh) / 2);
         SDL_SetRenderDrawColor(r, 18, 22, 30, 255);
         SDL_RenderClear(r);
         SDL_SetRenderDrawColor(r, 220, 230, 240, 255);
@@ -838,6 +936,14 @@ struct Progress {
         SDL_RenderFillRect(r, &track);
         SDL_SetRenderDrawColor(r, 90, 200, 200, 255);
         SDL_RenderFillRect(r, &bar);
+        if (!cancel.empty()) {
+            const float bw = std::max(120.0f, 8.0f * float(cancel.size()) + 32.0f);
+            cancelRect = {x + 500 - bw, y + 100, bw, 40};
+            SDL_SetRenderDrawColor(r, cancelled ? 52 : 90, cancelled ? 60 : 200, cancelled ? 72 : 200, 255);
+            SDL_RenderFillRect(r, &cancelRect);
+            SDL_SetRenderDrawColor(r, cancelled ? 230 : 16, cancelled ? 230 : 16, cancelled ? 230 : 16, 255);
+            SDL_RenderDebugText(r, cancelRect.x + (bw - 8.0f * float(cancel.size())) / 2, cancelRect.y + 16, cancel.c_str());
+        }
         SDL_RenderPresent(r);
 #endif
     }
@@ -849,9 +955,9 @@ void note(const SetupGame& g, const std::string& text, bool quiet) {
     SDL_Log("setup: %s", text.c_str());
     if (script().on) tell(g, text);
 #ifdef CR_SETUP_SCREEN
-    else if (!quiet) pendingNotes().push_back(text);
+    else if (!quiet && !headless()) pendingNotes().push_back(text);
 #else
-    else if (!quiet) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, g.title, text.c_str(), nullptr);
+    else if (!quiet && !headless()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, g.title, text.c_str(), nullptr);
 #endif
 }
 
@@ -1030,6 +1136,7 @@ std::string findVitaGame(const std::string& picked, const SetupGame& g) {
 }
 
 bool setupScripted() { return script().on; }
+void setSetupHeadless(bool on) { headless() = on; }
 
 int setupAsk(const SetupGame& g, const std::string& text, const std::vector<std::pair<int, const char*>>& buttons) {
     return ask(g, text, buttons, SDL_MESSAGEBOX_INFORMATION);
@@ -1063,6 +1170,23 @@ std::function<void(const std::string&, double)> progressWindow(const SetupGame& 
             (*bar)->show(f, true);
         } else
             (*bar)->show(f);
+    };
+}
+
+std::function<bool(const std::string&, double)> cancellableProgressWindow(const SetupGame& g) {
+    auto bar = std::make_shared<std::unique_ptr<Progress>>();
+    auto logged = std::make_shared<Uint64>(0);
+    return [g, bar, logged](const std::string& label, double f) {
+        if (!*bar) {
+            if (!script().on) SDL_InitSubSystem(SDL_INIT_VIDEO); // (before the game's window: SDL may not be up yet)
+            *bar = std::make_unique<Progress>(g.title, label, tr("Cancel"));
+        }
+        Progress& p = **bar;
+        const Uint64 t = SDL_GetTicks();
+        if (t - *logged >= 10000) *logged = t, SDL_Log("setup: %s", label.c_str()); // (its text changes all the time: logged now and then)
+        p.label = label;
+        p.show(f);
+        return !p.cancelled;
     };
 }
 

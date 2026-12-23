@@ -31,7 +31,8 @@ adds rows to the game's **Sound** and **Other** tabs. **Reset** (or R) puts the 
 - Phones: the menus kept clear of a camera notch or punch hole (**Options > Graphics > Camera Cutout**), the landscape
   direction held (**Options > Graphics > Lock Orientation**), the whole screen of a foldable.
 - HD texture replacements, made from your own copy with `--export-textures` and an upscaler (**Options > Graphics > HD
-  Textures**).
+  Textures**); a Vita3K texture pack - its `.zip`, `.7z` or `.rar` as downloaded - dropped into `textures/vita3k/`, or
+  picked in **Options > Graphics** on a phone, is converted into HD textures.
 - HD model replacements as glTF 2.0, editable in Blender (**Options > Graphics > HD Models**).
 - Gene Index cards 80, 81 and 86 with their original artwork (**Options > Graphics > Original Card Art**).
 - A Vulkan pipeline cache for smoother later starts.
