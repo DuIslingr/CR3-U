@@ -38,7 +38,7 @@
 // effects (skill_para StatusEffect) scale the stats and the damage, stop a unit acting, forbid
 // commands and change HP each turn; a downed unit's command waits. The break gauge, the status
 // effects' kinds and the misses: docs/FORMATS.md "Battles (CR3)". Not in yet: the rarer
-// multipliers (Damage Multi, Target Skill); Team Play is coopNow_. Cover (skill kind 118) in turn(). The command change
+// multipliers' Team Play (skill kind 115: on no unit); Cooperation is coopNow_. Cover (skill kind 118) in turn(). The command change
 // (status kind 120): Cr3BattleRules::commandChange. The status effects' triggers and end timings (BtlStatusEffect::Trigger /
 // End): Cr3BattleRules::triggerEffects / endEffects; a skill's fixed damage (kind 91) and blocks (3 / 6
 // / an element's, 89 piercing) in turn(); the assists - calculateAssist - after a turn's commands.
@@ -186,7 +186,11 @@ struct Cr3Fighter {
     // changes summed - an MP steal's gain, an MP hit's loss, an MP heal -; skill conditions 26 / 27 read them)
     std::array<int, 7> elementDamage{};
     int mpChange = 0;
-    bool dead() const { return hp <= 0; }
+    // (BtlStatus::TriggerSkillToCalculation 0x9b3488: the KO - status effect 1 - comes at trigger 7 to a unit at 0 HP
+    // unless an enabled skill of kind 117 holds it back - the Mimics' 432, 525 / 526's 447, battle_0066 / 0068's 477 -:
+    // standing at 0 HP, not dead, until a hit finds the skill off)
+    bool koHeld = false;
+    bool dead() const { return hp <= 0 && !koHeld; }
 };
 
 struct Cr3Hit {
@@ -433,6 +437,8 @@ public:
     // effects of the gauge's advantage as it stands)
     int skillConstant(const Cr3Fighter& f, int kind) const;
     std::vector<int> skillConstants(const Cr3Fighter& f, int kind) const; // (BtlSkillVisitor: each of the kind's constants)
+    std::vector<int> skillConstants(const Cr3Fighter& f, int kind, bool adv) const; // (at a given gauge advantage's column)
+    bool absorbs(const Cr3Fighter& s, const Cr3Fighter& t, int element, bool weak) const; // (FUN_007e3214)
     int skillKindMax(int skill, int kind) const;
     // a skill's two (kind, constant) effects - with its side's gauge advantage the second set
     // (+0x44 ..; MbSkillInfo, BtlSkillVisitor's advantage)
