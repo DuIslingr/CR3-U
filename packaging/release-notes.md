@@ -1,49 +1,46 @@
-# CR3-U v0.8.0
+# CR3-U v0.8.1
 
-A full review of the port's code, with hundreds of fixes, safer setup and save import, an Android
-launcher icon, and a converter for Vita3K texture packs. Since
-[v0.7.5](https://github.com/DuIslingr/CR3-U/releases/tag/v0.7.5); everything in its notes still applies.
+Vita3K texture packs now convert inside the game: no Python and no command line, on desktops and
+phones alike, and battles follow more of the game's damage rules. Since [v0.8.0](https://github.com/DuIslingr/CR3-U/releases/tag/v0.8.0); everything in its
+notes still applies.
 
 ## New
 
-- **Vita3K texture packs:** `tools/vita3k_pack.py` turns a Vita3K texture pack for the Vita release
-  (PCSG00500) into the port's HD textures, matching each picture by its content. docs/HD_ASSETS.md
-  ("Vita3K texture packs") has the three steps. It needs Python with NumPy and Pillow
+- **Vita3K texture packs, in the game:** put a pack for the Vita release (PCSG00500) into
+  `textures/vita3k/` in the game folder, as the `.zip`, `.7z` or `.rar` you downloaded or its `.dds`
+  files, and start the game. The first start converts it before the title, with a progress bar and a
+  Cancel button (a few minutes for a pack of 4,000 files), then turns HD Textures on. A start after
+  that doesn't convert it again unless the pack changes
   ([#14](https://github.com/DuIslingr/CR3-U/issues/14)).
-- **Android launcher icon:** the app shows the port's own icon (two rings) instead of Android's
-  default robot, adaptive and themed on Android 8 and later.
-- **Vita saves on Android:** the save import takes the exported saves as a `.zip`, `.7z` or `.rar`.
-  An import that's cut short (the app closed or killed partway) is finished at the next start; if it
-  can only be partly finished, the game says so and names the folder holding your previous saves.
-- **Sharing a folder with the other Chaos Rings ports:** CR1-U, CRO-U, CR2-U and CR3-U can share one
-  game folder (an AppImage's, `/Applications`) and the Prequel Trilogy's `vita/PCSG00457/`. Each port
-  now stages, sets aside and cleans up only its own files, and setups in the shared Vita folder take
-  turns, so one port's setup never removes another's copy.
+- **Picking a pack on a phone:** Android 11 and later have no folder you can put the pack in, so
+  **Options > Graphics > Vita3K Texture Pack** opens the system's file picker instead. The pack is
+  copied into the game and converted while you play; the row shows how far it is, and pressing it
+  again cancels. It needs room for the pack's copy and the pictures (about 6 GB for a 2.3 GB pack).
+  The same row works on desktops and iPhones.
+- **`cr3view --convert-vita3k [<pack>]`** does the same without a window, for launchers.
+- **English pictures on Android and iOS:** a pack's pictures are matched to the English pictures those
+  releases show in an English game too.
 
 ## Fixed
 
-The complete list, including bugs the original game has too: [docs/FIXES_0.8.0.md](https://github.com/DuIslingr/CR3-U/blob/v0.8.0/docs/FIXES_0.8.0.md)
+- **Conversions you can cut short safely:** a conversion cancelled, closed or killed partway (a phone
+  freeing memory, the power going) is finished at the next start. Pictures of your own in
+  `textures/hd/` are never overwritten or removed, even ones under a name a match would take or ones
+  you changed in between.
+- **A pack the game can't read right now** (low memory, a file it may not open) is tried again at the
+  next start rather than counted as converted.
+- **Battle damage follows more of the game's rules**
+  ([#20](https://github.com/DuIslingr/CR3-U/pull/20)):
+  - Element boosts from status effects now count.
+  - Skills that pierce or ignore resistances now work.
+  - The physical-damage cut that about a hundred monsters have now applies.
+  - So does the one skill that cuts damage from a single element.
+  - Absorbing an element now works: an absorbed hit heals and shows in the heal colour.
+- **Staying up at 0 HP:** a skill that keeps a fighter from falling at 0 HP works now. The Mimics have
+  it, and two story battles give it.
 
-- **Original game bugs fixed:**
-  - World Select: from point 13 on, a dungeon's ticket showed another dungeon's collection count.
-  - The bomb fuse no longer keeps hissing after a script removes the bombs.
-  - Cheer points are spent only when an assist reaches someone.
-- **Hundreds of fixes from a full code review** of the engine, the battle rules, saves, setup and the
-  tools. Among them:
-  - Damaged or crafted game files, saves and archives are refused instead of read past their end.
-  - Saves are written whole or not at all, and a failed save is tried again.
-  - Camp: a member's worn item can't be taken in an exchange the game wouldn't allow.
-  - Battle: unused items are refunded; waves and scripted turns settle in the right order.
-  - Menus: arrows only move the cursor, and Back steps back.
-  - Music: a track played once ends when it's heard, and keeps time while muted.
-  - A failed area load keeps the area you're in, and its fade is undone.
-- **Setup and `--prepare`:** the copy set up before is kept until the new one reads, and is put back
-  whole if a setup fails or is cut short. This includes the other games' parts in the shared Vita
-  folder, and nothing is carried out of a linked folder.
-- **Settings:** a `--set`, `--language` or `--fullscreen`-style flag lasts for that run only. Changing
-  the same setting in Options, or Reset, keeps your choice.
-- **Scripts can't touch files:** the script VM's file functions are disabled.
-- **Upscalers:** a DLSS or FSR 4 size that fails to start no longer shimmers.
+`tools/vita3k_pack.py` stays for developers trying other matching limits; the game makes the same
+decisions with its defaults. docs/HD_ASSETS.md ("Vita3K texture packs") has the details.
 
 ## Downloads
 
@@ -82,6 +79,8 @@ The README's "What you need" section lists which releases of the game work and w
 - **Android, updating:** installs over v0.4.0 and later.
 - **No game data is included.** You need your own copy; the port reads it at run time. The Vita
   decryption uses console keys the Vita scene published years ago (`THIRD_PARTY.md`).
+- **The in-game pack picker** has been tried on Linux; on an Android phone and an iPhone it hasn't
+  been run yet. Reports are welcome.
 - **Tested on:** Linux (played), Windows (under Wine), Android (the emulator and a Pixel 9), iOS on an iPhone Duo
   (the companion ports' builds). The macOS build is made by CI but hasn't been run on real hardware.
   Reports are welcome.
