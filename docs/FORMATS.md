@@ -1560,13 +1560,19 @@ Damage (calculateBasicDamage, after BtlBasicDamageParam's bonus, status multipli
 resistance and the attacker's lowered one - calculatePhysicalDamage / calculateMagicDamage), a
 hit's: clamp(attack / defence, 0.2, 5) x (power + bonus) x 0.5, then "Status" (x 1.5 with the
 gauge's advantage), "Element" (battle.mbe Element: the attack element's row, the target element's
-column; + the same-element and status-effect corrections), "Resistance" ((r + 100) / 100, r = the
+column; + the same-element correction, skill kind 103, and the attacker's status effects of kind 131 + the
+element, each constant x its stack / 100), "Resistance" ((r + 100) / 100, r = the
 attacker's lowered element resistance - (the target's physical or magic resistance + its element
 resistance) + the attacker's lowered physical or magic one, at least -100: each its skills' and
-its equipment's), "Level" (the attacker's gene level / 20 + 1 - VGetGeneLevel: a monster's its
+its equipment's; an attacker's skill kind 88 counts the target's resistance skills only where they
+lower it, an absorbed element has no element resistance, a target's skill kind 87 leaves the
+attacker's lowering out), "Level" (the attacker's gene level / 20 + 1 - VGetGeneLevel: a monster's its
 level, a character's its gene's), "Command" (+0x18), "Status Effect" (the target's kind 34),
-Team Play (MbBattleInfo's cooperation scales 0 / 1 / 3 / 5 by how many act together), "Damage
-Multi", "Target Skill", the potions' buffs, "Critical Damage Percent"; (int), x 10 where the
+"Cooperation" (MbBattleInfo's cooperation scales 0 / 1 / 3 / 5 by how many act together), "Damage
+Multi" (physical hits: the target's skill kind 112 constants / 100 multiplied - skill 403's 33),
+"Team Play" (the attacker's skill kind 115: x 1.3 with two living units of its model, 1.5 with three -
+its skill 407 on no unit), "Target Skill" (element 4: the target's skill kind 113 - skill 415's 33, at
+the attacker's gauge advantage), the potions' buffs (the Cheet items'), "Critical Damage Percent"; (int), x 10 where the
 coupling's +0x44 bit 3 says; then the spread (calculateHpFluctuation: x ((random - 0.5) x spread
 x 2 + 100) / 100 - the low end exactly for an automatic command) and the chain bonus (magic: x (1
 + the target's combo value x 0.001); physical: also x the attacker's +0x78 virtual). Attack and
@@ -1632,8 +1638,11 @@ CR3-U has the base, element, resistances (skills, equipment), level, command mul
 criticals, downs and combos, misses, status effects (their numbers, turns, menu, no action, HP a
 turn, triggers and end timings, stacks and icons), the delay of the downed, the break gauge, heals,
 conditional skills (all their conditions: 9 .. 14 the hit's element, 16 the effects taken away, 26 the bolt
-damage taken, 27 the MP changes summed - round 32), evasion, items' effects and Team Play; not yet "Damage
-Multi", "Target Skill" or kind 117 (the Mimics': no KO at 0 HP).
+damage taken, 27 the MP changes summed - round 32), evasion, items' effects, cooperations, "Damage Multi",
+"Target Skill", the element absorbs (FUN_007e3214: the target's skill kind 6 + 4e, or 125 on any element but a
+weakness, unless the attacker's kind 90 - the HP change turned into a heal) and kind 117 (the KO, status effect 1,
+held back at 0 HP: the Mimics' 432 - BtlStatus::TriggerSkillToCalculation 0x9b3488); not yet "Team Play" (no
+unit has it) or the Cheet items' potion buffs.
 Against the reference (part 1): the hero's
 first hit 352 at Even (CR3-U: 400 / 170 x 90 x 0.5 x 3.5 = 371, spread 352 - 389), a later one
 576 at Player (x 1.5: 528 - 584); Gunner's four 34 and Axer's 40 (32 - 36 and 38 - 42: the

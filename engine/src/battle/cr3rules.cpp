@@ -278,9 +278,11 @@ int Cr3BattleRules::skillConstant(const Cr3Fighter& f, int kind) const {
     return sum;
 }
 
-std::vector<int> Cr3BattleRules::skillConstants(const Cr3Fighter& f, int kind) const {
+std::vector<int> Cr3BattleRules::skillConstants(const Cr3Fighter& f, int kind) const { return skillConstants(f, kind, advantage(f.player)); }
+
+std::vector<int> Cr3BattleRules::skillConstants(const Cr3Fighter& f, int kind, bool adv) const {
     std::vector<int> out;
-    const int base = advantage(f.player) ? 17 : 12;
+    const int base = adv ? 17 : 12;
     MbeFile::Row r;
     if (tables_)
         for (int id : f.skills)
@@ -754,7 +756,9 @@ void Cr3BattleRules::rollCritAndDown(const Cr3Fighter& s, const Cr3Fighter& t, c
             crit = int(random() * 256.0f) < chance;
         }
     }
-    const int e = std::clamp(c.element, 0, 6);
+    // (calculateBasicDamage 0x7e3950: the Element row of the attack element - GetAttackElement, an elementless
+    // command's the unit's own under skill kind 75 -, at the target's element)
+    const int e = std::clamp(attackElement(s, c), 0, 6);
     rate = 1;
     if (tables_) {
         MbeFile::Row er;
@@ -770,9 +774,18 @@ int Cr3BattleRules::attackElement(const Cr3Fighter& s, const Cr3Command& c) cons
     return c.elementC4 == 1 && skillEnabled(s, 75) ? s.element : 0;
 }
 
+// (FUN_007e3214: the target takes the attack element's damage as a heal - unless the attacker's skill kind 90 stops it -: its
+// enabled skill kind 125 on any element but a weakness's, else its element's absorb kind - BtlElement +0x10, 6 + 4e -,
+// BtlSkillUtility::HasDamageAbsorption 0x9afbb8; each side's skills at its own gauge advantage)
+bool Cr3BattleRules::absorbs(const Cr3Fighter& s, const Cr3Fighter& t, int element, bool weak) const {
+    if (skillEnabled(s, 90)) return false;
+    if (element != 0 && !weak && skillEnabled(t, 125)) return true;
+    return element >= 1 && element <= 6 && skillEnabled(t, 6 + 4 * element);
+}
+
 int Cr3BattleRules::hitDamage(const Cr3Fighter& s, const Cr3Fighter& t, const Cr3Command& c, bool crit, bool down, float rate) {
     const bool adv = advantage(s.player);
-    const int e = std::clamp(c.element, 0, 6);
+    const int e = std::clamp(attackElement(s, c), 0, 6); // (this +0x80: GetAttackElement)
     float ratio = float(attackOf(s)) / float(defenceOf(t));
     ratio = std::clamp(ratio, 0.2f, 5.0f);
     // (below 0: the unit's own - VGetWeaponConstant: a character's weapon's, a monster's attack
@@ -795,26 +808,53 @@ int Cr3BattleRules::hitDamage(const Cr3Fighter& s, const Cr3Fighter& t, const Cr
     float d = ratio * float(power) * 0.5f;
     // ("Status": x 1.5 with the gauge's advantage, + 0.1 a down, + 0.5 a critical)
     d *= (adv ? 1.5f : 1.0f) + (down ? 0.1f : 0.0f) + (crit ? 0.5f : 0.0f);
-    // ("Element": battle.mbe Element rate + GetSameElementCorrection skill kind 103 @ 0x009b0648)
+    // ("Element": battle.mbe Element rate + GetSameElementCorrection skill kind 103 @ 0x009b0648 - the unit's element
+    // the attack element's or not - + GetElementDamageCorrection 0x9b2138: the attacker's status effects of the element's
+    // kind - BtlElement +0x18, 131 + e - each constant x its stack / 100, summed (FUN_009b164c))
     const int same103 = skillConstant(s, 103);
-    const float sameCorr = same103 != 0 ? (s.element == c.element ? float(same103) * 0.01f : -float(same103) * 0.01f) : 0.0f;
-    d *= std::max(rate + sameCorr, 0.0f);
+    const float sameCorr = same103 != 0 ? (s.element == e ? float(same103) * 0.01f : -float(same103) * 0.01f) : 0.0f;
+    const float statusCorr = e > 0 ? effectStackMultiplier(s, 131 + e) : 0.0f;
+    const float elementRate = rate + sameCorr + statusCorr;
+    d *= std::max(elementRate, 0.0f);
     // ("Resistance": the attacker's lowered element resistance - (the target's physical or magic
     // resistance + its element resistance) + the attacker's lowered physical or magic one; the
     // element's skill kinds BtlElement's: 3 + 4e a resistance, 4 + 4e a lowered one)
     // (calculateMpDamage 0x7e2010 - damage 20 - is calculateMagicDamage's own, its result the MP's: magic too)
     const bool magic = c.damage == 2 || c.damage == 11 || c.damage == 20 || c.damage == 22 || c.damage == 23;
+    // (the attacker's enabled skill kind 88 - skill 106 - counts the target's resistance skills only where they lower it:
+    // BtlSkillUtility::GetPhysicalResistance 0x9af544 / GetElementResistance 0x9af834's min(constant, 0), the armour's still
+    // in; an absorbed element - FUN_007e3214 - no element resistance at all; the target's enabled kind 87 - skill 105, at
+    // the attacker's gauge advantage - takes the attacker's lowering out: -(resistance + element resistance); the absorb
+    // test's weakness here the summed element value's over 1)
+    const bool onlyLowered = skillEnabled(s, 88);
+    const auto resistSkills = [&](int kind) {
+        int sum = 0;
+        for (int k : skillConstants(t, kind)) sum += onlyLowered ? std::min(k, 0) : k;
+        return sum;
+    };
     const int lowerElem = (e > 0 ? skillConstant(s, 4 + 4 * e) : 0) + s.lowerElement[size_t(e)];
     const int lower = magic ? skillConstant(s, 5) + s.lowerMagic : skillConstant(s, 2) + s.lowerPhysical;
-    const int resist = magic ? skillConstant(t, 4) + t.magic : skillConstant(t, 1) + t.physical;
-    const int elemResist = (e > 0 ? skillConstant(t, 3 + 4 * e) : 0) + t.elementResist[size_t(e)];
-    int r = lowerElem - (resist + elemResist) + lower;
+    const int resist = magic ? resistSkills(4) + t.magic : resistSkills(1) + t.physical;
+    const int elemResist = absorbs(s, t, e, elementRate > 1.0f) ? 0 : (e > 0 ? resistSkills(3 + 4 * e) : 0) + t.elementResist[size_t(e)];
+    int r = !skillConstants(t, 87, adv).empty() ? -(resist + elemResist) : lowerElem - (resist + elemResist) + lower;
     if (r < -99) r = -100;
     d *= float(r + 100) / 100.0f;
     d *= float(s.geneLevel) / 20.0f + 1.0f; // ("Level": VGetGeneLevel)
     d *= c.multiplier > 0 ? c.multiplier : 1.0f;
     d *= effectMultiplier(t, 34); // ("Status Effect": the target's kind 34 - Guard's status effect 2, x 0.5)
-    d *= coopNow_;                // (x MbBattleInfo::GetCooperationScale: a cooperation's units)
+    d *= coopNow_;                // ("Cooperation": x MbBattleInfo::GetCooperationScale - a cooperation's units)
+    // ("Damage Multi": BtlBasicDamageParam +0x10 - calculatePhysicalDamage 0x7e3304's GetPhysicalDamageTakenMultiplier
+    // 0x9b097c, the target's enabled skill kind 112 constants / 100 multiplied at its own gauge advantage - skill 403's
+    // 33 on the monsters that shrug blows off -; the magic formulas pass 1)
+    if (!magic)
+        for (int k : skillConstants(t, 112)) d *= float(k) / 100.0f;
+    // ("Team Play": the attacker's skill kind 115 - x 1.3 for two living units of its model, 1.5 for three - is left out:
+    // its one skill, 407, is on no unit, gene or battle script)
+    // ("Target Skill": GetElementDamageTakenMultiplier 0x9b0a44 - the target's skills of the attack element's kind,
+    // BtlElement +0x14: 113 for element 4 alone -, their constants / 100 multiplied at the attacker's gauge advantage:
+    // skill 415's 33 once a robot is hit by 1518)
+    if (e == 4)
+        for (int k : skillConstants(t, 113, adv)) d *= float(k) / 100.0f;
     // (calculateBasicDamage 0x7e3950's last step, a critical's - +0xa1: x BtlSkillUtility::GetCriticalDamageCorrection 0x9af3b4,
     // the attacker's enabled skills' kind 69 (0x45) constants / 100 multiplied - Critical x2 1's 200)
     if (crit)
@@ -1666,6 +1706,7 @@ std::vector<Cr3Action> Cr3BattleRules::resolveOrder(std::vector<std::array<int, 
             hit.target = ti, hit.reflectedFrom = reflectedFrom, hit.coveredFrom = coveredFrom;
             bool landed = false;
             const int hpBefore = t.hp;
+            const bool wasDead = t.dead();
             int dealt = 0;          // (the hits' HP damage, summed: BtlDamageTarget's GetTotalDamage)
             bool damaging = false;  // (the hits worked out on the HP as they come, then put back for trigger 5)
             bool downedHere = false;
@@ -1774,6 +1815,11 @@ std::vector<Cr3Action> Cr3BattleRules::resolveOrder(std::vector<std::array<int, 
                     // (calculateHpFluctuation 0x7e35e0: the target's enabled skill kind 91 - the Eggons' 479, trigger
                     // 4 - makes the HP change its constant, GetFixedDamage's highest: -1 one damage a hit)
                     if (int fixed = 0; rawDmg > 0 && skillEnabled(t, 91, &fixed)) rawDmg = std::max(-fixed, 0);
+                    // (its last step: unless an HP steal - +0xbd bit 5 -, the attack element's damage absorbed - FUN_007e3214,
+                    // the weakness there the Element rate's alone over 1 - turns the HP change round, a heal: +0xab; its
+                    // popup a heal's unless the element's rate colours it - getDamageColor 0x9a0c44 -, and nothing to block)
+                    const bool absorbed = rawDmg > 0 && !(c.flags & 0x2000) && absorbs(u, t, attackElement(u, c), rate > 1.0f);
+                    if (absorbed) rawDmg = -rawDmg;
                     // (calculateFluctuation 0x7e122c: blocked - no HP lost - by the target's enabled status kind 62,
                     // or kind 3 against a physical command, or CanBlockBySkill 0x7e2924: unless the attacker's skill
                     // kind 89 pierces, the target's skill of the element's block kind - BtlElement +0x0c, 4e + 5 -,
@@ -1800,12 +1846,12 @@ std::vector<Cr3Action> Cr3BattleRules::resolveOrder(std::vector<std::array<int, 
                     hit.hits.push_back(d);
                     hit.mpHits.push_back(0);
                     hit.flags.push_back(uint8_t((markCrit ? 1 : 0) | (downHit ? 2 : 0) | (blocked ? 8 : 0)));
-                    hit.colors.push_back(elemColor);
+                    hit.colors.push_back(uint8_t(d < 0 && elemColor == 0 ? 3 : elemColor));
                     ++t.chain; // (BtlStatusList::AddChainNum: after CalculateChainBonus on landed hit)
                     const int least = leastHp();
-                    t.hp = std::max(t.hp - d, t.hp > 0 ? std::min(least, t.hp) : 0);
+                    t.hp = d < 0 ? std::min(std::max(t.hp, 0) - d, t.maxHp) : std::max(t.hp - d, t.hp > 0 ? std::min(least, t.hp) : 0);
                     dealt += d;
-                    if (s.player && !t.player) partyDamage = std::min(partyDamage + d, 9999999L);
+                    if (s.player && !t.player && d > 0) partyDamage = std::min(partyDamage + d, 9999999L);
                     downedHere |= downHit;
                     if (downHit) t.comboChance = true, ++t.combo; // (BtlBasicStatus::TakeDamage, addComboNum)
                     anyCrit |= critUnit && !blocked, anyDown |= downHit;
@@ -1825,9 +1871,11 @@ std::vector<Cr3Action> Cr3BattleRules::resolveOrder(std::vector<std::array<int, 
             (void)triggerSkills(ti, 5, c.elementC4, downedHere, cmd, total, src);
             queueEffectCommands(ti, triggerEffects(ti, 5, c.elementC4, downedHere), src);
             if (damaging) {
-                t.hp = std::max(hpBefore - dealt, hpBefore > 0 ? std::min(leastHp(), hpBefore) : 0);
-                if (s.player && !t.player) killed += hpBefore > 0 && t.hp <= 0;
+                t.hp = std::min(std::max(hpBefore - dealt, hpBefore > 0 ? std::min(leastHp(), hpBefore) : 0), std::max(t.maxHp, hpBefore));
             }
+            // (TriggerSkillToCalculation's KO, here once the target's HP change is in: held back by its enabled kind 117)
+            if (!hit.hits.empty()) t.koHeld = t.hp <= 0 && skillEnabled(t, 117);
+            if (damaging && s.player && !t.player) killed += !wasDead && t.dead();
             // the status effects it takes away (BtlDamage's RemovesStatusEffect), where it landed
             if (landed)
                 for (int e : c.removes) removeEffect(ti, e);

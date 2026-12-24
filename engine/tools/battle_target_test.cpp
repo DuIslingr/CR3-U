@@ -257,6 +257,19 @@ int main() {
             {{0,405}, {4,uint32_t(-1)}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {7,7}, {8,26}, {9,30}, {10,6}, {11,256}, {12,60}, {13,88}, {14,114},
              {16,256}, {17,60}, {18,88}, {19,114}},
             {{0,432}, {4,uint32_t(-1)}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {7,4}, {8,27}, {9,1}, {10,10}, {11,256}, {12,117}, {13,1}, {16,256}, {17,117}, {18,1}},
+            // (calculateBasicDamage's missing steps, no trigger: 610 Damage Multi - kind 112 33, as 403 -; 611 Target Skill -
+            // kind 113 33, as 415 -; 612 no KO at 0 HP - kind 117, as 477 -; 613 fire absorbed - kind 10, 6 + 4e -; 614 kind 125
+            // - any element but a weakness absorbed -; 615 kind 90 - no absorbing -; 616 kind 87 - the attacker's lowering
+            // out -; 617 kind 88 - only lowering resistances count -; 618 fire resistance 50 - kind 7 -)
+            {{0,610}, {8,0}, {11,256}, {12,112}, {13,33}, {16,256}, {17,112}, {18,33}},
+            {{0,611}, {8,0}, {11,256}, {12,113}, {13,33}, {16,256}, {17,113}, {18,33}},
+            {{0,612}, {8,0}, {11,256}, {12,117}, {13,1}, {16,256}, {17,117}, {18,1}},
+            {{0,613}, {8,0}, {11,256}, {12,10}, {13,0}, {16,256}, {17,10}, {18,0}},
+            {{0,614}, {8,0}, {11,256}, {12,125}, {13,0}, {16,256}, {17,125}, {18,0}},
+            {{0,615}, {8,0}, {11,256}, {12,90}, {13,0}, {16,256}, {17,90}, {18,0}},
+            {{0,616}, {8,0}, {11,256}, {12,87}, {13,0}, {16,256}, {17,87}, {18,0}},
+            {{0,617}, {8,0}, {11,256}, {12,88}, {13,0}, {16,256}, {17,88}, {18,0}},
+            {{0,618}, {8,0}, {11,256}, {12,7}, {13,50}, {16,256}, {17,7}, {18,50}},
             // (CodeRabbit part 6: trigger 10 skills whose kind 100 follows with 1102 - 605 never rolling its chance, 606 once a
             // battle, sure)
             {{0,605}, {4,uint32_t(-1)}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {7,10}, {8,0}, {10,9}, {11,0}, {12,100}, {13,1102}, {16,0}, {17,100}, {18,1102}},
@@ -292,6 +305,8 @@ int main() {
             // (5 uses, no end)
             {{0,34}, {1,34}, {2,uint32_t(-1)}, {4,uint32_t(-1)}, {5,4}, {6,4}, {8,12}, {9,17}, {10,1}, {11,11}, {12,256}, {13,256}, {14,101}, {15,1759}},
             {{0,88}, {1,uint32_t(-1)}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {12,256}, {13,256}},
+            // (620: the fire damage correction - kind 132, 131 + e - of 50, two stacks at most, as 119 .. 130's)
+            {{0,620}, {1,uint32_t(-1)}, {5,3}, {6,3}, {7,2}, {12,256}, {13,256}, {14,132}, {15,50}},
             {{0,56}, {1,12}, {2,uint32_t(-1)}, {4,uint32_t(-1)}, {5,3}, {6,3}, {8,3}, {11,3}, {12,256}, {13,256}, {14,120}, {15,1512}},
             {{0,500}, {1,uint32_t(-1)}, {4,5}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {8,7}, {12,256}, {13,256}},
             {{0,501}, {1,uint32_t(-1)}, {4,5}, {5,uint32_t(-1)}, {6,uint32_t(-1)}, {8,8}, {12,256}, {13,256}},
@@ -1548,6 +1563,77 @@ int main() {
                 check(r.fighters[0].mpChange > 0 && r.fighters[2].mpChange < 0, "an MP steal: the thief's MP changes summed above 0, the target's below");
                 (void)r.triggerSkills(0, 4);
                 check(r.skillOn(r.fighters[0], 432), "condition 27: MP gained - enabled at trigger 4");
+            }
+            // calculateBasicDamage 0x7e3950's "Damage Multi" (the target's kind 112 on physical hits) and "Target Skill" (the
+            // target's kind 113 on element 4)
+            {
+                cr3::Cr3BattleRules r; fresh(r, 69);
+                r.fighters[0].attack = 500, r.fighters[0].geneLevel = 380; // (ratio 5, level x 20: power 10's 500)
+                cr3::Cr3Command phys, magic, bolt, fire;
+                check(r.command(1100, phys) && r.command(1101, magic) && r.command(1114, bolt) && r.command(1113, fire), "lookup 1100 / 1101 / 1114 / 1113");
+                const int p0 = r.damage(r.fighters[0], r.fighters[2], phys), m0 = r.damage(r.fighters[0], r.fighters[2], magic);
+                const int b0 = r.damage(r.fighters[0], r.fighters[2], bolt), f0 = r.damage(r.fighters[0], r.fighters[2], fire);
+                r.fighters[2].skills = {610};
+                const int p1 = r.damage(r.fighters[0], r.fighters[2], phys), m1 = r.damage(r.fighters[0], r.fighters[2], magic);
+                check(p0 > 30 && std::abs(p1 - p0 * 33 / 100) <= 1, "Damage Multi: kind 112 33 - a physical hit's damage x 0.33");
+                check(m1 == m0, "Damage Multi: a magic hit's damage untouched (the magic formulas pass 1)");
+                r.fighters[2].skills = {611};
+                const int b1 = r.damage(r.fighters[0], r.fighters[2], bolt), f1 = r.damage(r.fighters[0], r.fighters[2], fire);
+                check(b0 > 30 && std::abs(b1 - b0 * 33 / 100) <= 1 && f1 == f0, "Target Skill: kind 113 - a bolt hit x 0.33, a fire one untouched");
+            }
+            // the Element step's status effects (GetElementDamageCorrection 0x9b2138: the attacker's kind 131 + e, constant x stack
+            // / 100 added to the rate), the resistance skills 87 / 88 and the element absorbs (FUN_007e3214)
+            {
+                cr3::Cr3BattleRules r; fresh(r, 70);
+                r.fighters[0].attack = 500, r.fighters[0].geneLevel = 380; // (ratio 5, level x 20: power 10's 500)
+                cr3::Cr3Command phys, fire;
+                check(r.command(1100, phys) && r.command(1113, fire), "lookup 1100 / 1113");
+                const int f0 = r.damage(r.fighters[0], r.fighters[2], fire), p0 = r.damage(r.fighters[0], r.fighters[2], phys);
+                r.giveEffect(0, 620);
+                const int f1 = r.damage(r.fighters[0], r.fighters[2], fire);
+                check(std::abs(f1 - f0 * 3 / 2) <= 1 && r.damage(r.fighters[0], r.fighters[2], phys) == p0,
+                      "a fire correction of 50: the fire hit's element value 1 + 0.5; an element-less hit untouched");
+                r.giveEffect(0, 620);
+                check(std::abs(r.damage(r.fighters[0], r.fighters[2], fire) - f0 * 2) <= 1, "its second stack: 1 + 0.5 x 2");
+                r.fighters[0].effects.clear(), r.fighters[0].effectStacks.clear();
+                r.fighters[2].skills = {618};
+                const int resisted = r.damage(r.fighters[0], r.fighters[2], fire);
+                check(std::abs(resisted - f0 / 2) <= 1, "fire resistance 50 (kind 7): the fire hit halved");
+                r.fighters[0].skills = {617};
+                check(r.damage(r.fighters[0], r.fighters[2], fire) == f0, "kind 88: the target's resistance skills count only where they lower it");
+                r.fighters[0].skills.clear(), r.fighters[2].skills.clear();
+                r.fighters[0].lowerElement[1] = 50;
+                const int lowered = r.damage(r.fighters[0], r.fighters[2], fire);
+                check(std::abs(lowered - f0 * 3 / 2) <= 1, "the attacker's lowered fire resistance (50): the fire hit x 1.5");
+                r.fighters[2].skills = {616};
+                check(r.damage(r.fighters[0], r.fighters[2], fire) == f0, "kind 87: the attacker's lowering taken out");
+                r.fighters[0].lowerElement[1] = 0;
+                // fire absorbed (613: kind 10): the HP change a heal, a heal's popup; the attacker's kind 90 stops it
+                r.fighters[2].skills = {613}, r.fighters[2].hp = 3000;
+                const auto act = r.turn({{0, 1113, 2}});
+                check(r.fighters[2].hp > 3000 && !act.empty() && !act[0].targets.empty() && act[0].targets[0].hits[0] < 0 &&
+                          act[0].targets[0].colors[0] == 3, "fire absorbed (kind 6 + 4e): the hit heals, colour 3");
+                r.fighters[0].skills = {615}, r.fighters[2].hp = 3000, r.monstersWait = true;
+                (void)r.turn({{0, 1113, 2}});
+                check(r.fighters[2].hp < 3000, "the attacker's kind 90: no absorbing");
+                r.fighters[0].skills.clear(), r.fighters[2].skills = {614}, r.fighters[2].hp = 3000, r.monstersWait = true;
+                (void)r.turn({{0, 1113, 2}});
+                check(r.fighters[2].hp > 3000, "kind 125: a fire hit (no weakness) absorbed");
+                r.fighters[2].hp = 3000, r.monstersWait = true;
+                (void)r.turn({{0, 1100, 2}});
+                check(r.fighters[2].hp < 3000, "kind 125: an element-less hit not absorbed");
+            }
+            // kind 117 (BtlStatus::TriggerSkillToCalculation 0x9b3488): no KO at 0 HP while it is on; a hit with it off KOs
+            {
+                cr3::Cr3BattleRules r; fresh(r, 71);
+                r.fighters[2].skills = {612}, r.fighters[2].hp = 10;
+                const auto held = r.turn({{0, 1111, 2}});
+                check(r.fighters[2].hp == 0 && !r.fighters[2].dead() && !r.defeated(r.fighters[2]) && !held.empty() && !held[0].targets.empty() &&
+                          !held[0].targets[0].killed, "kind 117: at 0 HP, no KO");
+                r.fighters[2].skills.clear(), r.monstersWait = true;
+                const auto later = r.turn({{0, 1100, 2}});
+                check(r.fighters[2].dead() && !later.empty() && !later[0].targets.empty() && later[0].targets[0].killed,
+                      "kind 117 off: the next hit at 0 HP KOs it");
             }
             // trigger 6 on the fallen too (AllTriggerSkillToCalculation walks every status): a fallen member's Emergency Guard
             // guards it; the break's changes recorded for the direction side's flip

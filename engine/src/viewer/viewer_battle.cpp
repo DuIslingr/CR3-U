@@ -2077,7 +2077,7 @@ void Viewer::commentCr3AfterDamage(const cr3::Cr3Action& a) {
                 int hp = f < cr3HpShown.size() ? cr3HpShown[f] : cr3Rules.fighters[f].hp;
                 for (const cr3::Cr3Hit& th : a.targets)
                     if (size_t(th.target) == f) hp = th.hpAfter;
-                if (hp > 0) (cr3Rules.fighters[f].player ? party : foes) = true;
+                if (hp > 0 || cr3Rules.fighters[f].koHeld) (cr3Rules.fighters[f].player ? party : foes) = true; // (kind 117: no KO)
             }
             const uint8_t first = T.flags.empty() ? 0 : T.flags.front();
             const int color = T.colors.empty() ? 0 : int(T.colors.front());
