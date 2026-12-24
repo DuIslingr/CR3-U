@@ -53,7 +53,7 @@ engine behind *Chaos Rings II* (Media.Vision's MVGL, with compiled Squirrel scri
 | iPhone / iPad (iOS 15+) | Built by CI as an unsigned `.ipa`. The companion ports' iOS builds have run on an iPhone; this one is little tested. |
 | Releases of the game | Android 1.1.3, iPhone / iPad 1.2.2, PlayStation Vita (PCSG00500, or in the Prequel Trilogy PCSG00457). |
 | The story | The title, the prologue and the first chapter play through to the first real dungeon: towns and dungeons, random encounters, battles, the camp, the gene lab, shops, quests, saving, movies and every voice. Much of the later story hasn't been tested yet. |
-| Still missing | The battles' particle effects, some spells' staging and a few menus' rarer screens. |
+| Still missing | In battle, the boosts from Cheet items (a kind of potion). No other gaps are known, but much of the later story hasn't been checked yet. |
 | Online features | Work offline, as the Vita's own rules for them do. CR3-U never contacts Square Enix's servers. |
 | Downloads | [The latest release](https://github.com/DuIslingr/CR3-U/releases/latest) (v0.8.1) has builds for every system above, and the game is listed on RecompLauncher. |
 | New, lightly tested | The portable `user/` folder and RecompLauncher support (since v0.7.5). |
