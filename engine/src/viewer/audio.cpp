@@ -285,6 +285,13 @@ void AudioPlayer::stopSe(const std::string& name, int fadeFrames) {
         if (slots_[size_t(k)].active && slots_[size_t(k)].name == name) stopSe(k, fadeFrames);
 }
 
+bool AudioPlayer::hasVoice(const std::string& name) const { return cr3_ && cr3_->hasVoice(name); }
+
+void AudioPlayer::stopVoice(const std::string& name) {
+    for (Voice& v : slots_)
+        if (v.active && v.voice && v.name == name) endVoice(v);
+}
+
 bool AudioPlayer::voicePlaying() const {
     for (const Voice& v : slots_)
         if (v.active && v.voice && !v.loop) return true;

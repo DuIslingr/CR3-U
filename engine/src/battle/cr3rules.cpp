@@ -1825,12 +1825,13 @@ std::vector<Cr3Action> Cr3BattleRules::resolveOrder(std::vector<std::array<int, 
                     // kind 89 pierces, the target's skill of the element's block kind - BtlElement +0x0c, 4e + 5 -,
                     // kind 3 against a physical command, 6 against magic - enabled ones: 121 / 122's by trigger 4, their chance
                     // rolled there once a command -; never on a hit on oneself not reflected)
-                    bool blocked = false;
+                    bool blocked = false, bySkill = false;
                     if (rawDmg > 0 && (reflectedFrom >= 0 || ti != src)) {
                         blocked = hasKind(t, 62) || (c.elementC4 == 1 && hasKind(t, 3));
-                        if (!blocked && !skillEnabled(u, 89))
-                            blocked = (c.element >= 1 && c.element <= 6 && skillEnabled(t, 4 * c.element + 5)) ||
+                        if (!skillEnabled(u, 89))
+                            bySkill = (c.element >= 1 && c.element <= 6 && skillEnabled(t, 4 * c.element + 5)) ||
                                       (c.elementC4 == 1 && skillEnabled(t, 3)) || (c.elementC4 == 2 && skillEnabled(t, 6));
+                        blocked |= bySkill;
                     }
                     if (blocked) rawDmg = 0;
                     const bool downHit = downUnit && !blocked; // (calculateDown 0x7e0ddc: CanBlockBySkill - no down)
@@ -1845,7 +1846,7 @@ std::vector<Cr3Action> Cr3BattleRules::resolveOrder(std::vector<std::array<int, 
                     if (markCrit) critShown = true;
                     hit.hits.push_back(d);
                     hit.mpHits.push_back(0);
-                    hit.flags.push_back(uint8_t((markCrit ? 1 : 0) | (downHit ? 2 : 0) | (blocked ? 8 : 0)));
+                    hit.flags.push_back(uint8_t((markCrit ? 1 : 0) | (downHit ? 2 : 0) | (blocked ? 8 : 0) | (bySkill ? 16 : 0)));
                     hit.colors.push_back(uint8_t(d < 0 && elemColor == 0 ? 3 : elemColor));
                     ++t.chain; // (BtlStatusList::AddChainNum: after CalculateChainBonus on landed hit)
                     const int least = leastHp();

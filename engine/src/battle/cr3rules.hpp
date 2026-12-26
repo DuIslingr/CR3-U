@@ -197,7 +197,7 @@ struct Cr3Hit {
     int target = -1;
     std::vector<int> hits; // each hit's HP delta (a heal's: below 0)
     std::vector<int> mpHits; // each hit's MP delta (an MP heal's: below 0; MP drain/damage: above 0)
-    std::vector<uint8_t> flags; // each hit's: bit 0 critical, bit 1 down, bit 2 a miss, bit 3 blocked (calculateFluctuation 0x7e122c: +0xa7 / +0xa8)
+    std::vector<uint8_t> flags; // each hit's: bit 0 critical, bit 1 down, bit 2 a miss, bit 3 blocked (calculateFluctuation 0x7e122c: +0xa7 / +0xa8), bit 4 by a skill (+0xa8)
     std::vector<uint8_t> colors; // BtlDamageUI::getDamageColor: 0 normal, 1 weak, 2 resist, 3 HP heal, 4 MP heal
     std::vector<int> gauge; // the break gauge after each hit
     std::vector<int> effectsGiven; // the status effects it gave (StatusEffect ids)

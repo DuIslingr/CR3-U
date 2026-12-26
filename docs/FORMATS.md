@@ -2304,6 +2304,44 @@ Android's asset packs, the Vita's `bgm/`, `se/`, `voice/*/`). `audio/cr3sound.hp
   after (32 unless BattleIn2 said), faded out over a second at the result (phaseResult). The
   field's music is the area script's (`PlayDungeonBGM` from `evt000`, run again on the way back).
 
+### The fighters' voices in battle
+
+`data\char_voice.mbe` (`CharVoice`, 460 rows) and `data\mon_voice.mbe` (`MonsterVoice`, 765 rows, 29 monsters): the
+clips a fighter can say, by category. `battle/cr3voice.hpp` (Android's BtlVoiceManager / BtlVoiceUtility).
+
+| 64-bit offset | |
+|---|---|
+| +0x00 | the character's or monster's id |
+| +0x04 | the category |
+| +0x08 | the clips' count |
+| +0x10 | an int a clip: -1, or the story flag it needs |
+| +0x18 | the clips' names, one a line |
+
+A character's row has two more such blocks, +0x20 and +0x38: its lines turned to fruit (status kind 63) and to a pig (64).
+
+| Category | |
+|---|---|
+| 1, 2, 3 | hurt; hurt with a quarter of the HP or less left; killed |
+| 4, 6, 7 | dodged; blocked; blocked by a skill |
+| 5 | its own attack reflected |
+| 8, 9, 10 | healed; healed to the full; revived |
+| 11, 12, 13, 15 | attacks: a hit, a critical, a finishing blow, the battle's last blow |
+| 14 | its attack missed or was blocked |
+| 0x10 .. 0x15 | called into a cooperation by character 1 .. 6; 0x16 the leader's answer |
+| 0x17 | a combo |
+| 0x18 .. 0x38 | the commands' own (`CommandDirection` +0x6c; +0x70 what the target says instead: -1 nothing) |
+| 0x39 | a gene switch |
+| 0x3a, 0x3b | the battle's own command line and victory line: `j001_{command}`, `j001_{victory}`, the number the `Coupling` row's +0x4c / +0x50 (-1: none), three digits. Not every character has a clip of every number |
+
+- One clip of the category at random, never the last one again where there are others. A unit says nothing while any clip of
+  its own still plays, but 3, 0x18 .. 0x1c, 0x33, 0x36 .. 0x38 and 0x3b cut it off; 0x31, 0x32 and 0x34 are not said again
+  while the last one said of them, by anyone, is remembered.
+- A command of 0x1d .. 0x2b says the battle's own line (0x3a) instead, once.
+- 0x18 .. 0x1c and 0x39 are said by one unit a direction.
+- After the last blow the victory waits for the voices, 10 s at most; the result waits for the victory line.
+- None of this in the arena: there the commentators speak (`data\commentator.mbe`).
+- CR3-U doesn't draw a cooperation's own effects, which time the partners' calls: it puts them half a second apart.
+
 ---
 
 # Chaos Rings II formats (CR2-U's notes, kept as the base CR3 builds on)

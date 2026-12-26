@@ -25,6 +25,7 @@ struct Cr3BattleTables {
     MbeFile model, monster, coupling, field, battle, character, command, direction, gene, item, skill;
     MbeFile attachment; // (attachment_para.mbe's Attachment: an alteration's item - MbItemInfo +0x20; empty where a release lacks it)
     MbeFile battleAnim, effect, locator;
+    MbeFile charVoice, monVoice; // (the fighters' lines: Cr3BattleVoices; empty where a release lacks them)
     bool load(const MvglArchive& archive, std::string* error = nullptr);
     // The animation's authored cue, used for hit generation and the knockout fade. Returns -1 if absent.
     float animationCueTime(int modelId, int motion) const;
@@ -37,6 +38,8 @@ struct Cr3BattleTables {
     bool motionTravel(int modelId, int motion, MotionTravel& out) const;
     int directionCommand(int commandId, int basicAttack) const;
     std::string victoryCamera(int modelId) const;
+    // a battle's own spoken lines (Coupling +0x4c / +0x50: its command line's and victory's clip numbers, -1 none)
+    void voiceNumbers(int coupling, int (&out)[2]) const;
     // BtlUnit::PlayCamera / updateWhiteFade: model.mbe AnimDirection's camera (+0x08) for a model's motion, and
     // its white-fade frame (+0x24, -1 none)
     std::string unitCamera(int modelId, int motion, float* whiteFrame = nullptr) const;
