@@ -132,7 +132,7 @@ msgstr ""
 
 #: src/viewer/main.cpp
 msgid ""
-"An import of Vita saves was cut short and could only be partly finished: some saves are the imported ones, the others are still the ones from before. The game tries to finish it at the next start."
+"An import of Vita/iOS saves was cut short and could only be partly finished: some saves are the imported ones, the others are still the ones from before. The game tries to finish it at the next start."
 msgstr ""
 
 #: src/viewer/main.cpp
@@ -775,7 +775,7 @@ msgid "Menu Language"
 msgstr ""
 
 #: src/viewer/viewer_camp.cpp
-msgid "Vita Saves"
+msgid "Vita/iOS Saves"
 msgstr ""
 
 #: src/viewer/viewer_camp.cpp
@@ -795,7 +795,7 @@ msgid "Change graphics settings."
 msgstr ""
 
 #: src/viewer/viewer_camp.cpp
-msgid "Import decrypted Vita saves (I). Existing saves are backed up."
+msgid "Import decrypted Vita/iOS saves (I). Existing saves are backed up."
 msgstr ""
 
 #: src/viewer/viewer_camp.cpp

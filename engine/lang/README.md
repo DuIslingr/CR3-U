@@ -4,9 +4,9 @@ The game's text (its menus, messages, the story) comes from your copy of Chaos R
 languages that release has: Japanese and English on the iPhone and Android, Japanese on the Vita (with
 the fan translations' English or Spanish over it). These catalogs translate only what CR3-U adds:
 - its Options rows, values and help lines: the **Cheats** and **Graphics** tabs, the **Other** tab's
-  rows of its own (Menu Language, Vita Saves), the Reset button and its questions;
+  rows of its own (Menu Language, Vita/iOS Saves), the Reset button and its questions;
 - the first start's setup dialogs and progress windows, and the "Could not find your copy" box;
-- the Vita save import;
+- the Vita / iOS save import;
 - the New Game Plus question on a cleared save.
 
 **Options > Other > Menu Language** picks the language. **Auto** follows the game text's language

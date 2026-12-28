@@ -137,9 +137,9 @@ msgstr "Выход"
 
 #: src/viewer/main.cpp
 msgid ""
-"An import of Vita saves was cut short and could only be partly finished: some saves are the imported ones, the others are still the ones from before. The game tries to finish it at the next start."
+"An import of Vita/iOS saves was cut short and could only be partly finished: some saves are the imported ones, the others are still the ones from before. The game tries to finish it at the next start."
 msgstr ""
-"Импорт сохранений Vita был прерван и завершён лишь частично: часть сохранений уже импортирована, остальные остались прежними. Игра попробует завершить его при следующем запуске."
+"Импорт сохранений Vita/iOS был прерван и завершён лишь частично: часть сохранений уже импортирована, остальные остались прежними. Игра попробует завершить его при следующем запуске."
 
 #: src/viewer/main.cpp
 msgid ""
@@ -822,8 +822,8 @@ msgid "Menu Language"
 msgstr "Язык интерфейса"
 
 #: src/viewer/viewer_camp.cpp
-msgid "Vita Saves"
-msgstr "Сохранения Vita"
+msgid "Vita/iOS Saves"
+msgstr "Сохранения Vita/iOS"
 
 #: src/viewer/viewer_camp.cpp
 msgid "Title only"
@@ -842,9 +842,9 @@ msgid "Change graphics settings."
 msgstr "Изменение настроек графики."
 
 #: src/viewer/viewer_camp.cpp
-msgid "Import decrypted Vita saves (I). Existing saves are backed up."
+msgid "Import decrypted Vita/iOS saves (I). Existing saves are backed up."
 msgstr ""
-"Импорт расшифрованных сохранений Vita (I). Текущие сохранения копируются в резерв."
+"Импорт расшифрованных сохранений Vita/iOS (I). Текущие сохранения копируются в резерв."
 
 #: src/viewer/viewer_camp.cpp
 msgid "Import saves from the title screen's Options."

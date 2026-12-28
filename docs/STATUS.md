@@ -79,9 +79,9 @@ the equipped outfit from the opening tower scene onward. Story flags, quests,
 VS progression and party recruitment restart; MP is restored. Playtime accumulates,
 and daily rewards keep their claim history. Clear the story again to begin another run.
 
-## Vita save importing
+## Vita and iOS save importing
 
-Import decrypted Vita saves from title-screen **Options**, using **Other → Vita Saves → Import**.
+Import decrypted Vita saves, or iOS saves, from title-screen **Options**, using **Other → Vita/iOS Saves → Import**.
 Choose the exported save folder and confirm; existing saves are backed up automatically.
 No Python is needed. See [Vita save importing](VITA_SAVES.md) for supported state,
 profile locations and the optional command-line converter.

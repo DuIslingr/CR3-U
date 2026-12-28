@@ -135,8 +135,8 @@ msgstr "結束"
 
 #: src/viewer/main.cpp
 msgid ""
-"An import of Vita saves was cut short and could only be partly finished: some saves are the imported ones, the others are still the ones from before. The game tries to finish it at the next start."
-msgstr "Vita存檔的匯入被中斷，只完成了一部分：部分存檔已是匯入的存檔，其餘仍是原有存檔。遊戲將在下次啟動時嘗試完成匯入。"
+"An import of Vita/iOS saves was cut short and could only be partly finished: some saves are the imported ones, the others are still the ones from before. The game tries to finish it at the next start."
+msgstr "Vita/iOS存檔的匯入被中斷，只完成了一部分：部分存檔已是匯入的存檔，其餘仍是原有存檔。遊戲將在下次啟動時嘗試完成匯入。"
 
 #: src/viewer/main.cpp
 msgid ""
@@ -795,8 +795,8 @@ msgid "Menu Language"
 msgstr "介面語言"
 
 #: src/viewer/viewer_camp.cpp
-msgid "Vita Saves"
-msgstr "Vita存檔"
+msgid "Vita/iOS Saves"
+msgstr "Vita/iOS存檔"
 
 #: src/viewer/viewer_camp.cpp
 msgid "Title only"
@@ -815,8 +815,8 @@ msgid "Change graphics settings."
 msgstr "可以變更圖形設定。"
 
 #: src/viewer/viewer_camp.cpp
-msgid "Import decrypted Vita saves (I). Existing saves are backed up."
-msgstr "匯入已解密的Vita存檔（I）。現有存檔會先備份。"
+msgid "Import decrypted Vita/iOS saves (I). Existing saves are backed up."
+msgstr "匯入已解密的Vita/iOS存檔（I）。現有存檔會先備份。"
 
 #: src/viewer/viewer_camp.cpp
 msgid "Import saves from the title screen's Options."

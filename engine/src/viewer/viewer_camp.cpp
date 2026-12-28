@@ -5008,7 +5008,7 @@ void Viewer::drawCampOptions(int w, int h, const Mat4& view) {
                 } else if (kind == 2) { // (CR3-U's Vita save import: the title's Options alone)
                     UiFig& imp = cr3UiPut("optsltlrpanel", "", 0, px, ry, view);
                     rowFig = &imp;
-                    cr3UiLabel(imp, "typeM_L00", tr("Vita Saves"), w, h, 0.26f, optLabelRoom(imp));
+                    cr3UiLabel(imp, "typeM_L00", tr("Vita/iOS Saves"), w, h, 0.26f, optLabelRoom(imp));
                     if (cr3UiCall(imp, "typeM_C01", tx, ty)) {
                         dev->setViewport(float(screenX), float(screenY), float(screenW), float(screenH));
                         const std::string label = co.from != 1 ? tr("Title only") : co.otherRow == 2 ? trf("> {0} <", {tr("Import")}) : tr("Import");
@@ -5081,7 +5081,7 @@ void Viewer::drawCampOptions(int w, int h, const Mat4& view) {
         const std::vector<SettingRow> rows = campTabRows();
         if (campRowAt() >= 0 && campRowAt() < int(rows.size())) line = rows[size_t(campRowAt())].help;
     }
-    if (co.tab == 2 && co.otherRow == 2) line = co.from == 1 ? tr("Import decrypted Vita saves (I). Existing saves are backed up.") : tr("Import saves from the title screen's Options.");
+    if (co.tab == 2 && co.otherRow == 2) line = co.from == 1 ? tr("Import decrypted Vita/iOS saves (I). Existing saves are backed up.") : tr("Import saves from the title screen's Options.");
     if (co.tab == 2 && co.otherRow == 1) line = tr("The language of the game's text: its own, or a fan translation over it.");
     if (co.tab == 2 && co.otherRow == 5) line = tr("The language of CR3-U's own menus and messages. Auto: the game text's.");
     if (sl.kind != 0 && sl.stage == 1) cr3CampTaps.clear(); // (nothing taken while the menus change)

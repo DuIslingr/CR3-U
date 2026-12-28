@@ -62,7 +62,7 @@ adds rows to the game's **Sound** and **Other** tabs. **Reset** (or R) puts the 
 
 ## Saves
 
-- Vita save import (**Options > Other > Vita Saves**, on the title screen), existing saves backed up first.
+- Vita and iOS save import (**Options > Other > Vita/iOS Saves**, on the title screen), existing saves backed up first.
 
 ## Command line
 

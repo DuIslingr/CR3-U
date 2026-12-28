@@ -9,7 +9,7 @@ Android and iPhone / iPad. It plays the game from your own copy - the Android, i
 with no emulator, at any resolution and frame rate, with controller, keyboard, mouse and touch. On top of the original it
 adds Vulkan rendering with FSR upscaling (DLSS in a build of your own), faster field and battle speeds, HD texture and model replacements,
 outfits and weapons of your own, New Game Plus, fan translations as languages of their own, an interface in nine
-languages, Vita save import and optional cheats - the complete list is in [docs/FEATURES.md](docs/FEATURES.md). It is new
+languages, Vita and iOS save import and optional cheats - the complete list is in [docs/FEATURES.md](docs/FEATURES.md). It is new
 code, written by reverse-engineering the Android release (whose 64-bit library keeps its function names) and checked
 against the iPhone / iPad and Vita releases and reference playthroughs. *Chaos Rings III* runs on a later revision of the
 engine behind *Chaos Rings II* (Media.Vision's MVGL, with compiled Squirrel scripts), so CR3-U started from
@@ -189,7 +189,7 @@ single run ([Command line](#command-line)).
 | Resolution | the original's own row (Low, Medium, High); the port's picture settings are on the Graphics tab |
 | Language | where the copy has more than one: Japanese, English, and each fan translation (Español) - see [Languages and fan translations](#languages-and-fan-translations) |
 | Menu Language | CR3-U's: the port's own text - Auto, English or one of eight translations (`ui_lang=` in `settings.ini`; `CR_UI_LANG=<code>` forces one for a run) |
-| Vita Saves | CR3-U's: Import (on the title's Options only) - see [Saves](#saves) |
+| Vita/iOS Saves | CR3-U's: Import (on the title's Options only) - see [Saves](#saves) |
 | Credits, Copyright Notice | the game's own |
 
 **Graphics** (CR3-U's own)
@@ -351,7 +351,7 @@ A translation's files work loose too, taken out of its `.psp2.mvgl` archives: it
 the archives' copies, so a few corrected files can sit beside the whole patch.
 
 **Menu Language** (**Options > Other**): what the port adds - the Options' rows and help lines, the first start's
-setup, the Vita save import - can be shown in English, Japanese, French, German, Spanish, Simplified or Traditional
+setup, the Vita and iOS save import - can be shown in English, Japanese, French, German, Spanish, Simplified or Traditional
 Chinese, Korean or Russian. *Auto* follows the game text's language; before you pick one, the system's language is
 used. The translations are machine translations, not yet reviewed; corrections are welcome
 ([engine/lang/README.md](engine/lang/README.md) says how, and how to try a `lang/<code>.po` without building).
@@ -426,8 +426,8 @@ The full steps, limits and the add-on manifest: [docs/HD_ASSETS.md](docs/HD_ASSE
   Plus or Back. New Game Plus asks for an empty slot and starts a new prologue carrying over team level, genes and their
   upgrades, equipment, items, money, collections, names and records. Story flags, quests, VS progress and recruitment
   start over. The original save is kept.
-- **Vita saves:** on the title, open **Options > Other > Vita Saves > Import** and pick the folder of your decrypted Vita
-  saves. On Android, which can't pick folders, pick a `.zip`, `.7z` or `.rar` of that folder instead. Existing saves are
+- **Vita and iOS saves:** on the title, open **Options > Other > Vita/iOS Saves > Import** and pick the folder of your decrypted Vita
+  saves, or of your iPhone / iPad saves. On Android, which can't pick folders, pick a `.zip`, `.7z` or `.rar` of that folder instead. Existing saves are
   backed up first. Details: [docs/VITA_SAVES.md](docs/VITA_SAVES.md).
 
 ## Where things are stored

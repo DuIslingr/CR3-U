@@ -135,9 +135,9 @@ msgstr "종료"
 
 #: src/viewer/main.cpp
 msgid ""
-"An import of Vita saves was cut short and could only be partly finished: some saves are the imported ones, the others are still the ones from before. The game tries to finish it at the next start."
+"An import of Vita/iOS saves was cut short and could only be partly finished: some saves are the imported ones, the others are still the ones from before. The game tries to finish it at the next start."
 msgstr ""
-"Vita 세이브 가져오기가 중단되어 일부만 완료되었습니다. 일부 세이브는 가져온 것이고, 나머지는 이전 세이브 그대로입니다. 다음 실행 시 완료를 다시 시도합니다."
+"Vita/iOS 세이브 가져오기가 중단되어 일부만 완료되었습니다. 일부 세이브는 가져온 것이고, 나머지는 이전 세이브 그대로입니다. 다음 실행 시 완료를 다시 시도합니다."
 
 #: src/viewer/main.cpp
 msgid ""
@@ -803,8 +803,8 @@ msgid "Menu Language"
 msgstr "메뉴 언어"
 
 #: src/viewer/viewer_camp.cpp
-msgid "Vita Saves"
-msgstr "Vita 세이브"
+msgid "Vita/iOS Saves"
+msgstr "Vita/iOS 세이브"
 
 #: src/viewer/viewer_camp.cpp
 msgid "Title only"
@@ -823,8 +823,8 @@ msgid "Change graphics settings."
 msgstr "그래픽 설정을 변경할 수 있습니다."
 
 #: src/viewer/viewer_camp.cpp
-msgid "Import decrypted Vita saves (I). Existing saves are backed up."
-msgstr "복호화된 Vita 세이브를 가져옵니다(I). 기존 세이브는 백업됩니다."
+msgid "Import decrypted Vita/iOS saves (I). Existing saves are backed up."
+msgstr "복호화된 Vita/iOS 세이브를 가져옵니다(I). 기존 세이브는 백업됩니다."
 
 #: src/viewer/viewer_camp.cpp
 msgid "Import saves from the title screen's Options."

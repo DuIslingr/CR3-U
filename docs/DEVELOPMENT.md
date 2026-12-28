@@ -73,7 +73,7 @@ For tests and unusual setups (the command-line flags cover the rest):
 | [GAME_FILES.md](GAME_FILES.md) | where the port looks for your copy, every layout, the tools' `<your copy>`, movies, card artwork |
 | [CONTROLS.md](CONTROLS.md) | touch, keyboard and the Vita's buttons, screen by screen, with the original's code references |
 | [HD_ASSETS.md](HD_ASSETS.md) | HD textures, HD models, smooth models, FSR 4 and add-ons in full |
-| [VITA_SAVES.md](VITA_SAVES.md) | importing Vita saves |
+| [VITA_SAVES.md](VITA_SAVES.md) | importing Vita and iOS saves |
 | [ENGINE.md](ENGINE.md) | building in detail, `cr3view`'s modes, `cr3tool`'s checks, the tools |
 | [FORMATS.md](FORMATS.md) | the game's file formats, CR3's differences from CR2 first |
 | [`engine/lang/README.md`](../engine/lang/README.md) | the menu languages' catalogs: correcting one, trying a `.po` without building |

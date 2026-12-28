@@ -2419,7 +2419,7 @@ int main(int argc, char** argv) {
     cr3::showSetupNotes(cr3SetupGame()); // (what the setup told on its way - an archive it unpacked can go -: once, now it is through)
     if (resumed.outcome == vitaimport::Resumed::Partial && capture.empty() && !exportTextures && !exportModels && !convertVita3k &&
         !std::getenv("CR3_PAD_SCRIPT")) // (before the title: its slots are a mix of the import's and the previous saves)
-        cr3::setupTell(cr3SetupGame(), tr("An import of Vita saves was cut short and could only be partly finished: some saves are "
+        cr3::setupTell(cr3SetupGame(), tr("An import of Vita/iOS saves was cut short and could only be partly finished: some saves are "
                                           "the imported ones, the others are still the ones from before. The game tries to finish "
                                           "it at the next start.") +
                                            (resumed.backup.empty() ? std::string()

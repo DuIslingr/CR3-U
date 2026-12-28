@@ -137,9 +137,9 @@ msgstr "Beenden"
 
 #: src/viewer/main.cpp
 msgid ""
-"An import of Vita saves was cut short and could only be partly finished: some saves are the imported ones, the others are still the ones from before. The game tries to finish it at the next start."
+"An import of Vita/iOS saves was cut short and could only be partly finished: some saves are the imported ones, the others are still the ones from before. The game tries to finish it at the next start."
 msgstr ""
-"Ein Import von Vita-Spielständen wurde unterbrochen und konnte nur teilweise abgeschlossen werden: Einige Spielstände sind die importierten, die anderen noch die bisherigen. Das Spiel versucht beim nächsten Start, ihn abzuschließen."
+"Ein Import von Vita/iOS-Spielständen wurde unterbrochen und konnte nur teilweise abgeschlossen werden: Einige Spielstände sind die importierten, die anderen noch die bisherigen. Das Spiel versucht beim nächsten Start, ihn abzuschließen."
 
 #: src/viewer/main.cpp
 msgid ""
@@ -832,8 +832,8 @@ msgid "Menu Language"
 msgstr "Menüsprache"
 
 #: src/viewer/viewer_camp.cpp
-msgid "Vita Saves"
-msgstr "Vita-Spielstände"
+msgid "Vita/iOS Saves"
+msgstr "Vita/iOS-Spielstände"
 
 #: src/viewer/viewer_camp.cpp
 msgid "Title only"
@@ -852,9 +852,9 @@ msgid "Change graphics settings."
 msgstr "Grafik-Einstellungen ändern."
 
 #: src/viewer/viewer_camp.cpp
-msgid "Import decrypted Vita saves (I). Existing saves are backed up."
+msgid "Import decrypted Vita/iOS saves (I). Existing saves are backed up."
 msgstr ""
-"Entschlüsselte Vita-Spielstände importieren (I). Vorhandene Spielstände werden gesichert."
+"Entschlüsselte Vita/iOS-Spielstände importieren (I). Vorhandene Spielstände werden gesichert."
 
 #: src/viewer/viewer_camp.cpp
 msgid "Import saves from the title screen's Options."
