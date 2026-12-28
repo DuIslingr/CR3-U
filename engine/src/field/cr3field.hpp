@@ -17,6 +17,12 @@
 
 namespace cr3 {
 
+// a row of data\field_<map>.mbe's Field (GetFieldParamByName), a gimmick or person of an area: 0 its area, 4 its quest
+// (-1 always), 5 its joint, 6 its model, 7 its minimap mark, 8 solid, 9 how it wanders, 10 its range. (The 64-bit
+// releases' padding before the pointers is the 'p's own alignment: a column for it would shift the Vita's.)
+constexpr const char* kFieldRow = "iiiiippiiif";
+constexpr const char* kFieldRowToy = "iiiiippiiifiii"; // 13 the toy camera's (its third byte: the mode)
+
 struct Cr3Area {
     std::string name;                 // "d0101"
     std::vector<std::string> figures; // drawn, in order: <area>f, <area>s (those it has; not m1 - a post effect's mask)

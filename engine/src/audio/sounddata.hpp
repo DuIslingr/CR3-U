@@ -113,7 +113,7 @@ std::unique_ptr<MusicStream> openAac(std::vector<uint8_t> file, std::string* err
 // (the banks' waves: decodeSxdWave)
 struct SxdWave {
     int codec = 0x42; // (0x42 ATRAC9, 0x21 HE-VAG)
-    bool streamed = false; // (+0 bit 1: its stream in another file - voice.sxd2 -, `at` there)
+    bool streamed = false; // (+0 bit 1, its stream not in this file: another's - voice.sxd2, a .snd2 -, `at` there)
     int rate = 48000, channels = 2;
     int64_t frames = 0, loopStart = -1, loopEnd = -1;
     uint8_t config[4] = {};

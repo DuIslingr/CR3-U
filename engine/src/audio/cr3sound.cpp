@@ -149,7 +149,7 @@ bool Cr3Sound::effect(const std::string& name, Clip& out, std::string* error) co
         std::vector<SxdWave> waves;
         if (!parseSxdWaves(d, waves, error) || waves.empty()) return fail(error, name + ": no wave");
         const SxdWave& w = waves[0];
-        // (an effect's wave is in its own file: a streamed one's `at` is into another, not this)
+        // (an effect's wave is in its own file, in its SXDS block: one streamed from another isn't)
         if (w.streamed || w.at > d.size() || w.size > d.size() - w.at) return fail(error, name + ": its wave is past the file");
         if (!decodeSxdWave(w, d.data() + w.at, w.size, out.pcm)) return fail(error, name + ": its wave doesn't decode");
         out.rate = w.rate, out.channels = w.channels, out.loopStart = w.loopStart, out.loopEnd = w.loopEnd;

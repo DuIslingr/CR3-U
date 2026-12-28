@@ -338,7 +338,15 @@ bool parseSxdWaves(const std::vector<uint8_t>& file, std::vector<SxdWave>& out, 
     if (size < 0x60 || std::memcmp(f, "SXDF", 4) != 0) return fail(error, "not an SXD file");
     out.clear();
     for (size_t p = 0x60; p + 8 <= size;) {
-        if (std::memcmp(f + p, "SXDS", 4) == 0) break; // (CR3's: the streams' own block, not a chunk)
+        if (std::memcmp(f + p, "SXDS", 4) == 0) { // (CR3's: the streams' own block, not a chunk)
+            // (a streamed wave's `at` counts from its block: a .snd2 starts with it, a .snd3 has it after its chunks)
+            for (SxdWave& w : out) {
+                if (!w.streamed) continue;
+                if (w.at > size - p || w.size > size - p - w.at) return fail(error, "a wave's stream past the end");
+                w.at += p, w.streamed = false;
+            }
+            break;
+        }
         const uint32_t len = le32(f + p + 4);
         const uint8_t* c = f + p + 8;
         if (len > size - p - 8) return fail(error, "a chunk past the end");

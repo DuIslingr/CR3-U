@@ -423,7 +423,8 @@ MonorailSound), the pop point cleared.
 
 ### The field's people (CR3)
 
-data\field_<town or dungeon>.mbe's Field table (0x48 a row): +0 the area from 0, +0x10 the quest
+data\field_<town or dungeon>.mbe's Field table (0x48 a row, its offsets here; 0x38 on the Vita, whose
+two names are 4-byte slots with no padding before them): +0 the area from 0, +0x10 the quest
 (-1 any; GetFieldParamByName tries those first), +0x18 the gimmick (ragdoll_c121_00), +0x20 its
 model, +0x2c its kind, +0x38 flags. A row with a model is a Fld2NPC (or a box, a rock, an object):
 the model at the gimmick's own joint (c121_00: position, rotation, scale), a person's by its first
@@ -2283,7 +2284,8 @@ Android's asset packs, the Vita's `bgm/`, `se/`, `voice/*/`). `audio/cr3sound.hp
   `stco`; the encoder's priming (2,112) and the valid frames are in iTunes' `iTunSMPB` tag (the edit
   list says nothing).
 - SXD (CR2's, docs below): CR3's files end with an `SXDS` block holding the streams - not a chunk;
-  the chunk walk stops there. A streamed wave's offset is into the `.snd2`.
+  the chunk walk stops there. A streamed wave's offset counts from that block's start: a `.snd2` is one
+  alone, a `.snd3` (its waves flagged streamed too) has it after its own chunks.
 - 6 Vita voices (`j004_147`, `s203_t01_00201001`, `..._003`, `s250_t01_00201001`,
   `s250_t01_00301002`, `s271_t01_00101009`) have no ATRAC9 config in their WAVE entry (1 or 3);
   their streams are the same mono 48 kHz ~72 kbit/s as the other 5,871 (config `fe 70 05 f0`), and

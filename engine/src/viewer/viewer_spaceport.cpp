@@ -5627,7 +5627,7 @@ bool Viewer::vsWildCard(int id, VsWildCard& out) {
         if (archive.read("data\\wildcard.mbe", d)) f.parse(d);
     }
     cr3::MbeFile::Row r;
-    if (!f.find("WildCard", id, "iiiiipiiii", r)) return false;
+    if (!f.find("WildCard", id, "iiiiipiii", r)) return false;
     out.id = id, out.bonus = r.i(1), out.target = r.i(2), out.effect = r.i(3), out.thisTurn = (r.i(8) & 1) != 0;
     out.constants.clear();
     for (int k = 0; k < r.i(4) && k < 16; ++k) {

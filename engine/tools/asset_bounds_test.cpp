@@ -1,14 +1,16 @@
 // The release's parsers on malformed input (CodeRabbit parts 5a and 5b): doboz, an MDB1 inside a zip
 // member, an MP4's video and sound tables, CAF packet tables, ATRAC9 configs, Spark effects and EA04
-// animations, a PVRTC texture. Synthetic files built here; no game assets.
+// animations, a PVRTC texture; a Vita effect's SXD and the Field table's rows. Synthetic files built here; no game assets.
 #include <algorithm>
 #include "assets/image.hpp"
+#include "assets/mbe.hpp"
 #include "assets/movie.hpp"
 #include "assets/mvgl.hpp"
 #include "assets/release.hpp"
 #include "assets/skeleton.hpp"
 #include "assets/spark.hpp"
 #include "audio/sounddata.hpp"
+#include "field/cr3field.hpp"
 
 #include <chrono>
 #include <cstdint>
@@ -679,6 +681,49 @@ int main() {
         check(!cr3::decodeImg(pvr(32), img), "PVRTC4 9x8: 32 bytes (a 2 x 2 grid) refused");
         check(cr3::decodeImg(pvr(48), img) && img.width == 9 && img.height == 8 && img.rgba.size() == 9 * 8 * 4,
               "PVRTC4 9x8: 48 bytes (3 x 2 blocks) decoded");
+    }
+
+    // a Vita effect (.snd3): its wave flagged streamed, in the SXDS block after the chunks, `at` from that block
+    {
+        auto snd3 = [](bool block, uint32_t size) {
+            Bytes f(0x100, 0);
+            std::memcpy(f.data(), "SXDF", 4);
+            std::memcpy(&f[0x60], "WAVE", 4), le32(f, 0x64, 0x98), le32(f, 0x6c, 1), le32(f, 0x70, 4); // (one wave, at 0x74)
+            le32(f, 0x74, 2), f[0x78] = 0x21, f[0x79] = 1, le32(f, 0x7c, 22050);                      // (streamed; HE-VAG, mono)
+            le32(f, 0x8c, 0xffffffffu), le32(f, 0x90, 0xffffffffu), le32(f, 0x94, size), le32(f, 0x98, 0x60);
+            if (block) f.resize(0x100 + 0x60 + 32, 0), std::memcpy(&f[0x100], "SXDS", 4);
+            return f;
+        };
+        std::vector<cr3::SxdWave> w;
+        check(cr3::parseSxdWaves(snd3(true, 32), w) && w.size() == 1 && !w[0].streamed && w[0].at == 0x160 && w[0].size == 32,
+              "SXD: a wave in its own file's SXDS block");
+        check(!cr3::parseSxdWaves(snd3(true, 33), w), "SXD: a wave past its SXDS block refused");
+        check(cr3::parseSxdWaves(snd3(false, 32), w) && w.size() == 1 && w[0].streamed && w[0].at == 0x60,
+              "SXD: a wave streamed from another file");
+    }
+    // a Field row by its layout, the Vita's (4-byte pointers, packed) and the 64-bit releases' (8, aligned)
+    for (const bool wide : {false, true}) {
+        cr3::gWideAnimations = wide;
+        const size_t ptr = wide ? 8 : 4, names = wide ? 24 : 20, after = names + 2 * ptr, size = wide ? 72 : 56;
+        Bytes d{'E', 'X', 'P', 'A'};
+        const auto add = [&d](uint32_t v) { d.resize(d.size() + 4), le32(d, d.size() - 4, v); };
+        add(1), add(8), d.insert(d.end(), {'F', 'i', 'e', 'l', 'd', 0, 0, 0}), add(uint32_t(size)), add(1);
+        if (d.size() % 8 && wide) add(0);
+        const size_t row = d.size();
+        d.resize(row + size, 0xcc);
+        le32(d, row, 3), le32(d, row + 16, 0xffffffffu);
+        le32(d, row + after, 1), le32(d, row + after + 4, 1), le32(d, row + after + 8, 4), le32(d, row + after + 12, 0x40000000u);
+        le32(d, row + after + 24, 0x00020000u);
+        d.insert(d.end(), {'C', 'H', 'N', 'K'}), add(2);
+        for (const auto& [at, text] : {std::pair<size_t, const char*>{names, "ragdoll_c115_00"}, {names + ptr, "c115a"}})
+            add(uint32_t(row + at)), add(uint32_t(std::strlen(text) + 1)), d.insert(d.end(), text, text + std::strlen(text) + 1);
+        cr3::MbeFile f;
+        cr3::MbeFile::Row r, toy;
+        const bool read = f.parse(d) && f.wide() == wide && f.table("Field") && f.row(*f.table("Field"), 0, cr3::kFieldRow, r) &&
+                          f.row(*f.table("Field"), 0, cr3::kFieldRowToy, toy);
+        check(read && r.i(0) == 3 && r.i(4) == -1 && r.s(5) == "ragdoll_c115_00" && r.s(6) == "c115a" && r.i(7) == 1 && r.i(8) == 1 &&
+                  r.i(9) == 4 && r.f(10) == 2.0f && ((toy.i(13) >> 16) & 0xff) == 2,
+              wide ? "Field: a 64-bit release's row" : "Field: a Vita row");
     }
 
     std::printf("asset bounds: %d problems\n", problems);

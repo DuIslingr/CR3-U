@@ -2080,17 +2080,17 @@ void Viewer::loadAreaNpcs(const std::string& name, const std::vector<std::string
     for (int pass = 0; pass < 2; ++pass)
         for (size_t r = 0; r < t->rows.size(); ++r) {
             cr3::MbeFile::Row row;
-            if (!f.row(*t, r, "iiiiiippiiif", row) || row.i(0) != areaNo) continue;
+            if (!f.row(*t, r, cr3::kFieldRow, row) || row.i(0) != areaNo) continue;
             const int q = row.i(4);
             if (pass == 0 ? !questActive(q) : q != -1) continue;
-            if (seenGimmicks.insert(row.s(6)).second) rows.push_back(row);
+            if (seenGimmicks.insert(row.s(5)).second) rows.push_back(row);
         }
     for (const cr3::MbeFile::Row& row : rows) {
-        const std::string gimmick = row.s(6), model = row.s(7);
+        const std::string gimmick = row.s(5), model = row.s(6);
         if (gimmick.compare(0, 8, "ragdoll_") != 0) continue;
-        if (row.f(11) > 0)
+        if (row.f(10) > 0)
             for (AreaGimmick& g : areaGimmicks)
-                if (g.function == gimmick.substr(8)) g.checkRange = row.f(11);
+                if (g.function == gimmick.substr(8)) g.checkRange = row.f(10);
         if (model.size() < 4) continue;
         // (a treasure or gift box only where its dungeon's draw gave it something - Fld2Box::Create:
         // GetTBoxData - the draws come with a level from the world select: not yet)
@@ -2137,7 +2137,7 @@ void Viewer::loadAreaNpcs(const std::string& name, const std::vector<std::string
             }
         }
         npc.box = gimmick.compare(0, 12, "ragdoll_kbox") == 0 || drawn;
-        npc.solid = row.i(9) != 0;
+        npc.solid = row.i(8) != 0;
         npc.rock = gimmick.compare(0, 13, "ragdoll_krock") == 0;
         npc.bombSwitch = gimmick.compare(0, 12, "ragdoll_bswc") == 0;
         npc.stepSwitch = gimmick.compare(0, 12, "ragdoll_fswc") == 0;
@@ -2161,8 +2161,8 @@ void Viewer::loadAreaNpcs(const std::string& name, const std::vector<std::string
                     time = keep;
                 }
         if (npc.bombSwitch && model.size() > 2) loadFigure(model.substr(0, model.size() - 2) + "03.geom", npc.alt, &err);
-        npc.blastRadius = npc.talkRange = row.f(11);
-        npc.wander = row.i(10);
+        npc.blastRadius = npc.talkRange = row.f(10);
+        npc.wander = row.i(9);
         for (const char* m : {"j001", "j002", "j003", "j004", "j005", "c112", "c127"}) // (Fld2NPCIdle2Name - Fld2NPC::Build)
             if (model.compare(0, 4, m) == 0) npc.idle2 = true;
         npc.idle2Left = 10.0f + 5.0f * float(std::rand()) / float(RAND_MAX);
@@ -3141,8 +3141,8 @@ void Viewer::drawCr3Boxes(const std::string& areaName) {
     if (const cr3::MbeFile::Table* t = field.table("Field"))
         for (size_t r = 0; r < t->rows.size(); ++r) {
             cr3::MbeFile::Row row;
-            if (!field.row(*t, r, "iiiiiippiiif", row)) continue;
-            const std::string g = row.s(6);
+            if (!field.row(*t, r, cr3::kFieldRow, row)) continue;
+            const std::string g = row.s(5);
             if (g.compare(0, 12, "ragdoll_tbox") == 0) tboxes.push_back({row.i(0), g.substr(8)});
             else if (g.compare(0, 12, "ragdoll_gbox") == 0) gboxes.push_back({row.i(0), g.substr(8)});
         }
@@ -4740,21 +4740,21 @@ void Viewer::loadMinimap(const std::string& name, const std::vector<std::string>
     for (int pass = 0; pass < 2; ++pass)
         for (size_t r = 0; r < t->rows.size(); ++r) {
             cr3::MbeFile::Row row;
-            if (!f.row(*t, r, "iiiiiippiiif", row) || row.i(0) != areaNo) continue;
+            if (!f.row(*t, r, cr3::kFieldRow, row) || row.i(0) != areaNo) continue;
             const int q = row.i(4);
             if (pass == 0 ? !questActive(q) : q != -1) continue;
-            if (seenGimmicks.insert(row.s(6)).second) rows.push_back(row);
+            if (seenGimmicks.insert(row.s(5)).second) rows.push_back(row);
         }
     for (const cr3::MbeFile::Row& row : rows) {
-        if (row.i(8) != 1 && row.i(8) != 2) continue;
-        const std::string gimmick = row.s(6);
+        if (row.i(7) != 1 && row.i(7) != 2) continue;
+        const std::string gimmick = row.s(5);
         if ((gimmick.compare(0, 12, "ragdoll_tbox") == 0 || gimmick.compare(0, 12, "ragdoll_gbox") == 0) && drawnBox(gimmick) < 0) continue;
         auto it = std::find(joints.begin(), joints.end(), gimmick);
         if (it == joints.end() && gimmick.size() > 8) it = std::find(joints.begin(), joints.end(), gimmick.substr(8));
         if (it == joints.end() || size_t(it - joints.begin()) >= world.size()) continue;
         const cr3::Mat34& m = world[size_t(it - joints.begin())];
         MinimapMark mk;
-        mk.kind = row.i(8), mk.x = m.m[3], mk.z = m.m[11];
+        mk.kind = row.i(7), mk.x = m.m[3], mk.z = m.m[11];
         mk.layer = minimapLayerAt({m.m[3], m.m[7], m.m[11]});
         mk.name = gimmick.compare(0, 8, "ragdoll_") == 0 ? gimmick.substr(8) : gimmick;
         minimapMarks.push_back(mk);
@@ -5125,15 +5125,15 @@ void Viewer::loadToyTargets(const std::string& name, const std::vector<std::stri
     for (int pass = 0; pass < 2; ++pass)
         for (size_t r = 0; r < t->rows.size(); ++r) {
             cr3::MbeFile::Row row;
-            if (!f.row(*t, r, "iiiiiippiiifiii", row) || row.i(0) != areaNo) continue;
+            if (!f.row(*t, r, cr3::kFieldRowToy, row) || row.i(0) != areaNo) continue;
             const int q = row.i(4);
             if (pass == 0 ? !questActive(q) : q != -1) continue;
-            const std::string g = row.s(6);
+            const std::string g = row.s(5);
             if (g.find("ragdoll_cam") == std::string::npos || !seen.insert(g).second) continue;
             const auto it = std::find(joints.begin(), joints.end(), g);
             if (it == joints.end() || size_t(it - joints.begin()) >= world.size()) continue;
             ToyTarget tt;
-            tt.name = g.substr(8), tt.mode = (uint32_t(row.i(14)) >> 16) & 0xff, tt.box = world[size_t(it - joints.begin())];
+            tt.name = g.substr(8), tt.mode = (uint32_t(row.i(13)) >> 16) & 0xff, tt.box = world[size_t(it - joints.begin())];
             toyTargets.push_back(tt);
             SDL_Log("area %s: toy camera target %s (mode %d) at (%.2f %.2f %.2f)", name.c_str(), tt.name.c_str(), tt.mode, tt.box.m[3], tt.box.m[7], tt.box.m[11]);
         }
