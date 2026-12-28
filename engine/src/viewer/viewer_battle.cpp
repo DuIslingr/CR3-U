@@ -533,9 +533,9 @@ void Viewer::announceCr3Effects(const cr3::Cr3Action& a) {
     showCr3ActionState(a); // (BtlStatusEffectList::Add on the direction side: the icons as the effects land)
     auto lines = [&](int id, int& single, int& multi, bool player) {
         cr3::MbeFile::Row r;
-        if (!cr3BattleTables.skill.find("StatusEffect", id, "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiii", r)) return false;
-        const int s74 = int16_t(uint32_t(r.i(29)) & 0xffff), s76 = int16_t(uint32_t(r.i(29)) >> 16);
-        const int s78 = int16_t(uint32_t(r.i(30)) & 0xffff), s7a = int16_t(uint32_t(r.i(30)) >> 16);
+        if (!cr3BattleTables.skill.find("StatusEffect", id, "iiiiiiiiiiiiiiiiiiiiiii_ipiii", r)) return false;
+        const int s74 = int16_t(uint32_t(r.i(26)) & 0xffff), s76 = int16_t(uint32_t(r.i(26)) >> 16);
+        const int s78 = int16_t(uint32_t(r.i(27)) & 0xffff), s7a = int16_t(uint32_t(r.i(27)) >> 16);
         if (s74 == -1 || s78 == -1) return false;
         single = player ? s78 : s74, multi = player ? s7a : s76;
         return true;

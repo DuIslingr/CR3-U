@@ -47,6 +47,7 @@
 // one frame (at --time; --run plays that many seconds more first, 60 frames a second) to a BMP
 // and exits.
 #include "viewer/viewer.hpp"
+#include <random>
 #include <SDL3/SDL_main.h>
 #include <csignal> // (--prepare's cancel: exit code 3)
 #include <mutex>
@@ -1086,7 +1087,7 @@ static int vitaSharedSelfTest() {
         if (!ok) ++problems, std::printf("vita shared FAILED: %s\n", what);
     };
     std::error_code ec;
-    const fs::path root = fs::temp_directory_path() / ("cr3-vita-shared-" + std::to_string(std::time(nullptr)) + "-" + std::to_string(SDL_GetTicksNS()));
+    const fs::path root = fs::temp_directory_path() / ("cr3-vita-shared-" + std::to_string(std::time(nullptr)) + "-" + std::to_string(std::random_device{}()));
     const std::string game = (root / "game").u8string() + "/", dump = (root / "dump").u8string(), v = game + "vita/", t = v + "PCSG00457/";
     const auto put = [&](const std::string& path, const char* text = "x") {
         fs::create_directories(fs::u8path(path).parent_path(), ec);
@@ -3524,7 +3525,7 @@ int main(int argc, char** argv) {
                         continue;
                     }
                     if (k == SDLK_RETURN || k == SDLK_KP_ENTER) v.tap();
-                    if (v.eventMode) continue;
+                    if (v.eventMode || v.areaMode) continue; // (an area walked: the arrows are the player's, not the model browser's below)
                     ViewFigure& f = v.fig;
                     if (v.fieldMode) {
                         if ((k == SDLK_PAGEUP || k == SDLK_PAGEDOWN) && !f.anims.empty())
