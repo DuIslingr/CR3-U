@@ -49,6 +49,7 @@
 #include "battle/glass.hpp"
 #include "battle/cr3battle.hpp"
 #include "battle/cr3rules.hpp"
+#include "battle/cr3voice.hpp"
 #include "script/gamesave.hpp"
 #include "event/runtime.hpp"
 #include "script/vm.hpp"
@@ -2029,6 +2030,7 @@ struct Viewer {
         // the special directions (CommandDirection +0x04 - BtlDirectionFactory's: 14 GeneChange, 23 StealMagic, 31 Escape,
         // 37 Rainforcement, 38 Avatar - their own steps; -1 none)
         int kind = -1;
+        int strike = -1; // (the attack it plays: `kind`, or for 4 - ChangeCommandIdToAttack - the basic attack's own)
         size_t stealShown = 0; // (a steal's: the caster's recoveries landed - PlayStealHitEffect)
         int stage = 0;         // (37: 1 the result's line up; 38: 1 white, 2 its movie, 3 after it)
         float cue = 0, pausedAt = 0; // (38: the motion's event 2; the clock its movie began at)
@@ -2048,7 +2050,24 @@ struct Viewer {
     void stepCr3StealBack(const cr3::Cr3Action& a, size_t source, float actionTime);
     void startCr3Cover(const cr3::Cr3Hit& hit, float flight);
     void announceCr3FieldToggle(const cr3::Cr3Action& a, float actionTime);
-    bool cr3GeneVoiceUsed = false; // (BtlVoiceManager::DisableCategory(0x39): a Gene Switch's voice once a battle)
+    // the fighters' voices (Cr3BattleVoices, a unit by its fighter's index; none in the arena: its commentators speak instead).
+    // Lines due later in an action - a cooperation's calls - wait in cr3VoiceQueue; cr3VictoryWait: since when a won battle
+    // has waited for its last lines (-1: not)
+    cr3::Cr3BattleVoices cr3Voices;
+    struct Cr3QueuedVoice { float at = 0; int fighter = -1, category = 0; };
+    std::vector<Cr3QueuedVoice> cr3VoiceQueue;
+    float cr3VictoryWait = -1;
+    void setupCr3Voices(bool party); // (the monsters' alone: a new wave)
+    void addCr3Voice(int fighter);
+    void sayCr3(int fighter, int category);
+    void setCr3VoiceVariant(int fighter);
+    void stepCr3Voices();
+    // an action's lists of hits (BtlDamageTargetList: one an attack): how many, and list `k`'s hits [first, second)
+    size_t cr3VoiceLists(const cr3::Cr3Action& a) const;
+    static std::pair<size_t, size_t> cr3VoiceList(size_t hits, size_t lists, size_t k);
+    void voiceCr3Command(const cr3::Cr3Action& a);
+    void voiceCr3Strike(const cr3::Cr3Action& a, size_t list);
+    void voiceCr3Hit(const cr3::Cr3Action& a, const cr3::Cr3Hit& th, size_t h, int hpAfter, int mpAfter, bool revives);
     // the damage shown (DamageInfo: btNumMenu over the target, btNumMenu_in)
     struct Cr3Popup {
         int value = 0; // (below 0: none - a word alone)

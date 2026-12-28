@@ -1203,6 +1203,7 @@ void Viewer::reinforceCr3Battle(int coupling) {
         if (!f.player) SDL_Log("battle %d: fighter %zu - monster %d, level %d, HP %d", coupling, k, f.id, f.level, f.maxHp);
     }
     cr3Drops.clear(), cr3DropsAnnounced.clear(), cr3Choices.clear(), cr3Actions.clear(), cr3Popups.clear();
+    setupCr3Voices(false);
     rollCr3Drops();
     SDL_Log("battle %d: the next wave - battle %d, %zu units", cr3Battle.coupling, coupling, cr3Battle.units.size());
     vsGetSets = 0; // (BtlSystem::CreateMonster 0x7d9960: BtlResult +0 - the get-set count - back to 0)
@@ -1219,7 +1220,7 @@ void Viewer::reinforceCr3Battle(int coupling) {
 bool Viewer::startCr3Battle(int coupling, int fieldId) {
     cr3BattleLost = false, cr3Escaped = false, cr3ScriptCommands.clear(), cr3TurnEndStep = 0, cr3DefeatPlayed = false, cr3Opening = Cr3Opening(), cr3TargetIconCycles.clear(), cr3NextCoupling = -1, cr3WaveExp = cr3WaveMoney = 0, cr3WaveDrops.clear(), cr3VictoryIn = false, cr3VictorUnit = -1, cr3VictoryDuration = 2.5f, cr3Drops.clear(), cr3Ctn = Cr3Continue(), cr3GameOverAt = -1; // (BtlSystem::Init: s_ResultParam -1)
     cr3UsedApples[0].clear(), cr3UsedApples[1].clear(), cr3ResultDropLines.clear(), cr3ResultLine.clear();
-    cr3GeneVoiceUsed = false;
+    cr3Voices.clear(1), cr3VoiceQueue.clear(), cr3VictoryWait = -1;
     clearCr3Effects();
     cr3Held.clear(), cr3StartCommand = {-1, -1}, cr3BattleUiClosed = false; // (the scripts' holds, opening command, UI)
     cr3FieldLoop = true, cr3FieldEnd = -1, cr3FieldTime = cr3FieldDrawnAt = 0;
@@ -1317,6 +1318,7 @@ bool Viewer::startCr3Battle(int coupling, int fieldId) {
         if (vs.battle == 0) requestVsComment(1, 1.0f), requestVsComment(4, 0.1f), requestVsComment(5, 0.1f);
         else playVsComment(vs.battle == 1 ? 2 : 3);
     } else vsCommentary = VsCommentary();
+    setupCr3Voices(true);
     dev->resetHistory();
     status = "battle " + std::to_string(coupling) + " on " + cr3Battle.field;
     SDL_Log("battle %d: %s, %zu units, camera size %d (%s, %.2f s)", coupling, cr3Battle.field.c_str(), cr3Battle.units.size(),
@@ -1326,6 +1328,7 @@ bool Viewer::startCr3Battle(int coupling, int fieldId) {
 
 void Viewer::updateCr3Battle(float dt) {
     cr3BattleClock += stepCr3SpellCardClock(dt);
+    stepCr3Voices();
     if (cr3Glass.running()) cr3Glass.advanceTo(cr3BattleClock - cr3GlassStart);
     if (cr3BattleEvents) { // (at the game's updates)
         cr3BattleEventClock = std::min(cr3BattleEventClock + dt, 0.25f);
@@ -1487,12 +1490,15 @@ void Viewer::updateCr3Battle(float dt) {
                     if (f.player && !f.dead()) setCr3Motion(size_t(f.unit), cr3MotionOf(2), false, true);
             }
             if (game.next.battleMusicAfter >= 0) audio.playBgm(game.next.battleMusicAfter, 0);
+            cr3VoiceQueue.clear(), cr3Voices.stopAll();
+            sayCr3(victor, cr3::Cr3BattleVoices::Victory); // (BtlUnitList::PlayVictory 0x9d6ed0)
             SDL_Log("battle: victory camera ready (unit %d, %.2f s)", cr3VictorUnit, cr3VictoryDuration);
         }
     } else if (cr3BattleStage == Cr3BattleStage::Won) {
         // (BtlSysStateAction::phaseVictory: CheckFinishMotion on the solo victory camera, then
-        // result unless story flag 5051 - DAT_014cfb67 bit 3 - is on, as for the ship's battles)
-        if (!scripted && cr3BattleClock - cr3StageStart >= cr3VictoryDuration) {
+        // result unless story flag 5051 - DAT_014cfb67 bit 3 - is on, as for the ship's battles; phaseVictory 0x9cfc50:
+        // not before the voices are over, tapped or not)
+        if (!scripted && cr3BattleClock - cr3StageStart >= cr3VictoryDuration && !cr3Voices.speaking()) {
             if (vs.screen == 5) vsBattleOver(true); // (VS: its score - VsColosseumResultMenu)
             else if (game.flag(5051)) endCr3Battle();
             else enterCr3Result();
@@ -2842,12 +2848,171 @@ bool Viewer::finishCr3SpellHandoff(const cr3::Cr3Action& action, size_t source, 
 }
 
 // BtlDirection plays the source motion and shows the hits under the attack camera.
+// The fighters' voices (Cr3BattleVoices): none with commentators (BtlBootParam +0x34 - the arena), whose AddTable is skipped too
+void Viewer::setupCr3Voices(bool party) {
+    if (party) {
+        const char* fixedSeed = SDL_getenv("CR3_BATTLE_SEED");
+        cr3Voices.clear(fixedSeed ? uint32_t(std::strtoul(fixedSeed, nullptr, 10)) : uint32_t(SDL_GetTicks()));
+        cr3Voices.hooks = {[this](const std::string& n) { if (audio.hasVoice(n)) audio.playVoice(n); }, // (j001 has no victory 605)
+                           [this](const std::string& n) { audio.stopVoice(n); },
+                           [this](const std::string& n) { return audio.playingNamed(n); }, [this](int f) { return game.flag(f); }};
+    }
+    if (vs.screen == 5) return;
+    for (size_t k = 0; k < cr3Rules.fighters.size(); ++k)
+        if (party || !cr3Rules.fighters[k].player) addCr3Voice(int(k)); // (CreateMonster 0x7d9960: the party's own stay as they are)
+}
+
+void Viewer::addCr3Voice(int fi) {
+    if (vs.screen == 5 || fi < 0 || size_t(fi) >= cr3Rules.fighters.size()) return;
+    const cr3::Cr3Fighter& f = cr3Rules.fighters[size_t(fi)];
+    cr3Voices.add(fi, cr3BattleTables, f.player, f.id, cr3Battle.coupling);
+}
+
+void Viewer::sayCr3(int fi, int category) {
+    if (cr3Voices.empty() || category <= 0 || fi < 0 || size_t(fi) >= cr3Rules.fighters.size()) return;
+    setCr3VoiceVariant(fi);
+    if (cr3Voices.say(fi, category)) SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "battle %.2f s: fighter %d speaks - category %d", cr3BattleClock, fi, category);
+}
+
+void Viewer::setCr3VoiceVariant(int fi) {
+    // (TakeStatusEffectToDirection 0x9b4d10 / RemoveTransformation 0x9dffd0: the lines of a transformation - kinds 63, 64)
+    cr3::Cr3Fighter seen = cr3Rules.fighters[size_t(fi)];
+    if (!seen.player) seen.effects.clear(); // (the monsters have the one variant)
+    else if (size_t(fi) < cr3EffectsShown.size()) {
+        seen.effects.clear();
+        for (int e : cr3EffectsShown[size_t(fi)]) seen.effects.push_back({e, 1});
+    }
+    cr3Voices.setVariant(fi, cr3Rules.hasKind(seen, 63) ? 1 : cr3Rules.hasKind(seen, 64) ? 2 : 0);
+}
+
+void Viewer::stepCr3Voices() {
+    for (size_t k = 0; k < cr3VoiceQueue.size();) {
+        if (cr3BattleClock < cr3VoiceQueue[k].at) {
+            ++k;
+            continue;
+        }
+        const Cr3QueuedVoice due = cr3VoiceQueue[k];
+        cr3VoiceQueue.erase(cr3VoiceQueue.begin() + std::ptrdiff_t(k));
+        sayCr3(due.fighter, due.category);
+    }
+}
+
+size_t Viewer::cr3VoiceLists(const cr3::Cr3Action& a) const {
+    size_t most = 0;
+    for (const cr3::Cr3Hit& th : a.targets) most = std::max(most, th.hits.size());
+    if (cr3ActionPlay.strike == 1) return std::max(cr3ActionPlay.timing.motions.size(), size_t(1)); // (an attack a motion)
+    cr3::Cr3Command c;
+    const int repeat = a.command >= 0 && cr3Rules.command(a.command, c) ? c.repeat : 1;
+    return std::clamp(size_t(std::max(repeat, 1)), size_t(1), std::max(most, size_t(1)));
+}
+
+std::pair<size_t, size_t> Viewer::cr3VoiceList(size_t hits, size_t lists, size_t k) { // (actionTiming's shares)
+    size_t from = 0, left = hits;
+    for (size_t i = 0; i < lists; ++i) {
+        const size_t n = left / (lists - i);
+        if (i == k) return {from, from + n};
+        from += n, left -= n;
+    }
+    return {hits, hits};
+}
+
+// BtlDamageChunk::PlayCommandVoice 0x97e054 - the command's category, CommandDirection +0x6c - by the directions that call it
+// (their vPlay), and PlaySourceVoice by the attacks'. A cooperation: each partner calls the leader - PlayCooperation 0x97a69c,
+// one a cooperation effect; those effects aren't drawn here, so half a second apart -, then the leader's own 0x16
+void Viewer::voiceCr3Command(const cr3::Cr3Action& a) {
+    using V = cr3::Cr3BattleVoices;
+    if (cr3Voices.empty() || a.source < 0 || a.command < 0) return;
+    static constexpr int kSpoken[] = {0, 5, 6, 7, 8, 9, 10, 11, 12, 15, 20, 22, 23, 25, 26, 30, 32, 33, 34, 35, 36, 38, 39};
+    const int kind = cr3ActionPlay.kind;
+    float lead = 0;
+    if (a.cooperated()) {
+        const cr3::Cr3Fighter& leader = cr3Rules.fighters[size_t(a.source)];
+        for (size_t k = a.partners.size(); k-- > 0;) { // (the last of them first)
+            if (leader.player && leader.id >= 1 && leader.id <= 6) cr3VoiceQueue.push_back({cr3BattleClock + lead, a.partners[k], V::PartnerCall + leader.id});
+            lead += 0.5f;
+        }
+    }
+    if (std::find(std::begin(kSpoken), std::end(kSpoken), kind) != std::end(kSpoken)) {
+        cr3::MbeFile::Row dir;
+        if (a.cooperated()) cr3VoiceQueue.push_back({cr3BattleClock + lead, a.source, V::Cooperation});
+        else if (cr3BattleTables.direction.find("CommandDirection", a.command, "iiiifii_piiiiifffffffiifffi", dir)) sayCr3(a.source, dir.i(25));
+    }
+    stepCr3Voices();
+}
+
+// BtlDamageChunk::PlaySourceVoice 0x97e024 / BtlDamageTargetList::PlayVoice 0x981a0c: the attacker as an attack begins, by what
+// it will do - the battle's last blow, a finishing blow, a critical, a hit; nothing where it is blocked or misses
+void Viewer::voiceCr3Strike(const cr3::Cr3Action& a, size_t list) {
+    using V = cr3::Cr3BattleVoices;
+    if (cr3Voices.empty() || a.source < 0) return;
+    if (list == 0 && a.combo) return sayCr3(a.source, V::Combo);
+    const size_t lists = cr3VoiceLists(a);
+    bool finishing = false, blocked = false, critical = false, landed = false, kills = false;
+    for (const cr3::Cr3Hit& th : a.targets) {
+        const auto [from, to] = cr3VoiceList(th.hits.size(), lists, list);
+        for (size_t h = from; h < to && h < th.flags.size(); ++h) {
+            landed |= !(th.flags[h] & 4), critical |= (th.flags[h] & 1) != 0, blocked |= (th.flags[h] & 8) != 0;
+            finishing |= th.killed && h + 1 == th.hits.size();
+        }
+        kills |= th.killed;
+    }
+    // (BtlDamageTargetList::SetVictory, +0x60: the last attack of the action that leaves one side fallen)
+    bool last = kills && list + 1 == lists && cr3Rules.outcome() != 0;
+    for (size_t k = cr3ActionAt + 1; last && k < cr3Actions.size(); ++k)
+        for (const cr3::Cr3Hit& th : cr3Actions[k].targets) last &= !th.killed;
+    if (last) sayCr3(a.source, V::LastBlow);
+    else if (finishing) sayCr3(a.source, V::FinishingBlow);
+    else if (blocked) return;
+    else if (critical) sayCr3(a.source, V::Critical);
+    else if (landed) sayCr3(a.source, V::Hit);
+}
+
+// A hit as it lands: BtlDamageTarget::PlayReflectEffect 0x986f28 - the attacker whose own attack came back -, then
+// TakeDamageToDirection 0x9b42a0 - PlayByDamage -, then on an attack's first hit PlayDamage 0x9832c8: the attacker over one that
+// missed or was blocked, the target that dodged or blocked it
+void Viewer::voiceCr3Hit(const cr3::Cr3Action& a, const cr3::Cr3Hit& th, size_t h, int hpAfter, int mpAfter, bool revives) {
+    using V = cr3::Cr3BattleVoices;
+    if (cr3Voices.empty() || h >= th.hits.size() || th.target < 0) return;
+    const cr3::Cr3Fighter& t = cr3Rules.fighters[size_t(th.target)];
+    const uint8_t flags = h < th.flags.size() ? th.flags[h] : 0;
+    if (th.reflectedFrom >= 0 && h == 0) sayCr3(a.source, V::Reflected);
+    V::Damage d;
+    d.hp = -th.hits[h], d.mp = h < th.mpHits.size() ? -th.mpHits[h] : 0;
+    d.hpAfter = hpAfter, d.maxHp = t.maxHp, d.mpAfter = mpAfter, d.maxMp = t.maxMp;
+    d.landed = !(flags & 4), d.self = a.source == th.target, d.revives = revives;
+    d.finishing = th.killed && h + 1 == th.hits.size();
+    cr3::MbeFile::Row dir;
+    if (a.command < 0 || !cr3BattleTables.direction.find("CommandDirection", a.command, "iiiifii_piiiiifffffffiifffii", dir)) return;
+    d.category = dir.i(26);
+    setCr3VoiceVariant(th.target);
+    cr3Voices.hurt(th.target, d);
+    if (a.source < 0 || th.reflectedFrom >= 0) return;
+    const size_t lists = cr3VoiceLists(a);
+    size_t from = h + 1, to = 0;
+    for (size_t k = 0; k < lists && from != h; ++k) std::tie(from, to) = cr3VoiceList(th.hits.size(), lists, k);
+    if (from != h || to <= from) return;
+    bool missed = true;
+    for (size_t k = from; k < to && k < th.flags.size(); ++k) missed &= (th.flags[k] & 4) != 0;
+    if (missed || (flags & 8)) sayCr3(a.source, V::NoEffect);
+    if (missed && cr3Rules.fighters[size_t(a.source)].player != t.player) sayCr3(th.target, V::Dodged);
+    else if (flags & 16) sayCr3(th.target, V::BlockedBySkill);
+    else if (flags & 8) sayCr3(th.target, V::Blocked);
+}
+
 void Viewer::startCr3Action() {
     endCr3LastAttack(); // (the next direction's camera: the last one's undone)
     if (cr3ActionAt >= cr3Actions.size() || cr3ForcedEnd >= 0) return endCr3Actions(); // (a script's forced end: after the direction)
     const cr3::Cr3Action& a = cr3Actions[cr3ActionAt];
     cr3ActionStart = cr3BattleClock;
     cr3ActionPlay = Cr3ActionPlay();
+    cr3VoiceQueue.clear();
+    const auto geneSwitch = [&](size_t k) {
+        cr3::MbeFile::Row d;
+        return k < cr3Actions.size() && cr3Actions[k].command >= 0 && cr3BattleTables.direction.find("CommandDirection", cr3Actions[k].command, "ii", d) && d.i(1) == 14;
+    };
+    // (ResetDisablement 0x9adea8. Gene switches in a row are one moment in the original - BtlGeneChangeDirection::vPlay
+    // 0x98fcbc starts the next before it speaks -: one of them speaks, here the first)
+    if (!(cr3ActionAt > 0 && geneSwitch(cr3ActionAt) && geneSwitch(cr3ActionAt - 1))) cr3Voices.nextAction();
     {
         int sum = 0;
         for (const cr3::Cr3Action& x : {cr3Actions[cr3ActionAt]})
@@ -2916,6 +3081,7 @@ void Viewer::startCr3Action() {
         }
     }
     if (startCr3SpecialAction(a, su, c)) return;
+    voiceCr3Command(a);
     size_t mostHits = 0;
     for (const cr3::Cr3Hit& target : a.targets) mostHits = std::max(mostHits, target.hits.size());
     cr3ActionPlay.directionCommand = cr3BattleTables.directionCommand(a.command, s.attackCommand);
@@ -2948,6 +3114,10 @@ void Viewer::startCr3Action() {
         cr3ActionPlay.end = std::max(length, 0.1f);
     }
     cr3ActionPlay.timing = std::move(timing);
+    if (cr3::MbeFile::Row d; cr3ActionPlay.kind == 4 && cr3BattleTables.direction.find("CommandDirection", cr3ActionPlay.directionCommand, "ii", d)) cr3ActionPlay.strike = d.i(1);
+    else cr3ActionPlay.strike = cr3ActionPlay.kind;
+    if (const int k = cr3ActionPlay.strike; k == 1 || k == 2 || k == 15 || (k == 3 && std::none_of(a.targets.begin(), a.targets.end(), [](const cr3::Cr3Hit& th) { return th.coveredFrom >= 0; })))
+        voiceCr3Strike(a, 0); // (a covered shot's direction - BtlShotCoverDirection - says nothing)
     if (cr3ActionPlay.kind == 21 || showHide) {
         // (BtlExpansionMeleeDirection::vPlay 0x997f84: openAnnounce(1.0), generateEffectTiming - the hits by its effect's groups -,
         // bt01 in place, playCameraByType - +0x0c, 0 -; at bt01's end bo04, then the stay: stepCr3Action. Show / Hide: bt01 / bt02,
@@ -2996,6 +3166,7 @@ void Viewer::stepCr3Action() {
     const auto& timing = cr3ActionPlay.timing;
     if (cr3ActionPlay.kind == 37) stepCr3Reinforcement(a, t);
     while (cr3ActionPlay.nextMotion < timing.motions.size() && t >= timing.motions[cr3ActionPlay.nextMotion].time) {
+        if (cr3ActionPlay.strike == 1) voiceCr3Strike(a, cr3ActionPlay.nextMotion); // (a melee's next attack)
         const auto& next = timing.motions[cr3ActionPlay.nextMotion++];
         const std::string motion = cr3MotionOf(next.type);
         setCr3Motion(source, motion, false, cr3ActionPlay.melee);
@@ -3038,6 +3209,7 @@ void Viewer::stepCr3Action() {
             // (BtlDamageUI::Draw: a miss its word alone - kind 1 -, a critical its number and
             // kind 5)
             if (flags & 3) SDL_Log("battle %.2f s: %s%s", cr3BattleClock, (flags & 1) ? "critical " : "", (flags & 2) ? "down" : "");
+            voiceCr3Hit(a, th, h, shown, size_t(th.target) < cr3MpShown.size() ? cr3MpShown[size_t(th.target)] : 0, shownBefore <= 0 && shown > 0);
             if (flags & 4) {
                 SDL_Log("battle %.2f s: miss", cr3BattleClock);
                 cr3Popups.push_back({-1, unitPoint(tu, "DummyDP01", 1.2f), cr3BattleClock, 1});
@@ -3195,12 +3367,12 @@ bool Viewer::startCr3SpecialAction(const cr3::Cr3Action& a, size_t su, const cr3
     if (play.kind == 14) {
         // BtlGeneChangeDirection::vPlay 0x98fcbc: playCameraByType (+0x0c 2), playSingleEffect - +0x2c, 51 be005card04, on
         // itself -, BtlDamageChunk::AnnounceGeneChanged 0x97cd38: the command's name for 1.0 s (startCr3Action's), then
-        // BtlVoiceUtility::Play(source, 0x39) and DisableCategory(0x39) - once a battle. No motion
+        // BtlVoiceUtility::Play(source, 0x39) and DisableCategory(0x39) - until the next direction. No motion
         playCr3CameraType(camera, a, su);
         play.end = 1.0f;
         if (row)
             if (Cr3Fx* fx = spawnCr3Effect(dir.i(9), cr3EffectPoint(su, dir.i(11)), 1)) play.end = std::max(play.end, fx->animLength);
-        if (!cr3GeneVoiceUsed) cr3GeneVoiceUsed = true, SDL_Log("battle: a gene switch's voice category 57 - once a battle (no category voices played)");
+        sayCr3(a.source, cr3::Cr3BattleVoices::GeneSwitch), cr3Voices.disable(cr3::Cr3BattleVoices::GeneSwitch);
         SDL_Log("battle %.2f s: a gene switch - command %d by fighter %d (camera %d, effect %d)", cr3BattleClock, a.command, a.source, camera, row ? dir.i(9) : -1);
         return true;
     }
@@ -3279,6 +3451,7 @@ void Viewer::reinforceCr3Slot(int fi, int monster) {
     loadCr3BattleUnits(su, su + 1);
     setCr3Motion(su, "bb01", true);
     cr3BattleUnits[su].opacity.begin(cr3BattleClock, 0, 1, 1.0f);
+    addCr3Voice(fi);
     rollCr3Drops();
     SDL_Log("battle %.2f s: reinforcements - fighter %d is monster %d now (%s)", cr3BattleClock, fi, monster, cr3Battle.units[su].figure.c_str());
 }
@@ -3446,8 +3619,10 @@ void Viewer::stepCr3SourcelessAction(const cr3::Cr3Action& a) {
             if (d != 0) cr3Popups.push_back({std::abs(d), dp, cr3BattleClock, 0, d < 0 ? 3 : 0});
             if (mpD != 0) cr3Popups.push_back({std::abs(mpD), d != 0 ? cr3::Vec3{dp[0], dp[1] - 0.35f, dp[2]} : dp, cr3BattleClock, 0, 4});
             if (!assist) cr3HitEffects(a.command, 0, tu, false);
+            const bool revives = cr3HpShown[size_t(th.target)] <= 0 && th.hpAfter > 0;
             cr3HpShown[size_t(th.target)] = th.hpAfter;
             if (size_t(th.target) < cr3MpShown.size()) cr3MpShown[size_t(th.target)] = th.mpAfter;
+            if (!th.hits.empty()) voiceCr3Hit(a, th, 0, th.hpAfter, th.mpAfter, revives);
             if (th.hpAfter > 0 && cr3BattleUnits[tu].knockedOut) restoreCr3Unit(tu); // (a revive)
             else if (th.killed && !cr3BattleUnits[tu].knockedOut) rollCr3Drop(th.target), knockOutCr3Unit(tu);
         }
@@ -3517,6 +3692,7 @@ void Viewer::stepCr3Opening() {
             cr3EffectsShown[size_t(fi)].clear();
             for (const auto& e : f.effects) cr3EffectsShown[size_t(fi)].push_back(e.first);
         }
+        sayCr3(fi, dir.i(25)); // (BtlOpeningDirectionParam::Play 0x998900)
         line += " " + std::to_string(fi) + ":" + std::to_string(cmd) + " (effect " + std::to_string(dir.i(9)) + ", voice " + std::to_string(dir.i(25)) + ")";
     }
     o.roundEnd = cr3BattleClock + longest; // (VUpdate: every effect of the round at its event 5)
@@ -3556,6 +3732,14 @@ void Viewer::endCr3Actions() {
         return endCr3Battle();
     }
     const int outcome = cr3ForcedEnd == 0 ? 1 : cr3Rules.outcome(); // (Battle.ForceVictory)
+    if (outcome == 1 && cr3Voices.speaking()) { // (phaseVictoryEventStart 0x9cfb38: the lines still spoken first, 10 s at most)
+        if (cr3VictoryWait < 0) cr3VictoryWait = cr3BattleClock;
+        if (cr3BattleClock - cr3VictoryWait < 10.0f) {
+            cr3ActionAt = cr3Actions.size(), cr3BattleStage = Cr3BattleStage::Action; // (stepCr3Action: here again)
+            return;
+        }
+    }
+    cr3VictoryWait = -1;
     cr3ForcedEnd = -1;
     closeCr3Totals(); // (phaseCheck 0x009cfaa0, phaseVictoryEventStart, phaseDefeatEventStart: BtlTotalDamageUI::Close)
     if (outcome != 0) stopCr3Auto(outcome == 1 ? "won" : "lost"); // (BtlSysStateAction::phaseCheck 0x9cfaa0: StopAuto)

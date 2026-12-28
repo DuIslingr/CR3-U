@@ -698,11 +698,12 @@ int vsScoreSelfTest() {
         check(v.vs.scoreStage == 6 && v.vs.scoreDrain == 30, "all drained after 30 updates");
         v.tapVsScore();
         check(v.vs.scoreStage == 7, "a second tap: the panel out");
-        Viewer w;
+        // (on the heap: a Viewer is ~260 KB, and three on the stack pass Windows' 1 MB)
+        const auto wp = std::make_unique<Viewer>(), dp = std::make_unique<Viewer>();
+        Viewer &w = *wp, &d = *dp;
         w.vs.screen = 6, w.vs.scoreLines = 0, w.vs.scoreStage = 0, w.vs.stageAt = w.uiClock;
         for (int k = 0; k < 40; ++k) w.uiClock += 1.0f / 60.0f, w.stepVsScore(1.0f / 60.0f);
         check(w.vs.scoreStage == 6, "no bonuses: no lines, straight to the closing tap");
-        Viewer d;
         d.vs.screen = 6, d.vs.scoreLines = 1, d.vs.lineBonus[0] = 30, d.vs.scoreStage = 4;
         d.tapVsScore(), d.tapVsScore();
         d.uiClock += 1.0f / 60.0f, d.stepVsScore(1.0f / 60.0f);

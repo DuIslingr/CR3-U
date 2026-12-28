@@ -17,7 +17,7 @@ or, with a save, carries on from it. What works today:
   monsters; **saving** with the field's Save button and where the game saves by itself - entering
   areas, after battles (12 slots, in the profile folder)
 - **Battles**: the glass break, the get-set menu, commands, genes and items, the break gauge,
-  criticals, downs and combos, status effects, hit effects, the battle scripts, announcements,
+  criticals, downs and combos, status effects, hit effects, the fighters' voices, the battle scripts, announcements,
   escape, the result - EXP into the worn genes, money, monster drops - and the continue and game over
 - **Menus**: the camp (items, equipment, status, Gene Swap, gifts), the gene lab (combine, enhance,
   sell, the repository), town shops, the Space Port's quests, the world select, My Page, the Gene

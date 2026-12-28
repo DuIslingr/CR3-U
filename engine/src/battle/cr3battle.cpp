@@ -92,6 +92,8 @@ bool Cr3BattleTables::load(const MvglArchive& a, std::string* error) {
     readTable(a, "battle_anim.mbe", battleAnim, nullptr);
     readTable(a, "effect.mbe", effect, nullptr);
     readTable(a, "locator.mbe", locator, nullptr);
+    readTable(a, "char_voice.mbe", charVoice, nullptr);
+    readTable(a, "mon_voice.mbe", monVoice, nullptr);
     return readTable(a, "model.mbe", model, error) && readTable(a, "mon_para.mbe", monster, error) &&
            readTable(a, "mon_cop.mbe", coupling, error) && readTable(a, "battle_field.mbe", field, error) &&
            readTable(a, "battle.mbe", battle, error) && readTable(a, "char_para.mbe", character, error) &&
@@ -125,6 +127,12 @@ int Cr3BattleTables::directionCommand(int commandId, int basicAttack) const {
     MbeFile::Row commandRow;
     // BtlDirectionManager::CreateDirection substitutes the attack direction for kind 4.
     return direction.find("CommandDirection", commandId, "ii", commandRow) && commandRow.i(1) == 4 ? basicAttack : commandId;
+}
+
+void Cr3BattleTables::voiceNumbers(int id, int (&out)[2]) const {
+    MbeFile::Row row;
+    const bool found = coupling.find("Coupling", id, "i_ip_ip_ipiiiifii", row); // (kCoupling and the two after it)
+    out[0] = found ? row.i(12) : -1, out[1] = found ? row.i(13) : -1;
 }
 
 std::string Cr3BattleTables::victoryCamera(int modelId) const {

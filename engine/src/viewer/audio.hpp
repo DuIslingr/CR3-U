@@ -33,6 +33,8 @@ public:
     bool playingNamed(const std::string& name) const;  // (an effect or a voice)
     bool voicePlaying() const;                          // (any voice still speaking - silent ones by their length)
     int playVoice(const std::string& name);
+    void stopVoice(const std::string& name);
+    bool hasVoice(const std::string& name) const; // (in this release)
     void close();
     // every frame: the music's stream topped up, fades on by `dt`, finished clips freed
     void update(float dt);

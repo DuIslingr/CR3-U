@@ -87,6 +87,7 @@ add_library(cr3core STATIC
     src/battle/rules.cpp
     src/battle/cr3battle.cpp
     src/battle/cr3rules.cpp
+    src/battle/cr3voice.cpp
     src/battle/motion.cpp
     src/battle/camera.cpp
     src/battle/script.cpp
@@ -598,6 +599,9 @@ if(NOT ANDROID AND NOT IOS)
     add_executable(battle-target-tests tools/battle_target_test.cpp)
     target_link_libraries(battle-target-tests PRIVATE cr3core SDL3::SDL3)
     add_test(NAME battle-target-side COMMAND battle-target-tests)
+    add_executable(battle-voice-tests tools/battle_voice_test.cpp)
+    target_link_libraries(battle-voice-tests PRIVATE cr3core SDL3::SDL3)
+    add_test(NAME battle-voice COMMAND battle-voice-tests)
     target_link_libraries(vita-import-tests PRIVATE cr3core SDL3::SDL3)
     add_test(NAME vita-import COMMAND vita-import-tests)
     find_package(Threads REQUIRED)
