@@ -55,7 +55,7 @@ engine behind *Chaos Rings II* (Media.Vision's MVGL, with compiled Squirrel scri
 | The story | The title, the prologue and the first chapter play through to the first real dungeon: towns and dungeons, random encounters, battles, the camp, the gene lab, shops, quests, saving, movies and the story's voices. Much of the later story hasn't been tested yet. |
 | Still missing | In battle, the boosts from Cheet items (a kind of potion). Much of the later story hasn't been checked yet, so there may be other gaps. |
 | Online features | Work offline, as the Vita's own rules for them do. CR3-U never contacts Square Enix's servers. |
-| Downloads | [The latest release](https://github.com/DuIslingr/CR3-U/releases/latest) (v0.8.2) has builds for every system above, and the game is listed on RecompLauncher. |
+| Downloads | [The latest release](https://github.com/DuIslingr/CR3-U/releases/latest) (v0.8.3) has builds for every system above, and the game is listed on RecompLauncher. |
 | New, lightly tested | The portable `user/` folder and RecompLauncher support (since v0.7.5). |
 
 Details, part by part: [docs/STATUS.md](docs/STATUS.md). Reports from every system are welcome in
@@ -216,17 +216,12 @@ single run ([Command line](#command-line)).
 | Swap ○ and × | which controller button confirms |
 | Lock Orientation | phones: keep the current landscape direction |
 
-**FSR 4** (AMD RX 6000 or later, on Linux and Windows) needs AMD's own files, which can't be included. Put these in
-`fsr4/` in the game folder (its `README.txt` has the links):
+**FSR 4** (AMD RX 6000 or later) comes with the Linux and Windows downloads, in the `fsr4/` folder: AMD's own files from its
+[FSR SDK 2.4](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v2.4.0), and on Linux
+[ffx-vk-linux](https://github.com/DuIslingr/ffx-vk-linux), which runs them natively, without Wine. `amdvkffx64.dll` from AMD's
+Windows driver package can go there too; the folder's `README.txt` says when.
 
-- `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` from AMD's
-  [FSR SDK 2.4](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v2.4.0)
-  (`Kits/FidelityFX/signedbin/`)
-- `amdvkffx64.dll` from the AMD Software: Adrenalin Edition 26.10.1 (or later) driver package
-- on Linux also `libffx_vk_linux.so` from [ffx-vk-linux](https://github.com/DuIslingr/ffx-vk-linux), which runs AMD's
-  DLLs natively, without Wine
-
-Without them the option shows "(n/a)" with the reason, and FSR 3.1 is used. `CR3_FSR4_DIR` points elsewhere.
+Where FSR 4 can't run, the option shows "(n/a)" with the reason, and FSR 3.1 is used. `CR3_FSR4_DIR` points elsewhere.
 
 **DLSS** isn't in the release builds: NVIDIA's library can't ship with GPL code. You can build it in yourself, for
 your own use ([docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).

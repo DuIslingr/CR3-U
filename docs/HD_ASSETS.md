@@ -139,17 +139,16 @@ skinning and animation work as before. From the next scene on; kept in settings.
 The game's own upscaler is AMD's FSR 3.1.6, built from AMD's open source, on every system. On
 Linux and Windows with an AMD GPU (RX 6000 series or later) **FSR 4** - AMD's machine-learning
 upscaler, FSR Upscaling 4.1.2 - is an Upscaler choice too (Options > Graphics, or `--upscaler fsr4`),
-once its files are in `fsr4/` in the game folder. AMD ships FSR 4 for Vulkan only as its own signed
-Windows DLLs, whose licence allows them to be passed on in that form under AMD's terms alone, so
-they aren't included:
+from its files in `fsr4/`, which the Linux and Windows downloads carry (`packaging/fsr4.sh` fetches them
+for a build of your own):
 
-- `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` from AMD's FSR SDK 2.4
-  (`Kits/FidelityFX/signedbin/` in its [release](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v2.4.0));
-- `amdvkffx64.dll`, FSR 4 itself, from AMD Software: Adrenalin Edition 26.10.1 or later (the Windows
-  driver package: `Packages/Drivers/Display/WT6A_INF/B*/` inside the installer). Without it AMD's SDK
-  offers only FSR 3.1, and the game says so;
+- `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` from AMD's
+  [FSR SDK 2.4](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases/tag/v2.4.0) (MIT);
 - on Linux, `libffx_vk_linux.so` from [ffx-vk-linux](https://github.com/DuIslingr/ffx-vk-linux) (MIT),
-  which maps AMD's DLLs natively - no Wine. Windows loads them as they are.
+  which maps AMD's DLLs natively - no Wine. Windows loads them as they are;
+- optional, not included: `amdvkffx64.dll` from AMD Software: Adrenalin Edition 26.10.1 or later (the
+  Windows driver package: `Packages/Drivers/Display/WT6A_INF/B*/` inside the installer). Its FSR 4 is
+  used when it is there.
 
 The log says which FSR AMD's SDK picked (`FSR 4.1.2: AMD's upscaler from ...`). FSR 4 costs about
 2 ms a frame at 1440p on an RX 7900 XTX. `CR3_FSR4_DIR` points at the files elsewhere.

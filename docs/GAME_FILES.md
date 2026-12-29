@@ -88,8 +88,8 @@ the program - it finds it by itself. The game folder is:
 │                                    language (after --font / CR3_FONT; a translation's own font doesn't replace it),
 │                                    the others fill in the characters it lacks ahead of the system's; empty: as before
 ├── fsr4/                            AMD FSR 4 (optional; Linux and Windows, an AMD GPU): AMD's amd_fidelityfx_loader_vk.dll
-│                                    and amd_fidelityfx_upscaler_vk.dll (FSR SDK 2.4), the driver's amdvkffx64.dll
-│                                    (AMD Software 26.10.1+), and on Linux ffx-vk-linux's libffx_vk_linux.so: "FSR 4"
+│                                    and amd_fidelityfx_upscaler_vk.dll (FSR SDK 2.4), on Linux also ffx-vk-linux's
+│                                    libffx_vk_linux.so; optional: the driver's amdvkffx64.dll (AMD Software 26.10.1+): "FSR 4"
 └── textures/
     ├── export/                         written by --export-textures: the pictures to upscale (<hash>.png)
     └── hd/                             read by the game: the upscaled pictures (<hash>.png or .crhd)
