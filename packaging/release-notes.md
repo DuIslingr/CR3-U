@@ -1,4 +1,4 @@
-# CR3-U v0.8.2
+# CR3-U v0.8.3
 
 The fighters speak in battle, copies from the Vita get their people, treasure boxes and sound effects back, and saves
 from the iPhone / iPad game can be imported. Since [v0.8.1](https://github.com/DuIslingr/CR3-U/releases/tag/v0.8.1);
@@ -13,6 +13,11 @@ everything in its notes still applies.
   save files (`data001.bin` to `data003.bin`) as well as the Vita's. Your current saves are backed up first.
   [docs/VITA_SAVES.md](https://github.com/DuIslingr/CR3-U/blob/platforms/docs/VITA_SAVES.md#ios-saves) says which
   files to copy.
+- **FSR 4 is included:** the Linux and Windows downloads now come with AMD's FSR 4.1.2 files, so an AMD RX 6000
+  or later can use it straight away: **Options > Graphics > Upscaler > FSR 4**. The Windows driver file it used to
+  need is now optional. It is tested on Linux with an RX 7900 XTX.
+- **FSR 4 on the RX 9000 series, on Linux:** the game now turns on what these cards need and includes the fix for
+  their shaders. It hasn't been tried in this game on one of these cards yet; reports are welcome.
 
 ## Fixed
 
