@@ -1,46 +1,28 @@
-# CR3-U v0.8.1
+# CR3-U v0.8.2
 
-Vita3K texture packs now convert inside the game: no Python and no command line, on desktops and
-phones alike, and battles follow more of the game's damage rules. Since [v0.8.0](https://github.com/DuIslingr/CR3-U/releases/tag/v0.8.0); everything in its
-notes still applies.
+The fighters speak in battle, copies from the Vita get their people, treasure boxes and sound effects back, and saves
+from the iPhone / iPad game can be imported. Since [v0.8.1](https://github.com/DuIslingr/CR3-U/releases/tag/v0.8.1);
+everything in its notes still applies.
 
 ## New
 
-- **Vita3K texture packs, in the game:** put a pack for the Vita release (PCSG00500) into
-  `textures/vita3k/` in the game folder, as the `.zip`, `.7z` or `.rar` you downloaded or its `.dds`
-  files, and start the game. The first start converts it before the title, with a progress bar and a
-  Cancel button (a few minutes for a pack of 4,000 files), then turns HD Textures on. A start after
-  that doesn't convert it again unless the pack changes
-  ([#14](https://github.com/DuIslingr/CR3-U/issues/14)).
-- **Picking a pack on a phone:** Android 11 and later have no folder you can put the pack in, so
-  **Options > Graphics > Vita3K Texture Pack** opens the system's file picker instead. The pack is
-  copied into the game and converted while you play; the row shows how far it is, and pressing it
-  again cancels. It needs room for the pack's copy and the pictures (about 6 GB for a 2.3 GB pack).
-  The same row works on desktops and iPhones.
-- **`cr3view --convert-vita3k [<pack>]`** does the same without a window, for launchers.
-- **English pictures on Android and iOS:** a pack's pictures are matched to the English pictures those
-  releases show in an English game too.
+- **Battle voices:** party members and monsters now speak in battle, with their calls, cries and victory lines, by
+  the game's own rules for who speaks when. The result screen waits for the victory line
+  ([#21](https://github.com/DuIslingr/CR3-U/pull/21)).
+- **Saves from the iPhone / iPad game:** **Options > Other > Vita/iOS Saves** now takes the iOS game's own
+  save files (`data001.bin` to `data003.bin`) as well as the Vita's. Your current saves are backed up first.
+  [docs/VITA_SAVES.md](https://github.com/DuIslingr/CR3-U/blob/platforms/docs/VITA_SAVES.md#ios-saves) says which
+  files to copy.
 
 ## Fixed
 
-- **Conversions you can cut short safely:** a conversion cancelled, closed or killed partway (a phone
-  freeing memory, the power going) is finished at the next start. Pictures of your own in
-  `textures/hd/` are never overwritten or removed, even ones under a name a match would take or ones
-  you changed in between.
-- **A pack the game can't read right now** (low memory, a file it may not open) is tried again at the
-  next start rather than counted as converted.
-- **Battle damage follows more of the game's rules**
-  ([#20](https://github.com/DuIslingr/CR3-U/pull/20)):
-  - Element boosts from status effects now count.
-  - Skills that pierce or ignore resistances now work.
-  - The physical-damage cut that about a hundred monsters have now applies.
-  - So does the one skill that cuts damage from a single element.
-  - Absorbing an element now works: an absorbed hit heals and shows in the heal colour.
-- **Staying up at 0 HP:** a skill that keeps a fighter from falling at 0 HP works now. The Mimics have
-  it, and two story battles give it.
+Playing from a Vita copy of the game:
 
-`tools/vita3k_pack.py` stays for developers trying other matching limits; the game makes the same
-decisions with its defaults. docs/HD_ASSETS.md ("Vita3K texture packs") has the details.
+- **People, treasure boxes and minimap marks** were missing from the field. They are there now.
+- **Sound effects** were silent in v0.8.0 and v0.8.1. They play again.
+- **VS wildcards** are read, and the status effects' lines in battle show properly.
+
+With any copy, the arrow keys no longer load the model browser's figures in an area.
 
 ## Downloads
 
