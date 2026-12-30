@@ -403,6 +403,14 @@ int lifecycleClockViewerSelfTest() {
         problems += v.uiClock != before; // no scene/UI catch-up after an hour asleep
         frame(3602*second + second/20);
         problems += std::fabs(v.uiClock - before - 0.05f) > 1e-5f;
+        // the materials' Time goes on whatever the leader's figure plays: a motion of one frame wrapped
+        // it to 0.05 s, and the maps' water showed the same three pictures over and over (#23)
+        v.fig.animLoaded = true; // (an empty motion: no length)
+        const float shading = v.shadingTime;
+        for (int k = 0; k < 60; ++k) v.tickTime(1.0f / 60.0f), v.wrapMotionTime();
+        v.time = 0; // (a new motion)
+        problems += std::fabs(v.shadingTime - shading - 1) > 1e-3f;
+        v.fig.animLoaded = false;
         std::printf("viewer lifecycle: %.3f seconds before pause, %.3f after resumed frame; %d problems\n", before, v.uiClock, problems);
     }
     SDL_Quit();
@@ -3107,7 +3115,7 @@ int main(int argc, char** argv) {
         for (float t = 0; v.fieldMode && t < walkSeconds; t += 1.0f / 60.0f) v.walk(1.0f / 60.0f, walkX, walkY, true);
     }
     if (v.fieldMode && walkSeconds > 0) SDL_Log("after --walk: %s at (%.3f %.3f %.3f)", v.field.info().name.c_str(), v.player[0], v.player[1], v.player[2]);
-    v.time = startTime;
+    v.time = v.shadingTime = startTime;
     v.pose();
     SDL_Log("%s%s", v.status.c_str(), v.animStatus().c_str());
 
@@ -3158,7 +3166,7 @@ int main(int argc, char** argv) {
             }
         }
         for (int k = 0; k < int(runSeconds * 60.0f + 0.5f); ++k) {
-            v.time += 1.0f / 60.0f;
+            v.tickTime(1.0f / 60.0f);
             // (the field on in --walk's direction; a CR3 area's only for --walk's seconds)
             const bool walking = areaName.empty() || k < int(walkSeconds * 60.0f);
             float sx = walking ? walkX : 0.0f, sy = walking ? walkY : 0.0f;
@@ -3177,7 +3185,7 @@ int main(int argc, char** argv) {
         }
         if ((v.areaMode || v.cr3BattleMode) && tapAfter && !v.cr3Title.stage) { // (CR3's field or battle: --tap after --run, then 4 s on)
             v.tap();
-            for (int k = 0; k < 240; ++k) v.time += 1.0f / 60.0f, v.advance(1.0f / 60.0f, 0, 0, false), v.pose();
+            for (int k = 0; k < 240; ++k) v.tickTime(1.0f / 60.0f), v.advance(1.0f / 60.0f, 0, 0, false), v.pose();
         }
         v.draw(w, h);
         dev->endFrame(false);
@@ -3899,7 +3907,7 @@ int main(int argc, char** argv) {
                 measured = float(double(fpsFrames) * 1e9 / double(now - fpsSince));
                 fpsFrames = 0, fpsSince = now;
             }
-            if (!v.paused) v.time += dt;
+            if (!v.paused) v.tickTime(dt);
             if (!v.paused && v.battleMode && !v.fieldMode && !v.eventMode) v.advance(dt, 0, 0, false);
             // (CR3's battles too: one an event or an encounter starts turns the field and the event off,
             // and without this nothing advanced it - the screen's glass held, Battle_Start_Base never run)
@@ -3930,7 +3938,7 @@ int main(int argc, char** argv) {
                 v.areaDragStick(sx, sy, run); // (a finger's drag: the field's stick)
                 v.advance(dt, sx, sy, run);
             }
-            if (v.fig.animLoaded && v.time > v.fig.anim.duration()) v.time = std::fmod(v.time, std::max(v.fig.anim.duration(), 0.05f));
+            v.wrapMotionTime();
             v.pose();
             if (!titleScreen) // (the viewer's: what it shows; the game's own title stays "Chaos Rings III", set once)
                 SDL_SetWindowTitle(win, ("CR3-U viewer (" + std::string(cr3::backendName(dev->windowFlags() & SDL_WINDOW_VULKAN ? cr3::Backend::Vulkan : cr3::Backend::OpenGL)) + ", " +

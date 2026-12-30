@@ -207,8 +207,8 @@ std::string baseName(const std::string& p) { return fs::path(p).filename().strin
 
 // Which archive a name in several is read from (Cr3ResourceManager::ResolveDBName, iOS 0x1000e6698 / Vita
 // 0x8128d8c2: the first that has it, its list sorted by name backwards - FUN_1000e7dac, strcmp(b, a)): the
-// highest name's - CRDBmap_t02's before CRDBboot's, whose t0209, d0304, d0405, d0704 and some of the menus'
-// figures are drafts -, the main CRDB last. The name without its suffix, as the game sorts it
+// highest name's - CRDBmap_t02's before CRDBboot's, whose t0209, d0304, d0405 and d0704 are the title's (asked for
+// with its name: Database::find) and some of the menus' figures older -, the main CRDB last. The name without its suffix, as the game sorts it
 std::string archiveRank(const std::string& path) {
     const std::string n = lower(baseName(path));
     return n.substr(0, n.find('.'));
@@ -388,6 +388,7 @@ void Database::close() {
     files_.clear();
     loose_.clear(), unpackFailed_.clear();
     entries_.clear(), overlays_.clear();
+    hidden_.clear(), hiddenByName_.clear();
     byName_.clear();
     edits_.clear();
     activeOverlay_ = -1;
@@ -400,16 +401,28 @@ bool Database::addArchive(const std::string& path, uint64_t base, bool overlay, 
     if (overlay && overlays_.empty()) return false;
     auto& list = overlay ? overlays_.back().entries : entries_;
     auto& names = overlay ? overlays_.back().byName : byName_;
+    const std::string rank = archiveRank(path);
     for (const MvglFile::Entry& e : f->entries()) {
         const std::string k = key(e.name);
-        if (names.count(k)) continue; // (the first archive's: they're added in the game's order - archiveRank)
+        auto hide = [&] { // (kept by its archive's name. Over Android's one archive too: a Vita translation's title cameras are for its CRDBboot's maps)
+            auto& hidden = overlay ? overlays_.back().hidden : hidden_;
+            (overlay ? overlays_.back().hiddenByName : hiddenByName_).emplace(rank + "\\" + k, hidden.size());
+            hidden.push_back({e.name, e.offset, e.size, e.stored, index, overlay});
+        };
+        if (names.count(k)) { // (the first archive's: they're added in the game's order - archiveRank)
+            hide();
+            continue;
+        }
         if (overlay) { // (a translation's archives stand in for the release's of their names: a file the release has in one
-                       // the game looks in before - and the translation leaves alone - is that one's, not CRDBboot's draft)
+                       // the game looks in before - and the translation leaves alone - is that one's, not CRDBboot's)
             const auto it = byName_.find(k);
             const int16_t from = it == byName_.end() ? int16_t(-1) : entries_[it->second].file;
             if (from >= 0) {
                 const std::string home = kind_ == Kind::Android ? areaArchive(k) : archiveRank(files_[size_t(from)]->path());
-                if (home > archiveRank(path) && !overlays_.back().archives.count(home)) continue;
+                if (home > rank && !overlays_.back().archives.count(home)) {
+                    hide();
+                    continue;
+                }
             }
         }
         names[k] = list.size();
@@ -710,7 +723,7 @@ bool Database::addOverlay(const std::string& path, std::string* error) {
     // (and its files loose in the folder - the message files the archives hold, taken out of them: over the archives' own)
     const std::vector<std::pair<std::string, std::string>> loose = looseOverlayFiles(dir);
     if (at.empty() && loose.empty()) return fail(error, path + ": no translation archives (*.psp2.mvgl), nor its message files, in it");
-    overlays_.push_back({path, {}, {}, {}});
+    overlays_.push_back({path, {}, {}, {}, {}, {}});
     for (const auto& [name, file] : loose) addLoose(file, name, true); // (first: a name the archives have too is the loose file's)
     std::vector<std::string> files = at.empty() ? std::vector<std::string>() : walk(at, 3);
     for (const std::string& f : files)
@@ -761,6 +774,18 @@ const std::vector<Database::Entry>& Database::overlayEntries(size_t i) const {
 
 const Database::Entry* Database::find(const std::string& name) const {
     const std::string k = key(name);
+    if (const size_t cut = k.compare(0, 4, "crdb") == 0 ? k.find('\\') : std::string::npos; cut != std::string::npos) { // (an archive's own)
+        const std::string from = k.substr(0, cut);
+        if (activeOverlay_ >= 0) {
+            const Overlay& ov = overlays_[size_t(activeOverlay_)];
+            if (const auto o = ov.hiddenByName.find(k); o != ov.hiddenByName.end()) return &ov.hidden[o->second];
+            const auto o = ov.byName.find(k.substr(cut + 1));
+            if (o != ov.byName.end() && ov.entries[o->second].file >= 0 && archiveRank(files_[size_t(ov.entries[o->second].file)]->path()) == from)
+                return &ov.entries[o->second];
+        }
+        if (const auto h = hiddenByName_.find(k); h != hiddenByName_.end()) return &hidden_[h->second];
+        return find(k.substr(cut + 1));
+    }
     if (activeOverlay_ >= 0) {
         const Overlay& ov = overlays_[size_t(activeOverlay_)];
         const auto o = ov.byName.find(k);

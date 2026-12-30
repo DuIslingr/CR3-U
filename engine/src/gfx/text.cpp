@@ -13,6 +13,7 @@
 #include FT_ADVANCES_H
 #endif
 
+#include <set>
 #include <unordered_map>
 
 #ifdef __APPLE__
@@ -48,6 +49,7 @@ struct TextRasterizer::Impl {
     FT_Library lib = nullptr;
     FT_Face face = nullptr;
     std::vector<FT_Face> fallbacks;
+    FT_Face first = nullptr; // (one of them the text is drawn in before the face - fitTo -; nullptr: the face)
     std::vector<uint8_t> bytes; // (a face from memory reads them while it lives)
     // A TrueType glyph without hinting code of its own in a font that hints the rest - the fan
     // translations' accented letters, added to the Vita's Gothic - is drawn unhinted: the font's
@@ -180,6 +182,28 @@ bool TextRasterizer::drawable(const std::string& utf8) const {
     return true;
 }
 
+bool TextRasterizer::fitTo(const std::vector<std::string>& sample, std::string* picked) {
+    if (!impl_->face) return false;
+    std::set<uint32_t> used;
+    for (const std::string& s : sample)
+        for (uint32_t cp : codePoints(s))
+            if (cp >= 0x2e80) used.insert(cp);
+    auto missing = [&used](FT_Face f) {
+        size_t n = 0;
+        for (uint32_t cp : used) n += FT_Get_Char_Index(f, cp) == 0;
+        return n;
+    };
+    FT_Face first = nullptr;
+    if (size_t least = missing(impl_->face); used.size() >= 50 && least * 50 > used.size())
+        for (FT_Face f : impl_->fallbacks)
+            if (const size_t n = missing(f); n < least || (first && n == least)) first = f, least = n;
+    if (picked) *picked = !first ? path_ : FT_Get_Postscript_Name(first) ? FT_Get_Postscript_Name(first) : "a fallback";
+    if (first == impl_->first) return false;
+    impl_->first = first;
+    ++generation_;
+    return true;
+}
+
 bool TextRasterizer::addFallback(const std::string& path, std::string* error, int face) {
     FT_Face f = nullptr;
     if (!impl_->lib || FT_New_Face(impl_->lib, path.c_str(), FT_Long(face), &f)) {
@@ -237,8 +261,9 @@ Image TextRasterizer::render(const std::string& utf8, int sizePx, int& width, in
             if (penX) penX->push_back(advance);
             continue;
         }
-        FT_Face gf = f;
-        FT_UInt g = FT_Get_Char_Index(f, cp);
+        FT_Face gf = impl_->first ? impl_->first : f; // (fitTo's: the language's)
+        FT_UInt g = FT_Get_Char_Index(gf, cp);
+        if (!g && gf != f) gf = f, g = FT_Get_Char_Index(f, cp);
         for (size_t k = 0; !g && k < impl_->fallbacks.size(); ++k) // (the first font without it: a fallback's)
             if (FT_UInt h = FT_Get_Char_Index(impl_->fallbacks[k], cp)) gf = impl_->fallbacks[k], g = h;
         // (Cyrillic - CR3-U's own text in Russian; the game's text has none -: a Japanese font has it full-width, as kana, spaced
@@ -312,6 +337,7 @@ Image TextRasterizer::render(const std::string&, int, int& width, int& height, s
     return Image();
 }
 int TextRasterizer::faceNamed(const std::string&, const char*) { return -1; }
+bool TextRasterizer::fitTo(const std::vector<std::string>&, std::string*) { return false; }
 
 #endif
 

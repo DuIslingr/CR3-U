@@ -1130,6 +1130,15 @@ msgid "Hold the current landscape direction and restore it on restart"
 msgstr "今の横向きの方向を固定し、再起動時にも戻す"
 
 #: src/viewer/viewer_gfx.cpp
+msgid "Touch Pad Size"
+msgstr "タッチパッドの大きさ"
+
+#: src/viewer/viewer_gfx.cpp
+msgid ""
+"The movement and camera pads shown under your finger; 100%: the original's size"
+msgstr "指の下に出る移動・カメラパッドの大きさ。100%：元の大きさ"
+
+#: src/viewer/viewer_gfx.cpp
 msgid "Field Speed"
 msgstr "フィールド速度"
 

@@ -73,6 +73,7 @@ void Viewer::settingLine(const char* line) {
         else if (k == "msaa") s.msaa = v >= 8 ? 8 : v >= 4 ? 4 : v >= 2 ? 2 : 1;
         else if (k == "anisotropy") s.anisotropy = v >= 16 ? 16 : v >= 8 ? 8 : v >= 4 ? 4 : v >= 2 ? 2 : 1;
         else if (k == "sharp_textures") s.sharpTextures = v != 0;
+        else if (k == "touch_pad") s.touchPad = std::clamp((v + 5) / 10 * 10, 40, 100);
         else if (k == "clean_text_outline") s.cleanTextOutline = v != 0;
         else if (k == "hd_textures") s.hdTextures = v != 0, s.hdSet = true;
         else if (k == "hd_models") s.hdModels = v != 0;
@@ -140,6 +141,7 @@ std::string Viewer::settingsText() const {
     text += "lock_orientation=" + std::to_string(int(s.lockOrientation)) + "\nlandscape_flipped=" + std::to_string(int(s.landscapeFlipped)) + "\n";
     text += "avoid_cutout=" + std::to_string(int(s.avoidCutout)) + "\n";
     text += "original_card_art=" + std::to_string(int(s.originalCardArt)) + "\n";
+    text += "touch_pad=" + std::to_string(s.touchPad) + "\n";
     text += "clean_text_outline=" + std::to_string(int(s.cleanTextOutline)) + "\n";
     text += "fullscreen_kind=" + std::to_string(s.fullscreenKind) + "\n";
     if (s.language) text += "language=" + std::to_string(s.language) + "\n";
@@ -463,6 +465,9 @@ auto Viewer::settingRows() -> std::vector<SettingRow> {
                         mobile::orientation(window, s.lockOrientation, s.landscapeFlipped, s.lockOrientation);
                         orientationApplied = false;
                     }});
+    rows.push_back({tr("Touch Pad Size"), std::to_string(s.touchPad) + "%",
+                    tr("The movement and camera pads shown under your finger; 100%: the original's size"), true,
+                    [&s](int d) { s.touchPad = (s.touchPad / 10 - 4 + (d < 0 ? 6 : 1)) % 7 * 10 + 40; }});
     auto speed = [](int x) { return x > 1 ? std::to_string(x) + "x" : std::string(tr("Off")); };
     rows.push_back({tr("Field Speed"), speed(s.fieldSpeed), tr("Walking the field 2 to 5 times as fast; scenes, talk and menus as they are"), true,
                     [&s](int d) { s.fieldSpeed = (s.fieldSpeed - 1 + d + 5) % 5 + 1; }});
@@ -844,12 +849,14 @@ bool Viewer::loadFigure(const std::string& name, ViewFigure& f, std::string* err
     f.inverseBind = g.inverseBind;
     // (a hero's costume - j001b02 - moves by the b01 body's motions: the same skeleton, only
     // j001b01_* animations in the archives)
-    const std::string shared = motionBase(base);
+    // (an archive's own - "CRDBboot/t0209f", the title's -: its animations by the same archive's name)
+    const std::string from = base.substr(0, base.find('/') == std::string::npos ? 0 : base.find('/') + 1), own = base.substr(from.size());
+    const std::string shared = motionBase(own);
     if (f.skinned)
         for (const auto& e : archive.entries())
             if (e.name.size() > 5 && e.name.compare(e.name.size() - 5, 5, ".anim") == 0 &&
-                (e.name.compare(0, base.size(), base) == 0 || (shared != base && e.name.compare(0, shared.size() + 1, shared + "_") == 0)))
-                f.anims.push_back(e.name);
+                (e.name.compare(0, own.size(), own) == 0 || (shared != own && e.name.compare(0, shared.size() + 1, shared + "_") == 0)))
+                f.anims.push_back(from + e.name);
     std::sort(f.anims.begin(), f.anims.end());
     if (!f.anims.empty()) loadAnim(f, std::min(f.animIndex, f.anims.size() - 1));
     return true;
@@ -1685,7 +1692,7 @@ void Viewer::drawScene(int w, int h) {
         cr3::Mat34 ep;
         if (field.info().sharedBackground && jointPlace(fig, "DummyEP04", ep))
             l.pointPos[0] += ep.m[3], l.pointPos[1] += ep.m[7] + 0.1f, l.pointPos[2] += ep.m[11];
-        l.time = time;
+        l.time = shadingTime;
         dev->setLighting(l);
         // (the layers the script hid - Cr3FieldMap.SetVisibleBG / MG / 3D / FG - left out)
         auto shown = [this](int layer) { return !script || script->layerVisible(layer); };
@@ -1713,7 +1720,7 @@ void Viewer::drawScene(int w, int h) {
     const float d = modelEye(eye);
     cr3::SceneLighting l = lighting;
     std::memcpy(l.camera, eye, sizeof l.camera);
-    l.time = time;
+    l.time = shadingTime;
     dev->setLighting(l);
     const float zn = fig.radius * 0.01f * zoom, zf = fig.radius * 20 * zoom + d;
     dev->setCamera(zn, zf, 0.7f);
@@ -4195,7 +4202,7 @@ void Viewer::drawBattle(int w, int h, bool mapOnly) {
     if (n > 0)
         for (int c = 0; c < 3; ++c) l.lightDir[c] = axis[c] / n;
     l.camera[0] = world[12], l.camera[1] = world[13], l.camera[2] = world[14];
-    l.time = time;
+    l.time = shadingTime;
     dev->setLighting(l);
     battleVP = vp;
     for (DamageShown& d : damageShown) // (the numbers made since the last frame: on the screen by this one's camera)

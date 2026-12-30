@@ -1161,6 +1161,15 @@ msgstr ""
 "Держать текущую альбомную ориентацию и восстанавливать её при перезапуске"
 
 #: src/viewer/viewer_gfx.cpp
+msgid "Touch Pad Size"
+msgstr "Размер сенсорного джойстика"
+
+#: src/viewer/viewer_gfx.cpp
+msgid ""
+"The movement and camera pads shown under your finger; 100%: the original's size"
+msgstr "Джойстики движения и камеры под пальцем; 100%: размер оригинала"
+
+#: src/viewer/viewer_gfx.cpp
 msgid "Field Speed"
 msgstr "Скорость передвижения"
 

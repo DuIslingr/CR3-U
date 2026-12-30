@@ -37,6 +37,11 @@ public:
     // a font for the code points the first lacks (as Android's Paint falls back on the system's:
     // Hangul, simplified Chinese), tried in the order added (`face` a collection's); false: none could be read
     bool addFallback(const std::string& path, std::string* error = nullptr, int face = 0);
+    // Which font a language's text is drawn in first, by a sample of it (its messages): the loaded one, unless it
+    // lacks more than one in fifty of the sample's different characters above the Latin ones (the Vita's Japanese font
+    // and Chinese) - then the fallback with the fewest missing (the last added of equals), so that a word isn't drawn in
+    // two fonts, of two weights. True when it changed; `picked` (optional): the font's name
+    bool fitTo(const std::vector<std::string>& sample, std::string* picked = nullptr);
     const std::string& path() const { return path_; }
 
     // one line of UTF-8 at `sizePx` (rows top first): white, the coverage in alpha. Empty when the

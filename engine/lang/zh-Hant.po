@@ -1125,6 +1125,15 @@ msgid "Hold the current landscape direction and restore it on restart"
 msgstr "保持目前橫向方向，重新啟動後恢復"
 
 #: src/viewer/viewer_gfx.cpp
+msgid "Touch Pad Size"
+msgstr "虛擬搖桿大小"
+
+#: src/viewer/viewer_gfx.cpp
+msgid ""
+"The movement and camera pads shown under your finger; 100%: the original's size"
+msgstr "手指下顯示的移動和視角搖桿的大小；100%：原版大小"
+
+#: src/viewer/viewer_gfx.cpp
 msgid "Field Speed"
 msgstr "地圖速度"
 

@@ -4015,7 +4015,7 @@ void Viewer::drawArea(int w, int h) {
     areaVP = vp, areaVPSet = !area2D.on; // (the balloon's projection - Cr3UtilSetBalloonPos; SetBalloonPos does nothing under the ortho camera)
     cr3::SceneLighting l = lighting;
     l.camera[0] = e[0], l.camera[1] = e[1], l.camera[2] = e[2];
-    l.time = time;
+    l.time = shadingTime;
     dev->setLighting(l);
     // the area (Fld2TaskMap::OnDraw: <area>f, <area>s 0.01 up, <area>m1), its animations looping
     for (size_t k = 0; k < areaFigures.size(); ++k) {
@@ -5460,9 +5460,9 @@ void Viewer::drawAreaDrag(int w, int h) {
     ui(areaDrag.x0, areaDrag.y0, ax, ay);
     ui(areaDrag.x, areaDrag.y, bx, by);
     float dx = bx - ax, dy = by - ay;
-    const float len = std::hypot(dx, dy), most = 1.28f; // (128 of 960: 1.28 units)
+    const float len = std::hypot(dx, dy), size = float(settings.touchPad) / 100, most = 1.28f * size; // (128 of 960: 1.28 units)
     if (len > most) dx *= most / len, dy *= most / len;
-    cr3UiScale = 2;
+    cr3UiScale = 2 * size;
     cr3UiPut("feconmove01", "", areaDrag.held, ax, ay, view, 1, true);
     cr3UiPut("feconmove02", "", areaDrag.held, ax + dx * 0.5f, ay + dy * 0.5f, view, 1, true);
     cr3UiPut("feconmove03", "", areaDrag.held, ax + dx, ay + dy, view, 1, true);
@@ -5482,9 +5482,9 @@ void Viewer::drawAreaCam(int w, int h) {
     uiUnits(areaCam.x0, areaCam.y0, ax, ay);
     uiUnits(areaCam.x, areaCam.y, bx, by);
     float dx = bx - ax, dy = by - ay;
-    const float len = std::hypot(dx, dy), most = 1.28f;
+    const float len = std::hypot(dx, dy), size = float(settings.touchPad) / 100, most = 1.28f * size;
     if (len > most) dx *= most / len, dy *= most / len;
-    cr3UiScale = 2;
+    cr3UiScale = 2 * size;
     cr3UiPut("feconcamera", "", areaCam.held, ax, ay, view, 1, true);
     cr3UiPut("feconmove03", "", areaCam.held, ax + dx, ay + dy, view, 1, true);
     cr3UiScale = 1;

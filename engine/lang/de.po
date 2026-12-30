@@ -1176,6 +1176,16 @@ msgstr ""
 "Die aktuelle Querformat-Richtung halten und beim Neustart wiederherstellen"
 
 #: src/viewer/viewer_gfx.cpp
+msgid "Touch Pad Size"
+msgstr "Größe des Touchpads"
+
+#: src/viewer/viewer_gfx.cpp
+msgid ""
+"The movement and camera pads shown under your finger; 100%: the original's size"
+msgstr ""
+"Die Pads für Bewegung und Kamera unter dem Finger; 100 %: Originalgröße"
+
+#: src/viewer/viewer_gfx.cpp
 msgid "Field Speed"
 msgstr "Lauftempo"
 

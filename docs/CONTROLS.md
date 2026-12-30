@@ -63,7 +63,8 @@ the window's close button does. Not on Android or iOS.
 CR3's field is walked by dragging, as the iPad's and Android's releases do (Fld2TaskPlayer::
 CalcPlayerMoveDir): press on the field and drag - the finger's offset from where it pressed, under
 2% of the screen standing, under 5% walking, further running, turned by the camera -, the
-controller (`feConMove01` .. `03`) showing once it moves or after half a second. Let go without
+controller (`feConMove01` .. `03`) showing once it moves or after half a second, at **Options > Graphics >
+Touch Pad Size** (the drawing alone: the distances above stay). Let go without
 having moved and it is a tap (a message's page, the check object at hand). The keys, the d-pad and
 the left stick walk as before.
 

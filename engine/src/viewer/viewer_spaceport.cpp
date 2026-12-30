@@ -1391,7 +1391,7 @@ void Viewer::drawGeneEffect(int w, int h, const cr3::Cr3Gene& made) {
     const Mat4 vp = cr3::mat4Multiply(perspective(fov, float(w) / float(std::max(h, 1)), std::max(zn, 0.01f), zf), cr3::mat4RigidInverse(cr3::mat4FromMat34(cw)));
     cr3::SceneLighting l = lighting;
     l.camera[0] = cw.m[3], l.camera[1] = cw.m[7], l.camera[2] = cw.m[11];
-    l.time = time;
+    l.time = shadingTime;
     dev->setLighting(l);
     UiFig& stage = uiFig("ue002jene01");
     stage.fig.place = cr3::Mat34();

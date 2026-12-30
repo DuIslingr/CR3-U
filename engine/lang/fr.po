@@ -1177,6 +1177,16 @@ msgid "Hold the current landscape direction and restore it on restart"
 msgstr "Garder le sens paysage actuel et le rétablir au redémarrage"
 
 #: src/viewer/viewer_gfx.cpp
+msgid "Touch Pad Size"
+msgstr "Taille du pavé tactile"
+
+#: src/viewer/viewer_gfx.cpp
+msgid ""
+"The movement and camera pads shown under your finger; 100%: the original's size"
+msgstr ""
+"Les pavés de déplacement et de caméra sous le doigt ; 100 % : taille d'origine"
+
+#: src/viewer/viewer_gfx.cpp
 msgid "Field Speed"
 msgstr "Vitesse d'exploration"
 

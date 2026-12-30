@@ -327,17 +327,21 @@ int main() {
         cr3::Database db;
         std::string why;
         check(db.open(game.string(), &why), "archive order: a release of four archives opened");
-        check(text(db, "t0209f.geom") == "area", "archive order: an area's file from its own archive, not CRDBboot's draft");
+        check(text(db, "t0209f.geom") == "area", "archive order: an area's file from its own archive, not CRDBboot's");
+        check(text(db, "CRDBboot/t0209f.geom") == "draft", "archive order: CRDBboot's own by its name (the title's map)");
+        check(text(db, "CRDBboot/common.dat") == "main", "archive order: by an archive's name, a file it hasn't: as by the name alone");
         check(text(db, "camtop.geom") == "menu", "archive order: a menu's figure from CRDBui01, not CRDBboot's draft");
         check(text(db, "boot.dat") == "boot" && text(db, "common.dat") == "main", "archive order: the names in one archive alone");
         check(db.addOverlay(patch.string(), &why), "archive order: a translation of CRDBboot opened");
         db.setActiveOverlay(0);
         check(text(db, "boot.dat") == "boot, translated", "archive order: the translation's file over the release's");
         check(text(db, "t0209f.geom") == "area", "archive order: the translated CRDBboot's draft not over the area's own file");
+        check(text(db, "CRDBboot/t0209f.geom") == "draft, translated", "archive order: the translated CRDBboot's own by its name");
         cr3::Database whole;
         check(whole.open(game.string(), &why) && whole.addOverlay(all.string(), &why), "archive order: a translation of the area's archive too");
         whole.setActiveOverlay(0);
         check(text(whole, "t0209f.geom") == "area, translated", "archive order: the area's file from the translation's archive of it");
+        check(text(whole, "CRDBboot/t0209f.geom") == "draft, translated", "archive order: and CRDBboot's own of that translation");
     }
     // an .xapk's deflated base.apk unpacked into unpacked/ beside it: taken again only when its size and its
     // stamp are that member's. With no stamp or another's, the copy's CRC-32 decides once: stamped if it is

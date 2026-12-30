@@ -51,8 +51,8 @@ private:
 
 // A release's data: every archive of it, plus its loose files (movies, subtitles, fonts), each
 // name once - a name in several archives the one's the game reads it from: the last by name, the main
-// CRDB after them all (Cr3ResourceManager::ResolveDBName; CRDBboot has drafts of four areas and of some
-// menus' figures). An overlay (a fan translation's archives: the same names, translated) goes over
+// CRDB after them all (Cr3ResourceManager::ResolveDBName; CRDBboot has other copies of four areas and of some
+// menus' figures; the title's four maps are CRDBboot's own, asked for by its name). An overlay (a fan translation's archives: the same names, translated) goes over
 // them while it is active, each in its place in that order.
 class Database {
 public:
@@ -108,6 +108,8 @@ public:
     const std::vector<Entry>& entries() const { return entries_; }
     const std::vector<Entry>& overlayEntries(size_t i = 0) const; // (an overlay's own, active or not)
     // by name, case-insensitive, '/' or '\' alike - the overlay's first while it is active
+    // ("CRDBboot/<name>": that archive's own, as the game asks for the title's maps - Cr3ResourceManager::LoadFigure's
+    // third argument -, where another's is the one found by name alone; without one of its own, as by the name)
     const Entry* find(const std::string& name) const;
     bool contains(const std::string& name) const { return find(name) != nullptr; }
     bool read(const Entry& e, std::vector<uint8_t>& out, std::string* error = nullptr) const;
@@ -141,8 +143,13 @@ private:
         std::string path;
         std::vector<Entry> entries;
         std::unordered_map<std::string, size_t> byName;
+        std::vector<Entry> hidden; // (as the release's hidden_)
+        std::unordered_map<std::string, size_t> hiddenByName;
         std::set<std::string> archives; // (the names of the ones it ships, without the suffix, lower case)
     };
+    // the files another archive's of the same name come before, by "<archive>\\<name>" (find): not in entries()
+    std::vector<Entry> hidden_;
+    std::unordered_map<std::string, size_t> hiddenByName_;
     std::vector<Overlay> overlays_; // (addArchive / addLoose's `overlay`: into the last)
     std::unordered_map<std::string, Edit> edits_;
     std::vector<std::pair<std::string, std::string>> aliases_; // (addAlias's: name, of - for overlays added after)

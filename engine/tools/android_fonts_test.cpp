@@ -280,6 +280,18 @@ int main() {
         cr3::TextRasterizer whole;
         whole.load(cjk);
         check(cr3::androidFallbacks(whole, list).empty(), "real: no fallback for a font with every script");
+        // (a language's text in one font: Chinese over a font without it in the fallback whole, English in the font itself)
+        std::vector<std::string> chinese(1), english{"The quick brown fox"};
+        for (int cp = 0x4e00; cp < 0x4e00 + 80; ++cp)
+            chinese[0] += {char(0xe0 | cp >> 12), char(0x80 | (cp >> 6 & 63)), char(0x80 | (cp & 63))};
+        int aw = 0, ah = 0, bw = 0, bh = 0;
+        const cr3::Image before = main.render("Ag1", 32, aw, ah);
+        check(main.addFallback(cjk) && !main.fitTo(english), "real: English in the main font");
+        std::string picked;
+        const int was = main.generation();
+        check(main.fitTo(chinese, &picked) && picked != main.path() && main.generation() != was, "real: Chinese in the fallback that has it");
+        check(main.render("Ag1", 32, bw, bh).rgba != before.rgba, "real: its Latin letters too - one font a line");
+        check(!main.fitTo(chinese) && main.fitTo(english) && main.render("Ag1", 32, bw, bh).rgba == before.rgba, "real: English again, the main font back");
         cr3::TextRasterizer untouched;
         check(!cr3::loadAndroidFont(untouched, {{r + "/vendor/fonts/Broken.ttf", 0}}) && !untouched.loaded(),
               "real: nothing loaded from a list without a font");

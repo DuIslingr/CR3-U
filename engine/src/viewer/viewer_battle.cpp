@@ -4598,7 +4598,7 @@ void Viewer::drawCr3Battle(int w, int h) {
     cr3BattleVP = vp;
     cr3::SceneLighting l = lighting;
     l.camera[0] = cw.m[3], l.camera[1] = cw.m[7], l.camera[2] = cw.m[11];
-    l.time = time;
+    l.time = shadingTime;
     dev->setLighting(l);
     ViewFigure& f = cr3BattleField;
     f.place = cr3::Mat34();

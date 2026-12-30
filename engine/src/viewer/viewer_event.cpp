@@ -757,7 +757,7 @@ void Viewer::drawEvent(int w, int h) {
         cr3::SceneLighting l = lighting;
         event->scene().lights(l, eventLead());
         l.camera[0] = world[12], l.camera[1] = world[13], l.camera[2] = world[14];
-        l.time = time;
+        l.time = shadingTime;
         dev->setLighting(l);
         drawFigure(event->mapChanged ? secondMap : vistaMap, vp.data()); // (VistaMain::OnDraw: the first, or after ChangeMap the second)
         // the scene's models by their draw layer (CR3's EvtScene.SetModelLayer), each layer's
@@ -1060,6 +1060,13 @@ void Viewer::loadMessageWindow(const std::string& fontPath, std::vector<uint8_t>
                                                                     "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Bold.ttc",
                                                                     "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
                                                                     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"})}};
+    // (that collection's Simplified Chinese face too: the first is the Japanese one, some of its characters shaped otherwise - fitFont)
+    if (fallbacks[0].path.find("CJK") != std::string::npos)
+        for (const char* sc : {"NotoSansCJKsc-Bold", "NotoSansCJKsc-Regular"})
+            if (const int face = cr3::TextRasterizer::faceNamed(fallbacks[0].path, sc); face > 0) {
+                fallbacks.push_back({fallbacks[0].path, face});
+                break;
+            }
 #ifdef SDL_PLATFORM_ANDROID
     if (fallbacks[0].path.empty()) { // (the scripts the game's font lacks: Japanese families first, then Chinese, Korean)
         fallbacks.clear();
@@ -1089,6 +1096,19 @@ void Viewer::loadMessageWindow(const std::string& fontPath, std::vector<uint8_t>
     SDL_Log("message windows: vista %zu meshes, narration %zu joints; font %s%s%s", vistaWindow.fig.meshes.size(),
             narrationWindow.joints.size(), font.loaded() ? font.path().c_str() : "none (no text)", fallback.empty() ? "" : ", then ",
             fallback.c_str());
+    fitFont();
+}
+
+// The font for the language in use (TextRasterizer::fitTo), by the interface's own messages in it: a Chinese translation
+// over the Vita's Japanese font drew each word in two fonts, the characters that one lacks in the system's (#23)
+void Viewer::fitFont() {
+    std::vector<uint8_t> bytes;
+    cr3::TextData texts;
+    if (!font.loaded() || languages.empty() || !archive.read("message\\texts.dat", bytes) || !texts.parse(bytes)) return;
+    std::vector<std::string> sample;
+    for (int n = 1; n <= texts.count(); ++n) sample.push_back(texts.message(n, languages[languageIndex].slot));
+    std::string picked;
+    if (font.fitTo(sample, &picked)) SDL_Log("font: this language's text in %s", picked.c_str());
 }
 
 // the interface's projection over a w x h screen: UI units to clip space (z: the camera's
@@ -1726,7 +1746,7 @@ void Viewer::drawCr3TitleScene(int w, int h) {
                                       cr3::mat4RigidInverse(cr3::mat4FromMat34(cw)));
     cr3::SceneLighting l = lighting;
     l.camera[0] = cw.m[3], l.camera[1] = cw.m[7], l.camera[2] = cw.m[11];
-    l.time = time;
+    l.time = shadingTime;
     dev->setLighting(l);
     ViewFigure& f = t.maps[size_t(sh.map)];
     f.place = cr3::Mat34();

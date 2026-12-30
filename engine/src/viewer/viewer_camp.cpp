@@ -140,6 +140,7 @@ void Viewer::useLanguage(size_t i, bool live) {
         if (from != archiveFontFrom && archive.read(archiveFont, bytes) && font.loadMemory(std::move(bytes), from, &err, 1)) archiveFontFrom = from;
         else if (!err.empty()) SDL_Log("font: %s", err.c_str());
     }
+    fitFont();
     for (cr3::EventRuntime* ev : {event.get(), areaEvents.get(), cr3BattleEvents.get(), titleEvents.get(), manualEvents.get(),
                                   script ? &script->events() : nullptr, battleScript ? &battleScript->events() : nullptr})
         if (ev) ev->reloadTexts();

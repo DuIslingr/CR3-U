@@ -21,13 +21,15 @@ formats). "iOS" is 1.2.2 (`ChaosRings3_FINAL_ENG.app`), "Android" 1.1.3
 | tables | `data\*.mbe` (EXPA / CHNK), `data\*.bson`, `data\*.csv`, `data\*.json` | the same | the same |
 
 A name in several of a release's archives is the same file almost always, not quite (it differs for
-125 of iOS's 2,433 such names and 39 of Vita's 2,189; Android has none): `CRDBboot` holds drafts of the
-areas t0209, d0304, d0405 and d0704 - iOS's t0209 at a tenth of its size, Vita's without its ground -
-and of some of the menus' figures. The game takes the first archive that has the name, looked through
+125 of iOS's 2,433 such names and 39 of Vita's 2,189; Android has none): `CRDBboot` holds the title's
+own maps under the names of the areas t0209, d0304, d0405 and d0704 - iOS's t0209 at a tenth of the area's
+size, Vita's without its ground - and other copies of some of the menus' figures. The game takes the first archive that has the name, looked through
 by name backwards, `CRDBui01` and `CRDBmap_tNN` before `CRDBboot`, the main `CRDB` last
 (`Cr3ResourceManager::ResolveDBName`, iOS `0x1000e6698`, Vita `0x8128d8c2`; the list sorted at iOS
 `0x1000e7dac`), and so does `Database`. A translation's archives stand in for the release's of their
-names: a draft in its `CRDBboot` isn't put over the area's own file.
+names: a map in its `CRDBboot` isn't put over the area's own file. The title asks for its four by the
+archive's name (`LoadFigure` / `LoadAnimator(name, 0, "CRDBboot")`, iOS `0x100173c30`, Vita `0x810c224e`),
+its cameras `f0000title01` .. `06` by their own alone: `Database` finds `CRDBboot/<name>` so.
 
 A NoNpDrm Vita dump is still PFS-encrypted (`sce_pfs/`, no `MDB1` at the archives' start): it must be
 installed (Vita3K decrypts it on install) before it can be read.
@@ -268,7 +270,7 @@ it touched, as fractions of the screen's width and height (x 0.01), its length u
 standing, under 0.0005 walking, else running - 2% and 5% of the screen -, turned by the camera; let
 go without having moved, a tap. Fld2Controller shows it once the finger moves or after half a
 second: `feConMove01` where it touched, `feConMove03` at the finger (128 of the 960 at most - its
-view 200 pixels a unit), `feConMove02` halfway. `cr3view --input drag:<x0>/<y0>/<x1>/<y1>` (screen
+view 200 pixels a unit), `feConMove02` halfway (Options > Graphics > Touch Pad Size: smaller, CR3-U's). `cr3view --input drag:<x0>/<y0>/<x1>/<y1>` (screen
 fractions), `drag:end`.
 
 The camera (Fld2CameraGom, MVGL's default 45 degrees, near 0.1, far 5000): it looks at the player
@@ -2752,6 +2754,7 @@ one, chosen by bits (`shade_flags.h`), the same formulas in the same order:
   Figure::Pose then takes the figure's first animator's running total (Animator +0x68: rate x dt
   summed, never wrapped), mod 2048, and Figure::Render writes it into each one. The map's
   `<area>f` has its animation looped (CrxSimpleModel::Build), stepped by the map task's dt.
+  In CR3-U: Viewer::shadingTime, one running total for every figure.
   d1001_sky04's (1, 5) scrolls 5 repeats a second.
 
 Billboards (25 keys - nearly every effect, a few objects and figures): the vertices turned by

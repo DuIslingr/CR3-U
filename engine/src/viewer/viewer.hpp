@@ -291,6 +291,7 @@ struct Viewer {
         bool lockOrientation = false, landscapeFlipped = false;
         bool avoidCutout = true;  // the interface kept clear of a camera's notch / punch hole (safeInsets; Options' Camera Cutout, a phone's)
         bool padSwap = false;     // a controller's: × (south) confirms, ○ (east) goes back - else as the Vita
+        int touchPad = 100; // Touch Pad Size: the field's pads (feConMove, feConCamera), percent of the original's
         bool cleanTextOutline = true; // Text Outline: Fixed - one antialiased outline -, else Original (eight offset copies)
         int fieldSpeed = 1;       // the field while the player walks it (nothing running there), this many times as fast: 1, 2 .. 5
         int battleSpeed = 1;      // the battles, this many times as fast: 1, 2 .. 5
@@ -366,7 +367,15 @@ struct Viewer {
     float yaw = 30, pitch = 15, zoom = 1;
     std::string status;
     bool paused = false;
-    float time = 0;
+    float time = 0; // (the leader's figure's: set back with each of its motions, and wrapped to its length - wrapMotionTime)
+    // The materials' Time (scrolling textures: water, clouds, effects): a running total, never a motion's
+    // (Figure::Pose: the animator's rate x dt summed, mod 2048). 2000 here: a whole number of turns for
+    // the maps' speeds, hundredths and 1/40ths, so nothing jumps when it starts over
+    float shadingTime = 0;
+    void tickTime(float dt) { time += dt, shadingTime = std::fmod(shadingTime + dt, 2000.0f); }
+    void wrapMotionTime() {
+        if (fig.animLoaded && time > fig.anim.duration()) time = std::fmod(time, std::max(fig.anim.duration(), 0.05f));
+    }
     // the field
     bool fieldMode = false;
     cr3::FieldMap field;
@@ -2523,6 +2532,7 @@ struct Viewer {
     // (`ownFallbacks`: the game folder's font/ files the text isn't drawn in - ahead of the system's fallbacks)
     void loadMessageWindow(const std::string& fontPath, std::vector<uint8_t> fontBytes = {}, const std::string& fontName = {}, int fontFace = 0,
                            const std::vector<std::string>& ownFallbacks = {});
+    void fitFont(); // (the font this language's text is drawn in first)
     static Mat4 uiProjection(int w, int h, float unit = 1);
     static void fitOffset(const std::string& joint, int w, int h, float unit, float& dx, float& dy);
     bool windowJoint(const WindowLayout& wl, const std::string& name, float& x, float& y);
@@ -2613,7 +2623,9 @@ struct Viewer {
     };
     static constexpr DemoShot kDemoShots[6] = {{9.733f, 0, 0, 0, -1}, {6.467f, 0, 1, -1, 1}, {8.167f, 1, 2, 1, 1},
                                                {10.0f, 2, 3, 1, 1},   {12.5f, 3, 4, 1, 1},  {11.0f, 0, 5, 1, 0}};
-    static constexpr const char* kDemoMaps[4] = {"t0209f", "d0304f", "d0704f", "d0405f"};
+    // (CRDBboot's own, not the areas' of the same names - iOS and Vita: LoadFigure / LoadAnimator(name, 0, "CRDBboot"),
+    // iOS 0x100173c30 -, made for these cameras, which are loaded by their names alone)
+    static constexpr const char* kDemoMaps[4] = {"CRDBboot/t0209f", "CRDBboot/d0304f", "CRDBboot/d0704f", "CRDBboot/d0405f"};
     bool startCr3Title(bool logos = false, bool music = true);
     void updateCr3Title(float dt);
     bool cr3TitleTap();
