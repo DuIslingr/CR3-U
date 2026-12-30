@@ -1,29 +1,28 @@
-# CR3-U v0.8.5
+# CR3-U v0.8.6
 
-Fixes for what was reported after v0.8.4 in [#23](https://github.com/DuIslingr/CR3-U/issues/23): the title screen with
-iPhone / iPad and Vita files, water that flickered instead of flowing, and Chinese text. Since
-[v0.8.4](https://github.com/DuIslingr/CR3-U/releases/tag/v0.8.4); everything in its notes still applies.
+Fixes for what was reported after v0.8.5 in [#23](https://github.com/DuIslingr/CR3-U/issues/23): Chinese text cut off at
+the bottom, and a bright streak of light on the grass. Since
+[v0.8.5](https://github.com/DuIslingr/CR3-U/releases/tag/v0.8.5); everything in its notes still applies.
 
 ## Fixed
 
 With any copy of the game:
 
-- **Water flows again.** Waterfalls, streams, mist and other moving surfaces could repeat the same few pictures many
-  times a second, or jump back every few seconds, depending on what the party leader's model was doing.
+- **Effects meant for the whole screen are on the screen.** The sunbeams outside the house lay on the grass as a
+  small bright streak; they now fall across the picture from the top left corner. The detector's "SEARCH" sweep and the
+  red "ERROR" of a blocked warp were drawn out of sight; both now show.
 
-Playing from an iPhone / iPad or a Vita copy:
+Playing with the Chinese translation for the Vita:
 
-- **The title screen's scenery is right again.** v0.8.4 broke it: its fix for broken areas also swapped the maps the
-  title screen uses. The files its notes called "unfinished versions" are in fact the title screen's own maps.
-
-Playing with a translation:
-
-- **Chinese text with Vita files:** characters the Vita's font lacks were drawn in another font, so one word could mix
-  heavy and thin, uneven characters. Each language now uses one font throughout.
+- **The text is drawn in the translation's own font**, whole. CR3-U took an empty stand-in from its font file, so the
+  text came out in the device's font with the bottom of every line cut off.
 
 ## New
 
-- **Touch Pad Size** (Options > Graphics): the on-screen stick from 100% down to 40% of its size.
+- **The Simplified Chinese fan translation is a language of its own**, as the English and Spanish ones are: *简体中文* in
+  Options > Other > Language, together with the others if you have them. CR3-U took it for the English one before. It
+  goes into `translation/zh/` (one the setup has put into `translation/en/` keeps working), or can be patched into the
+  Vita copy itself. With Menu Language on *Auto*, CR3-U's own menus are in Chinese with it.
 
 ## Downloads
 
