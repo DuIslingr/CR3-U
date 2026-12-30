@@ -55,7 +55,7 @@ engine behind *Chaos Rings II* (Media.Vision's MVGL, with compiled Squirrel scri
 | The story | The title, the prologue and the first chapter play through to the first real dungeon: towns and dungeons, random encounters, battles, the camp, the gene lab, shops, quests, saving, movies and the story's voices. Much of the later story hasn't been tested yet. |
 | Still missing | In battle, the boosts from Cheet items (a kind of potion). Much of the later story hasn't been checked yet, so there may be other gaps. |
 | Online features | Work offline, as the Vita's own rules for them do. CR3-U never contacts Square Enix's servers. |
-| Downloads | [The latest release](https://github.com/DuIslingr/CR3-U/releases/latest) (v0.8.4) has builds for every system above, and the game is listed on RecompLauncher. |
+| Downloads | [The latest release](https://github.com/DuIslingr/CR3-U/releases/latest) (v0.8.5) has builds for every system above, and the game is listed on RecompLauncher. |
 | New, lightly tested | The portable `user/` folder and RecompLauncher support (since v0.7.5). |
 
 Details, part by part: [docs/STATUS.md](docs/STATUS.md). Reports from every system are welcome in
@@ -212,6 +212,7 @@ single run ([Command line](#command-line)).
 | HD Textures, HD Models | your own replacement textures and models - see [HD textures and HD models](#hd-textures-and-hd-models) |
 | Smooth Models | Off, Smooth, Smoother: every 3D model rounded out (4x or 9x triangles), hard edges kept, from the next scene |
 | Original Card Art | Gene Index cards 80, 81 and 86 with their original artwork - see [Movies and card artwork](#movies-and-card-artwork) |
+| Touch Pad Size | 40 to 100 %: the movement and camera pads shown under your finger (100 %: the original's size) |
 | Field Speed, Battle Speed | Off or 2x to 5x - see [Gameplay options](#gameplay-options) |
 | Swap ○ and × | which controller button confirms |
 | Lock Orientation | phones: keep the current landscape direction |

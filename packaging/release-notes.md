@@ -1,24 +1,29 @@
-# CR3-U v0.8.4
+# CR3-U v0.8.5
 
-Fixes for the problems reported in [#23](https://github.com/DuIslingr/CR3-U/issues/23): areas that broke with files from
-the iPhone / iPad game or the Vita, finishers on a black background, and the party screen. Since
-[v0.8.3](https://github.com/DuIslingr/CR3-U/releases/tag/v0.8.3); everything in its notes still applies.
+Fixes for what was reported after v0.8.4 in [#23](https://github.com/DuIslingr/CR3-U/issues/23): the title screen with
+iPhone / iPad and Vita files, water that flickered instead of flowing, and Chinese text. Since
+[v0.8.4](https://github.com/DuIslingr/CR3-U/releases/tag/v0.8.4); everything in its notes still applies.
 
 ## Fixed
 
 With any copy of the game:
 
-- **Finishers have their backgrounds and effects back.** The prologue's last skill, for one, played on plain black.
-- **Attacks make their swing sounds**, and effects that belong to a character's movements show, such as the light on
-  one character's staff.
-- **The party screen:** each character's card fills its panel instead of ending halfway, and a character without a gene
-  shows HP and MP.
+- **Water flows again.** Waterfalls, streams, mist and other moving surfaces could repeat the same few pictures many
+  times a second, or jump back every few seconds, depending on what the party leader's model was doing.
 
 Playing from an iPhone / iPad or a Vita copy:
 
-- **Broken areas:** outside the house at night, early in the story, the camera ended up inside the scenery (iPhone /
-  iPad) or the ground was missing (Vita). That area, three dungeon areas and some menu graphics were loaded from
-  unfinished versions left in the game's files; the finished ones are used now.
+- **The title screen's scenery is right again.** v0.8.4 broke it: its fix for broken areas also swapped the maps the
+  title screen uses. The files its notes called "unfinished versions" are in fact the title screen's own maps.
+
+Playing with a translation:
+
+- **Chinese text with Vita files:** characters the Vita's font lacks were drawn in another font, so one word could mix
+  heavy and thin, uneven characters. Each language now uses one font throughout.
+
+## New
+
+- **Touch Pad Size** (Options > Graphics): the on-screen stick from 100% down to 40% of its size.
 
 ## Downloads
 
