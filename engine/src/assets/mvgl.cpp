@@ -205,7 +205,25 @@ std::vector<std::string> walk(const fs::path& dir, int depth) {
 
 std::string baseName(const std::string& p) { return fs::path(p).filename().string(); }
 
-// a release's main archive among `files` (the one the others are ordered after)
+// Which archive a name in several is read from (Cr3ResourceManager::ResolveDBName, iOS 0x1000e6698 / Vita
+// 0x8128d8c2: the first that has it, its list sorted by name backwards - FUN_1000e7dac, strcmp(b, a)): the
+// highest name's - CRDBmap_t02's before CRDBboot's, whose t0209, d0304, d0405, d0704 and some of the menus'
+// figures are drafts -, the main CRDB last. The name without its suffix, as the game sorts it
+std::string archiveRank(const std::string& path) {
+    const std::string n = lower(baseName(path));
+    return n.substr(0, n.find('.'));
+}
+
+// an area's own file's archive ("t0209f.geom": crdbmap_t02; "" not an area's), where the release's one
+// archive (Android's) doesn't say
+std::string areaArchive(const std::string& key) {
+    if (key.size() < 5 || !(key[0] == 'd' || key[0] == 't' || key[0] == 'e')) return "";
+    for (size_t i = 1; i < 5; ++i)
+        if (key[i] < '0' || key[i] > '9') return "";
+    return "crdbmap_" + key.substr(0, 3);
+}
+
+// a release's main archive among `files` (opened first: it must open, and says which release)
 bool isMain(const std::string& path) {
     const std::string n = lower(baseName(path));
     return n == "crdb.ios.mvgl" || n == "crdb.psp2.mvgl" || (n.compare(0, 5, "main.") == 0 && endsWith(n, ".android.mvgl"));
@@ -384,7 +402,16 @@ bool Database::addArchive(const std::string& path, uint64_t base, bool overlay, 
     auto& names = overlay ? overlays_.back().byName : byName_;
     for (const MvglFile::Entry& e : f->entries()) {
         const std::string k = key(e.name);
-        if (names.count(k)) continue; // (the first archive's: the main one, then by name)
+        if (names.count(k)) continue; // (the first archive's: they're added in the game's order - archiveRank)
+        if (overlay) { // (a translation's archives stand in for the release's of their names: a file the release has in one
+                       // the game looks in before - and the translation leaves alone - is that one's, not CRDBboot's draft)
+            const auto it = byName_.find(k);
+            const int16_t from = it == byName_.end() ? int16_t(-1) : entries_[it->second].file;
+            if (from >= 0) {
+                const std::string home = kind_ == Kind::Android ? areaArchive(k) : archiveRank(files_[size_t(from)]->path());
+                if (home > archiveRank(path) && !overlays_.back().archives.count(home)) continue;
+            }
+        }
         names[k] = list.size();
         list.push_back({e.name, e.offset, e.size, e.stored, index, overlay});
     }
@@ -597,6 +624,11 @@ bool Database::open(const std::string& path, std::string* error) {
         for (const std::string& f : walk(dir, 8)) // (asset packs unpacked beside it)
             if (endsWith(f, ".android.mvgl") && !isMain(f)) archives.push_back({f, 0, 0});
     }
+    // (the CRDB*'s of an iOS / Vita release, in the game's order: archiveRank. The main one stays first - no other
+    // archive has a different file of a name it has -; Android's packs hold no name twice)
+    if (kind_ != Kind::Android)
+        std::stable_sort(archives.begin() + 1, archives.end(),
+                         [](const Archive& a, const Archive& b) { return archiveRank(a.path) > archiveRank(b.path); });
     for (const Archive& a : archives) {
         std::string why;
         if (!addArchive(a.path, a.base, false, &why, a.size)) {
@@ -678,9 +710,13 @@ bool Database::addOverlay(const std::string& path, std::string* error) {
     // (and its files loose in the folder - the message files the archives hold, taken out of them: over the archives' own)
     const std::vector<std::pair<std::string, std::string>> loose = looseOverlayFiles(dir);
     if (at.empty() && loose.empty()) return fail(error, path + ": no translation archives (*.psp2.mvgl), nor its message files, in it");
-    overlays_.push_back({path, {}, {}});
+    overlays_.push_back({path, {}, {}, {}});
     for (const auto& [name, file] : loose) addLoose(file, name, true); // (first: a name the archives have too is the loose file's)
-    for (const std::string& f : at.empty() ? std::vector<std::string>() : walk(at, 3)) {
+    std::vector<std::string> files = at.empty() ? std::vector<std::string>() : walk(at, 3);
+    for (const std::string& f : files)
+        if (endsWith(f, ".psp2.mvgl")) overlays_.back().archives.insert(archiveRank(f));
+    std::stable_sort(files.begin(), files.end(), [](const std::string& a, const std::string& b) { return archiveRank(a) > archiveRank(b); });
+    for (const std::string& f : files) {
         if (endsWith(f, ".psp2.mvgl")) {
             std::string why;
             if (!addArchive(f, 0, true, &why) && error) *error = why;

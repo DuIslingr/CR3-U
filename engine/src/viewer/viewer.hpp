@@ -13,6 +13,7 @@
 #include <cstring>
 #include <ctime>
 #include <deque>
+#include <limits>
 #include <map>
 #include <set>
 #include <filesystem>
@@ -1778,6 +1779,10 @@ struct Viewer {
         // (BtlHoldLastAttackDirection's held target: ChangeStayAnimation / ChangeDamageAnimation(0x18) and
         // +0x206 - its stance and hit reactions bt07 till the release)
         bool heldPose = false;
+        // (its motion's effects - AnimDirection's -: the motion they are of, and those not started yet)
+        std::string fxMotion;
+        float fxStart = 0;
+        std::vector<cr3::Cr3BattleTables::MotionEffect> fxDue;
         int stayType = 0; // (BtlUnit +0x168: its stay's AnimCommon type - cr3Stance)
         Ramp opacity;
         cr3::Vec3 meleeOffset{};
@@ -2017,7 +2022,7 @@ struct Viewer {
     struct Cr3ActionPlay {
         cr3::Cr3BattleTables::ActionTiming timing;
         size_t nextMotion = 0;
-        size_t nextEffect = 0, nextCastEffect = 0;
+        size_t nextEffect = 0;
         float end = 1.5f;
         int hitsShown = 0;
         int directionCommand = -1;
@@ -2144,6 +2149,9 @@ struct Viewer {
         float sparkTime = 0;
         bool loop = false;
         int followUnit = -1, point = 0;
+        int owner = -1, slot = 0, id = 0; // (a motion's effect: its unit, its slot, its Effect row)
+        bool posed = false;               // (its place the effect point's whole: position, turn and scale)
+        cr3::Mat34 place;                 // (posed, not following: the point's place as it started)
         Cr3ProjectilePath path;
         ViewSpark spark;
     };
@@ -2153,12 +2161,14 @@ struct Viewer {
     void clearCr3Effects();
     Cr3Fx* spawnCr3Effect(int id, const cr3::Vec3& at, float scale, float start = -1);
     cr3::Vec3 cr3EffectPoint(size_t unit, int index);
+    cr3::Mat34 cr3EffectPlace(size_t unit, int index, bool scaled);
     void launchCr3Projectile(size_t source, size_t target, float at);
     void knockOutCr3Unit(size_t k);
     void restoreCr3Unit(size_t k);
     void cr3HitEffects(int command, int element, size_t targetUnit, bool critical);
     void drawCr3Effects(const cr3::Mat34& camera, const Mat4& vp);
-    void stepCr3CastEffects(size_t source, float t);
+    void stepCr3MotionEffects();
+    void startCr3MotionEffects(size_t unit);
     void stepCr3ActionEffects(const cr3::Cr3Action& action, size_t source, float t);
     std::array<float, 3> unitPoint(size_t k, const char* joint, float up);
     int cr3FighterOfUnit(size_t k) const;

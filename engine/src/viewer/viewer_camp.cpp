@@ -1483,8 +1483,15 @@ void Viewer::drawCr3Camp(int w, int h, const Mat4& view) {
     if (cr3Camp.stage == 9) return drawCampOptions(w, h, view);
     if (cr3Camp.stage == 1 && cr3UiCall(top, "call_camTopCharaMenu", x, y, w, h)) {
         UiFig& chara = cr3UiPut("camtopcharamenu", "", 0, x, y, view);
+        float fx, fy;
+        if (cr3UiCall(top, "call_camTopFramMenu", fx, fy, w, h)) cr3UiPut("camtopframmenu", "", 0, fx, fy, view);
         const std::vector<int> members = cr3PartyMembers();
-        for (int k = 4; k >= 0; --k) { // (right to left: each panel's A8 mask - drawn black, depth alone - clips the art of the one before it, as the reference's curved edges show)
+        // (CampTopMenu::Pose 0xa384fc and ProvisionalDraw 0xa38918: from the left, each 0.05 before the one to its left. A
+        // card's mask - depth alone, left of its curved edge - keeps its art off that one, and its art covers what
+        // reaches over from there)
+        const float keepZ = cr3UiZ;
+        for (int k = 0; k < 5; ++k) {
+            cr3UiZ = keepZ + 0.05f * float(k);
             if (k >= int(members.size())) {
                 if (k > 0 && cr3UiCall(chara, "call_camTopNoEntory_fr00_00" + std::to_string(k), cx, cy)) cr3UiPut("camtopnoentory_fr00", "", 0, cx, cy, view);
                 continue;
@@ -1507,7 +1514,9 @@ void Viewer::drawCr3Camp(int w, int h, const Mat4& view) {
             const cr3::Cr3OfflineDb::GeneInfo* gi = g && game.cr3Db ? game.cr3Db->geneInfo(g->master) : nullptr;
             float px, py;
             if (cr3UiCall(panel, "call_camTopGene_id00", px, py)) {
-                UiFig& pic = uiFig("camtopgene_id00");
+                // (CampCharaPanel::Pose 0xa32554's own shift: the art down the whole panel. Posed first: a pose puts the
+                // file's offset back)
+                UiFig& pic = cr3UiPose("camtopgene_id00", "", 0, px + 0.11f, py - 2.76f);
                 char name[16];
                 std::snprintf(name, sizeof name, "cutin_%03d", gi ? gi->series : 0);
                 cr3UiMaterial(pic, "mat_cutin_001", name);
@@ -1518,30 +1527,33 @@ void Viewer::drawCr3Camp(int w, int h, const Mat4& view) {
                     const uint32_t mi = vm.source.material;
                     if (mi < pic.materials.size() && pic.materials[mi] == "mat_cutin_001") vm.material.params[0x5e] = {u, v};
                 }
-                cr3UiPut("camtopgene_id00", "", 0, px, py, view);
+                for (int c = 0; c < 3; ++c) pic.fig.tint[c] = cr3UiTint[c];
+                pic.fig.tint[3] = 1;
+                drawFigure(pic.fig, view.data());
             }
             if (cr3UiCall(panel, "call_camTopStatusPanel", px, py)) {
-                UiFig& st = cr3UiPut("camtopstatuspanel", "", 0, px, py, view);
+                cr3UiZ += 0.04f; // (the joint's: before the card's mask)
+                // (CampCharaPanel::Render 0xa32ed0: the panel of labels and the rarity only with a gene worn - +0x220,
+                // SetPanelParameter 0xa33768 -; the icon, the bars and the numbers always: level 0, its bar empty, without one)
+                UiFig& st = gi ? cr3UiPut("camtopstatuspanel", "", 0, px, py, view) : cr3UiPose("camtopstatuspanel", "", 0, px, py);
                 float sx, sy;
                 if (cr3UiCall(st, "call_camTopIcon_fr00", sx, sy)) cr3UiPut("camtopicon_fr00", "", float(members[size_t(k)] - 1) / 30, sx, sy, view);
-                if (gi) {
-                    const int level = game.cr3Db->geneLevel(*g);
-                    // (the character's HP and MP - its own, its gene's, its accessory's -, the MP left)
-                    cr3::Cr3Fighter cf;
-                    cr3CharaStats(members[size_t(k)], cf);
-                    const int mp = cr3CharaMp(members[size_t(k)], cf.maxMp);
-                    if (cr3UiCall(st, "call_camTopRerity_fr00", sx, sy)) cr3UiPut("camtoprerity_fr00", "", float(gi->grade) / 30, sx, sy, view);
-                    if (cr3UiCall(st, "call_camTopLvBar_per", sx, sy)) cr3UiPut("camtoplvbar_per", "", float(level) * 100.0f / float(std::max(gi->maxLevel, 1)) / 30, sx, sy, view);
-                    if (cr3UiCall(st, "call_camTopHpBar_per", sx, sy)) cr3UiPut("camtophpbar_per", "", 100.0f / 30, sx, sy, view);
-                    if (cr3UiCall(st, "call_camTopMpBar_per", sx, sy)) cr3UiPut("camtopmpbar_per", "", float(cf.maxMp > 0 ? mp * 100 / cf.maxMp : 0) / 30, sx, sy, view);
-                    for (const auto& [joint, fig, value, places] :
-                         {std::tuple<const char*, const char*, int, int>{"call_camTopLv_num00", "camtoplv_num00", level, 3},
-                          {"call_camTopHp_num00", "camtophp_num00", cf.maxHp, 5}, {"call_camTopMp_num00", "camtopmp_num00", mp, 4}}) {
-                        if (!cr3UiCall(st, joint, sx, sy)) continue;
-                        UiFig& num = cr3UiPut(fig, "", 0, sx, sy, view);
-                        cr3UiNumber(num, std::strcmp(fig, "camtoplv_num00") == 0 ? "call_camTopNumLv_fr00" : "call_camTopNum_fr00",
-                                    std::strcmp(fig, "camtoplv_num00") == 0 ? "camtopnumlv_fr00" : "camtopnum_fr00", value, places, 0, view);
-                    }
+                const int level = gi ? game.cr3Db->geneLevel(*g) : 0;
+                // (the character's HP and MP - its own, its gene's, its accessory's -, the MP left)
+                cr3::Cr3Fighter cf;
+                cr3CharaStats(members[size_t(k)], cf);
+                const int mp = cr3CharaMp(members[size_t(k)], cf.maxMp);
+                if (gi && cr3UiCall(st, "call_camTopRerity_fr00", sx, sy)) cr3UiPut("camtoprerity_fr00", "", float(gi->grade) / 30, sx, sy, view);
+                if (cr3UiCall(st, "call_camTopLvBar_per", sx, sy)) cr3UiPut("camtoplvbar_per", "", float(level) * 100.0f / float(std::max(gi ? gi->maxLevel : 100, 1)) / 30, sx, sy, view);
+                if (cr3UiCall(st, "call_camTopHpBar_per", sx, sy)) cr3UiPut("camtophpbar_per", "", 100.0f / 30, sx, sy, view);
+                if (cr3UiCall(st, "call_camTopMpBar_per", sx, sy)) cr3UiPut("camtopmpbar_per", "", float(cf.maxMp > 0 ? mp * 100 / cf.maxMp : 0) / 30, sx, sy, view);
+                for (const auto& [joint, fig, value, places] :
+                     {std::tuple<const char*, const char*, int, int>{"call_camTopLv_num00", "camtoplv_num00", level, 3},
+                      {"call_camTopHp_num00", "camtophp_num00", cf.maxHp, 5}, {"call_camTopMp_num00", "camtopmp_num00", mp, 4}}) {
+                    if (!cr3UiCall(st, joint, sx, sy)) continue;
+                    UiFig& num = cr3UiPut(fig, "", 0, sx, sy, view);
+                    cr3UiNumber(num, std::strcmp(fig, "camtoplv_num00") == 0 ? "call_camTopNumLv_fr00" : "call_camTopNum_fr00",
+                                std::strcmp(fig, "camtoplv_num00") == 0 ? "camtopnumlv_fr00" : "camtopnum_fr00", value, places, 0, view);
                 }
             }
             // (CampCharaPanel::Render 0x8111308a: camTopSort - its loop camTopSort_loop - at
@@ -1554,8 +1566,8 @@ void Viewer::drawCr3Camp(int w, int h, const Mat4& view) {
                 cr3UiPut("camtopsort", "camtopsort_loop", t, px, py, view, 1, true);
             }
         }
+        cr3UiZ = keepZ;
     }
-    if (cr3Camp.stage == 1 && cr3UiCall(top, "call_camTopFramMenu", x, y, w, h)) cr3UiPut("camtopframmenu", "", 0, x, y, view);
     if (cr3Camp.stage == 1 && !campTopTold.empty()) drawCr3Told(campTopTold, uiClock - campTopToldAt, 502, w, h, view, &cr3CampTaps);
     // (CampcomBtnMenu: its buttons)
     if (cr3Camp.stage == 1) {

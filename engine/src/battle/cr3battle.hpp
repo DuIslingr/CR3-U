@@ -46,6 +46,8 @@ struct Cr3BattleTables {
     struct EffectPoint {
         std::string joint;
         std::array<float, 3> offset{};
+        std::string turnJoint;        // (what turns it, and its own turn: degrees about x, y, z)
+        std::array<float, 3> turn{};
     };
     EffectPoint effectPoint(int modelId, int point) const;
     struct Projectile {
@@ -58,7 +60,6 @@ struct Cr3BattleTables {
         struct Motion { int type; float time; };
         struct EffectCue { float time; bool launch; };
         enum class Placement { Target, Group, Field };
-        struct CastEffect { int effect, point; float start, end; bool follow; };
         std::vector<Motion> motions;
         std::vector<float> hits;
         std::vector<EffectCue> effects;
@@ -71,14 +72,18 @@ struct Cr3BattleTables {
         float spellHandoff = -1;
         int receiverCamera = -1;
         std::string castCamera;
-        std::string castSound;
-        std::vector<CastEffect> castEffects;
         // (BtlStealMagicDirection - kind 23: its bullets fly from each target back to the caster - BtlDamageTarget::
         // PlayStealEffect 0x986fcc, the target's popups at their launch -, and as they land the caster's recovery
         // popup and its hit effect, +0x28 - PlayStealHitEffect 0x9871ac - at its point +0x38)
         bool steal = false;
         int stealEffect = -1, stealPoint = 0;
     };
+    // What a unit's motion brings with it (BtlUnit::changeAnimation 0x9dcc14): AnimDirection's sound (+0x10) and up to
+    // five effects (updateMotionEffect 0x9e1484), each on an effect point (+0x40) from a time of the motion (+0x38) to
+    // another (+0x3c: < 0 none, the next motion's start), following the point or not (+0x44 bit 0), kept through a change
+    // to a motion that has the same one in the same slot (bit 1). Times in seconds.
+    struct MotionEffect { int slot, effect, point; float start, end; bool follow, keep; };
+    std::vector<MotionEffect> motionEffects(int modelId, int motion, std::string* sound = nullptr) const;
     // Source animation cues followed by any delay in the hit effect's own timer. Empty hits means
     // the direction or its timing data could not be resolved.
     ActionTiming actionTiming(int modelId, int directionCommand, size_t hitCount, int repeats, int element = 0) const;

@@ -1721,6 +1721,43 @@ cr3::Vec3 Viewer::cr3EffectPoint(size_t unit, int index) {
     return at;
 }
 
+// BtlUnit::getEffectPointPosition / getEffectPointRotation 0x9dec2c, and VGetEffectPointScale 0x9e067c where scaled: the
+// point's joint's turn - the unit's own without one - by the point's own (degrees: z, y, x)
+cr3::Mat34 Viewer::cr3EffectPlace(size_t unit, int index, bool scaled) {
+    const auto point = cr3BattleTables.effectPoint(cr3Battle.units[unit].model, index);
+    const Cr3BattleUnitView& view = cr3BattleUnits[unit];
+    const auto jointOf = [&](const std::string& name, cr3::Mat34& out) {
+        return !name.empty() && (jointWorld(view.body, name, out) || jointWorld(view.weapon, name, out) || jointWorld(view.head, name, out));
+    };
+    cr3::Mat34 turn = view.body.place, joint;
+    const bool found = !point.joint.empty() && jointOf(point.joint, joint);
+    if (found && !jointOf(point.turnJoint, turn)) turn = joint;
+    constexpr float kDegree = 0.01745328f;
+    const float sx = std::sin(point.turn[0] * kDegree), cx = std::cos(point.turn[0] * kDegree);
+    const float sy = std::sin(point.turn[1] * kDegree), cy = std::cos(point.turn[1] * kDegree);
+    const float sz = std::sin(point.turn[2] * kDegree), cz = std::cos(point.turn[2] * kDegree);
+    const float own[9] = {cz * cy, cz * sy * sx - sz * cx, cz * sy * cx + sz * sx,
+                          sz * cy, sz * sy * sx + cz * cx, sz * sy * cx - cz * sx,
+                          -sy, cy * sx, cy * cx};
+    float size[3], jointSize[3];
+    for (int col = 0; col < 3; ++col) {
+        size[col] = std::hypot(turn.m[col], turn.m[col + 4], turn.m[col + 8]);
+        jointSize[col] = scaled && found ? std::hypot(joint.m[col], joint.m[col + 4], joint.m[col + 8]) : 1.0f;
+    }
+    const cr3::Vec3 at = cr3EffectPoint(unit, index);
+    cr3::Mat34 out;
+    for (int row = 0; row < 3; ++row) {
+        for (int col = 0; col < 3; ++col) {
+            float v = 0;
+            for (int i = 0; i < 3; ++i)
+                if (size[i] > 0) v += turn.m[row * 4 + i] / size[i] * own[i * 3 + col];
+            out.m[row * 4 + col] = v * jointSize[col];
+        }
+        out.m[row * 4 + 3] = at[row];
+    }
+    return out;
+}
+
 void Viewer::launchCr3Projectile(size_t source, size_t target, float at) {
     const auto& shot = cr3ActionPlay.timing.projectile;
     const cr3::Vec3 from = cr3EffectPoint(source, shot.sourcePoint);
@@ -1837,6 +1874,13 @@ void Viewer::drawCr3Effects(const cr3::Mat34& camera, const Mat4& vp) {
             it = cr3Fx.erase(it);
             continue;
         }
+        if (it->owner >= 0 && size_t(it->owner) < cr3BattleUnits.size()) { // (BtlUnit::DisableDraw: its motion's effects with it)
+            const Cr3BattleUnitView& u = cr3BattleUnits[size_t(it->owner)];
+            if (u.scriptHidden || u.directionHidden || u.opacity.at(cr3BattleClock) <= 0) {
+                ++it;
+                continue;
+            }
+        }
         cr3::Mat34 place;
         place.m[0] = place.m[10] = std::cos(it->yaw);
         place.m[2] = std::sin(it->yaw);
@@ -1868,6 +1912,7 @@ void Viewer::drawCr3Effects(const cr3::Mat34& camera, const Mat4& vp) {
             for (int col = 0; col < 3; ++col) place.m[row * 4 + col] *= it->scale;
             place.m[row * 4 + 3] = at[row];
         }
+        if (it->posed) place = it->followUnit >= 0 ? cr3EffectPlace(size_t(it->followUnit), it->point, true) : it->place;
         if (f) {
             f->place = place;
             poseView = camera;
@@ -1884,15 +1929,57 @@ void Viewer::drawCr3Effects(const cr3::Mat34& camera, const Mat4& vp) {
     }
 }
 
-void Viewer::stepCr3CastEffects(size_t source, float t) {
-    auto& play = cr3ActionPlay;
-    const auto& timing = play.timing;
-    while (play.nextCastEffect < timing.castEffects.size() && t >= timing.castEffects[play.nextCastEffect].start) {
-        const auto& cue = timing.castEffects[play.nextCastEffect++];
-        if (Cr3Fx* fx = spawnCr3Effect(cue.effect, cr3EffectPoint(source, cue.point), 1, cr3ActionStart + cue.start)) {
-            if (cue.end > cue.start) fx->life = cue.end - cue.start;
-            if (cue.follow) fx->followUnit = int(source), fx->point = cue.point;
-            SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "battle %.2f s: cast effect %s", cr3BattleClock, fx->figure.c_str());
+// BtlUnit::changeAnimation 0x9dcc14 as a motion starts: its sound, clearMotionEffects 0x9e1324 - the motion before's
+// effects ended but those the new motion keeps (its row's slot flag, bit 1) and has the same -, then its own due
+void Viewer::startCr3MotionEffects(size_t unit) {
+    Cr3BattleUnitView& u = cr3BattleUnits[unit];
+    u.fxMotion = u.motion, u.fxStart = u.motionStart;
+    const auto type = std::find(cr3AnimCommon.begin(), cr3AnimCommon.end(), u.motion);
+    std::string sound;
+    u.fxDue.clear();
+    if (type != cr3AnimCommon.end())
+        u.fxDue = cr3BattleTables.motionEffects(cr3Battle.units[unit].model, int(type - cr3AnimCommon.begin()), &sound);
+    if (!sound.empty()) audio.playSe(sound, false);
+    for (auto fx = cr3Fx.begin(); fx != cr3Fx.end();) {
+        if (fx->owner != int(unit)) {
+            ++fx;
+            continue;
+        }
+        const auto same = std::find_if(u.fxDue.begin(), u.fxDue.end(), [&](const auto& due) { return due.slot == fx->slot && due.effect == fx->id; });
+        if (same != u.fxDue.end() && same->keep) {
+            fx->life = same->end >= 0 ? cr3BattleClock - fx->start + same->end : std::numeric_limits<float>::max();
+            u.fxDue.erase(same);
+            ++fx;
+            continue;
+        }
+        dropSpark(fx->spark);
+        fx = cr3Fx.erase(fx);
+    }
+}
+
+// BtlUnit::updateMotionEffect 0x9e1484, the units posed: a motion's effects started at their times, on the unit's effect
+// points as they are then - a Last Attack's all around its actor, the stage hidden -, or following them
+void Viewer::stepCr3MotionEffects() {
+    for (size_t k = 0; k < cr3BattleUnits.size() && k < cr3Battle.units.size(); ++k) {
+        Cr3BattleUnitView& u = cr3BattleUnits[k];
+        if (u.fxMotion != u.motion || u.fxStart != u.motionStart) startCr3MotionEffects(k);
+        const float t = cr3BattleClock - u.motionStart;
+        for (auto due = u.fxDue.begin(); due != u.fxDue.end();) {
+            if (t < due->start) {
+                ++due;
+                continue;
+            }
+            const float start = u.motionStart < 0 ? cr3BattleClock : u.motionStart + due->start; // (< 0: its motion put at its end at once)
+            if (Cr3Fx* fx = due->end >= 0 && t >= due->end ? nullptr : spawnCr3Effect(due->effect, {}, 1, start)) {
+                fx->owner = int(k), fx->slot = due->slot, fx->id = due->effect, fx->point = due->point, fx->posed = true;
+                if (due->follow) fx->followUnit = int(k);
+                else fx->place = cr3EffectPlace(k, due->point, false);
+                if (due->end >= 0) fx->life = due->end - due->start;
+                else if (fx->loop) fx->life = std::numeric_limits<float>::max(); // (till the next motion)
+                SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "battle %.2f s: %s's %s: motion effect %d %s", cr3BattleClock,
+                             cr3Battle.units[k].name.c_str(), u.motion.c_str(), due->effect, fx->figure.c_str());
+            }
+            due = u.fxDue.erase(due);
         }
     }
 }
@@ -3096,7 +3183,6 @@ void Viewer::startCr3Action() {
     const float length = f.animLoaded && cr3BattleUnits[su].motion == motion ? f.anim.duration() : 1.2f;
     float fallbackTail = 0;
     if (!timing.hits.empty()) {
-        if (!timing.castSound.empty()) audio.playSe(timing.castSound, false);
         cr3ActionPlay.nextMotion = 1; // the first animation was started above
         SDL_LogDebug(SDL_LOG_CATEGORY_APPLICATION, "battle %.2f s: %s native hit timing (%.3f to %.3f s)",
                      cr3BattleClock, motion.c_str(), double(timing.hits.front()), double(timing.hits.back()));
@@ -3176,7 +3262,6 @@ void Viewer::stepCr3Action() {
             cr3ActionPlay.end = std::max(cr3ActionPlay.end, t + cr3BattleUnits[source].body.anim.duration());
     }
     stepCr3HoldLastAttack(a, t);
-    stepCr3CastEffects(source, t);
     if (!finishCr3SpellHandoff(a, source, t)) return;
     stepCr3ActionEffects(a, source, t);
     size_t mostHits = 0;
@@ -4583,6 +4668,7 @@ void Viewer::drawCr3Battle(int w, int h) {
         if (dt > 0 && dt < 1) cr3BattleSpark.fx->step(dt);
         drawSpark(cr3BattleSpark, cr3::Mat34(), cw, vp.data());
     }
+    stepCr3MotionEffects();
     drawCr3Effects(cw, vp);
     drawCr3Glass();
 }

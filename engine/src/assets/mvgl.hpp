@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -49,9 +50,10 @@ private:
 };
 
 // A release's data: every archive of it, plus its loose files (movies, subtitles, fonts), each
-// name once - the release's main CRDB first, then the others by name (a name in two archives is
-// almost always the same file). An overlay (a fan translation's archives: the same names,
-// translated) goes over them while it is active.
+// name once - a name in several archives the one's the game reads it from: the last by name, the main
+// CRDB after them all (Cr3ResourceManager::ResolveDBName; CRDBboot has drafts of four areas and of some
+// menus' figures). An overlay (a fan translation's archives: the same names, translated) goes over
+// them while it is active, each in its place in that order.
 class Database {
 public:
     enum class Kind { None, Ios, Android, Vita };
@@ -139,6 +141,7 @@ private:
         std::string path;
         std::vector<Entry> entries;
         std::unordered_map<std::string, size_t> byName;
+        std::set<std::string> archives; // (the names of the ones it ships, without the suffix, lower case)
     };
     std::vector<Overlay> overlays_; // (addArchive / addLoose's `overlay`: into the last)
     std::unordered_map<std::string, Edit> edits_;

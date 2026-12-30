@@ -149,15 +149,35 @@ std::string Cr3BattleTables::unitCamera(int modelId, int motion, float* whiteFra
     return anim.s(2);
 }
 
+std::vector<Cr3BattleTables::MotionEffect> Cr3BattleTables::motionEffects(int modelId, int motion, std::string* sound) const {
+    if (sound) sound->clear();
+    std::string layout = "iippiifi";
+    for (int slot = 0; slot < 5; ++slot) layout += "ipffii";
+    MbeFile::Row row;
+    std::vector<MotionEffect> out;
+    if (!animationRow(model, "AnimDirection", modelId, motion, layout.c_str(), row)) return out;
+    if (sound) *sound = row.s(3);
+    for (int slot = 0; slot < 5; ++slot) {
+        const size_t col = 8 + size_t(slot) * 6;
+        const int id = row.i(col) > 0 ? row.element(col + 1, 0) : -1; // (GetMotionEffectId: the first - SetMotionEffectIndex's 0)
+        const float first = row.f(col + 2), last = row.f(col + 3);
+        if (id <= 0 || !std::isfinite(first) || !std::isfinite(last)) continue;
+        out.push_back({slot, id, row.i(col + 4), std::max(first, 0.0f) * kBattleFrame, last < 0 ? -1.0f : last * kBattleFrame,
+                       (row.i(col + 5) & 1) != 0, (row.i(col + 5) & 2) != 0});
+    }
+    return out;
+}
+
 Cr3BattleTables::EffectPoint Cr3BattleTables::effectPoint(int modelId, int point) const {
     if (point < 0 || point >= 8) return {};
     std::string layout = "i_pfffpfff"; // the damage and camera points precede EP0
     for (int i = 0; i < point; ++i) layout += "pfffpfff";
-    layout += "pfff";
+    layout += "pfffpfff";
     MbeFile::Row row;
     if (!locator.find("Locator", modelId, layout.c_str(), row)) return {};
     const size_t col = size_t(9 + point * 8);
-    return {row.s(col), {row.f(col + 1) * 0.1f, row.f(col + 2) * 0.1f, row.f(col + 3) * 0.1f}};
+    return {row.s(col), {row.f(col + 1) * 0.1f, row.f(col + 2) * 0.1f, row.f(col + 3) * 0.1f},
+            row.s(col + 4), {row.f(col + 5), row.f(col + 6), row.f(col + 7)}};
 }
 
 Cr3BattleTables::ActionTiming Cr3BattleTables::actionTiming(int modelId, int commandId, size_t hitCount, int repeats, int element) const {
@@ -219,22 +239,8 @@ Cr3BattleTables::ActionTiming Cr3BattleTables::actionTiming(int modelId, int com
                                 kind == 32 || kind == 34 || kind == 35 || kind == 38;
     if (castCamera) {
         timing.receiverCamera = commandRow.i(3);
-        std::string layout = "iippiifi";
-        for (int slot = 0; slot < 5; ++slot) layout += "ipffii";
         MbeFile::Row motionFx;
-        if (animationRow(model, "AnimDirection", modelId, motion, layout.c_str(), motionFx)) {
-            timing.castCamera = motionFx.s(2);
-            timing.castSound = motionFx.s(3);
-            for (size_t col = 8; col < 38; col += 6) {
-                const float first = motionFx.f(col + 2), last = motionFx.f(col + 3);
-                const int id = motionFx.element(col + 1, 0);
-                if (motionFx.i(col) > 0 && id > 0 && std::isfinite(first) && std::isfinite(last) && first >= 0)
-                    timing.castEffects.push_back({id, motionFx.i(col + 4), first * kBattleFrame,
-                                                  last * kBattleFrame, (motionFx.i(col + 5) & 1) != 0});
-            }
-            std::stable_sort(timing.castEffects.begin(), timing.castEffects.end(),
-                             [](const auto& a, const auto& b) { return a.start < b.start; });
-        }
+        if (animationRow(model, "AnimDirection", modelId, motion, "iip", motionFx)) timing.castCamera = motionFx.s(2);
     }
     size_t hitsLeft = hitCount;
     float start = 0;

@@ -287,6 +287,58 @@ int main() {
         { std::ofstream(hugePath, std::ios::binary).write(reinterpret_cast<const char*>(huge.data()), std::streamsize(huge.size())); }
         check(!f.open(hugePath, &why), "MDB1: a table past the file's end refused");
     }
+    // a name in several of a release's archives: the game's order - by name backwards, the main one last -, and a
+    // translation's archives each in the place of the release's of its name
+    {
+        const auto archiveOf = [](std::initializer_list<std::pair<const char*, const char*>> files) { // ("geomt0209f": its bytes)
+            const uint32_t datas = uint32_t(files.size()), nodes = datas + 1, dataStart = 0x14 + nodes * 8 + nodes * 64 + datas * 12;
+            Bytes m(dataStart, 0);
+            std::memcpy(m.data(), "MDB1", 4);
+            le16(m, 4, nodes), le16(m, 6, nodes), le32(m, 8, datas), le32(m, 12, dataStart);
+            le16(m, 0x14 + 2, 0xffff);
+            uint32_t k = 0;
+            for (const auto& [name, data] : files) {
+                const size_t row = 0x14 + nodes * 8 + nodes * 64 + k * 12;
+                const uint32_t size = uint32_t(std::strlen(data));
+                le32(m, row, uint32_t(m.size() - dataStart)), le32(m, row + 4, size), le32(m, row + 8, size);
+                ++k;
+                le16(m, 0x14 + k * 8 + 2, k - 1);
+                std::memcpy(&m[0x14 + nodes * 8 + k * 64], name, std::strlen(name));
+                add(m, data);
+            }
+            return m;
+        };
+        const auto write = [](const fs::path& path, const Bytes& b) {
+            fs::create_directories(path.parent_path());
+            std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(b.data()), std::streamsize(b.size()));
+        };
+        const auto text = [](const cr3::Database& db, const char* name) {
+            Bytes b;
+            return db.read(name, b) ? std::string(b.begin(), b.end()) : std::string("none");
+        };
+        const fs::path game = root / "order", patch = root / "order-patch", all = root / "order-patch-all";
+        write(game / "CRDB.psp2.mvgl", archiveOf({{"dat common", "main"}}));
+        write(game / "CRDBboot.psp2.mvgl", archiveOf({{"geomt0209f", "draft"}, {"geomcamtop", "draft"}, {"dat boot", "boot"}}));
+        write(game / "CRDBmap_t02.psp2.mvgl", archiveOf({{"geomt0209f", "area"}}));
+        write(game / "CRDBui01.psp2.mvgl", archiveOf({{"geomcamtop", "menu"}}));
+        write(patch / "CRDBboot.psp2.mvgl", archiveOf({{"geomt0209f", "draft, translated"}, {"dat boot", "boot, translated"}}));
+        write(all / "CRDBboot.psp2.mvgl", archiveOf({{"geomt0209f", "draft, translated"}}));
+        write(all / "CRDBmap_t02.psp2.mvgl", archiveOf({{"geomt0209f", "area, translated"}}));
+        cr3::Database db;
+        std::string why;
+        check(db.open(game.string(), &why), "archive order: a release of four archives opened");
+        check(text(db, "t0209f.geom") == "area", "archive order: an area's file from its own archive, not CRDBboot's draft");
+        check(text(db, "camtop.geom") == "menu", "archive order: a menu's figure from CRDBui01, not CRDBboot's draft");
+        check(text(db, "boot.dat") == "boot" && text(db, "common.dat") == "main", "archive order: the names in one archive alone");
+        check(db.addOverlay(patch.string(), &why), "archive order: a translation of CRDBboot opened");
+        db.setActiveOverlay(0);
+        check(text(db, "boot.dat") == "boot, translated", "archive order: the translation's file over the release's");
+        check(text(db, "t0209f.geom") == "area", "archive order: the translated CRDBboot's draft not over the area's own file");
+        cr3::Database whole;
+        check(whole.open(game.string(), &why) && whole.addOverlay(all.string(), &why), "archive order: a translation of the area's archive too");
+        whole.setActiveOverlay(0);
+        check(text(whole, "t0209f.geom") == "area, translated", "archive order: the area's file from the translation's archive of it");
+    }
     // an .xapk's deflated base.apk unpacked into unpacked/ beside it: taken again only when its size and its
     // stamp are that member's. With no stamp or another's, the copy's CRC-32 decides once: stamped if it is
     // the member, unpacked again if not

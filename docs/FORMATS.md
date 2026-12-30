@@ -20,8 +20,14 @@ formats). "iOS" is 1.2.2 (`ChaosRings3_FINAL_ENG.app`), "Android" 1.1.3
 | voices | `sound\*.snd` MP4 / AAC (s000..s180 only) | Ogg Vorbis | `.snd1` + `.snd2` |
 | tables | `data\*.mbe` (EXPA / CHNK), `data\*.bson`, `data\*.csv`, `data\*.json` | the same | the same |
 
-The same name in two of a release's archives is the same file almost always (iOS 2,346 of 2,433;
-Vita 2,175 of 2,189); `Database` keeps the main `CRDB`'s, then the archives' by name.
+A name in several of a release's archives is the same file almost always, not quite (it differs for
+125 of iOS's 2,433 such names and 39 of Vita's 2,189; Android has none): `CRDBboot` holds drafts of the
+areas t0209, d0304, d0405 and d0704 - iOS's t0209 at a tenth of its size, Vita's without its ground -
+and of some of the menus' figures. The game takes the first archive that has the name, looked through
+by name backwards, `CRDBui01` and `CRDBmap_tNN` before `CRDBboot`, the main `CRDB` last
+(`Cr3ResourceManager::ResolveDBName`, iOS `0x1000e6698`, Vita `0x8128d8c2`; the list sorted at iOS
+`0x1000e7dac`), and so does `Database`. A translation's archives stand in for the release's of their
+names: a draft in its `CRDBboot` isn't put over the area's own file.
 
 A NoNpDrm Vita dump is still PFS-encrypted (`sce_pfs/`, no `MDB1` at the archives' start): it must be
 installed (Vita3K decrypts it on install) before it can be read.
@@ -859,7 +865,10 @@ SetCampWindowParameter, EndCheckCampWindow):
   `camTopGene_id00`'s `mat_cutin_001`, offset (SetMaterialOffsetSet1, param 0x5e) by
   InterfaceMain::GetCardOffsetParameter(series, 0 / 1) - `UI_cardUV.dat`, six floats a series -, and
   `camTopStatusPanel` (the character's `camTopIcon_fr00`, the grade, the level / HP / MP bars and
-  numbers); empty slots `camTopNoEntory_fr00`.
+  numbers); empty slots `camTopNoEntory_fr00`. The card is (0.11, -2.76) from its joint
+  (`CampCharaPanel::Pose` `0xa32554`). The panels are drawn from the left, each 0.05 nearer
+  (`CampTopMenu::Pose` `0xa384fc`): a card's `mask` keeps its art off the panel before it. Without a
+  gene (`SetPanelParameter` `0xa33768`): `cutin_000`, level 0, no `camTopStatusPanel` nor grade.
 - CampcomBtnMenu (0x5d): `comBtnSMenu` at `comBtnSPosition`'s fit6, buttons 0, 1, 2, 5, 4, 3, 6 from
   slot 004 (`comBtnSPanel`, `comBtnIconS_fr00` at the id's frame: Items, Equipment, Gene Swap, Fuse
   Gifts ...); 2 off in VS or with flag 21. CampFutterMenu: `comFtrTeamMenu`, the back.
@@ -1874,8 +1883,14 @@ fraction (+0x44 through +0x54). BtlBullet moves along a three-point Hermite curv
 dispatches the hit effect at +0x38's point, and its own timer delivers damage. The Ranged
 direction has direct hits and can use the same shooting motion without a projectile.
 
-MagicCast plays the source's motion. AnimDirection supplies the motion sound and any effects
-attached to the caster, such as bm01's card effect on the left hand. It also names the caster
+Every motion of a unit brings its `AnimDirection` row's sound (+0x10) and up to five effects
+(`BtlUnit::changeAnimation` `0x9dcc14`, `updateMotionEffect` `0x9e1484`; 0x20 bytes each on the 64-bit
+releases, from +0x28: count, ids, first and last frame - < 0 till the next motion -, effect point,
+flags - bit 0 follows the point, bit 1 kept into a motion with the same one). They are the weapons'
+swings and trails, j004's staff's light, and all that surrounds a Last Attack or Finest Arts while
+the stage is hidden (j006's bt02: effect 216, `be156chr01`).
+
+MagicCast plays the source's motion, with bm01's card effect on the left hand. The row also names the caster
 camera. At the motion's change marker, eligible gene casts show the equipped cards in caster
 and partner order. The one-, two-, and three-card overlays last 35, 38, and 41 frames at 30 Hz.
 If the caster camera ends during the overlay, the battle scene pauses until the cards finish.
