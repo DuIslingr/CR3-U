@@ -1,33 +1,24 @@
-# CR3-U v0.8.3
+# CR3-U v0.8.4
 
-The fighters speak in battle, copies from the Vita get their people, treasure boxes and sound effects back, and saves
-from the iPhone / iPad game can be imported. Since [v0.8.1](https://github.com/DuIslingr/CR3-U/releases/tag/v0.8.1);
-everything in its notes still applies.
-
-## New
-
-- **Battle voices:** party members and monsters now speak in battle, with their calls, cries and victory lines, by
-  the game's own rules for who speaks when. The result screen waits for the victory line
-  ([#21](https://github.com/DuIslingr/CR3-U/pull/21)).
-- **Saves from the iPhone / iPad game:** **Options > Other > Vita/iOS Saves** now takes the iOS game's own
-  save files (`data001.bin` to `data003.bin`) as well as the Vita's. Your current saves are backed up first.
-  [docs/VITA_SAVES.md](https://github.com/DuIslingr/CR3-U/blob/platforms/docs/VITA_SAVES.md#ios-saves) says which
-  files to copy.
-- **FSR 4 is included:** the Linux and Windows downloads now come with AMD's FSR 4.1.2 files, so an AMD RX 6000
-  or later can use it straight away: **Options > Graphics > Upscaler > FSR 4**. The Windows driver file it used to
-  need is now optional. It is tested on Linux with an RX 7900 XTX.
-- **FSR 4 on the RX 9000 series, on Linux:** the game now turns on what these cards need and includes the fix for
-  their shaders. It hasn't been tried in this game on one of these cards yet; reports are welcome.
+Fixes for the problems reported in [#23](https://github.com/DuIslingr/CR3-U/issues/23): areas that broke with files from
+the iPhone / iPad game or the Vita, finishers on a black background, and the party screen. Since
+[v0.8.3](https://github.com/DuIslingr/CR3-U/releases/tag/v0.8.3); everything in its notes still applies.
 
 ## Fixed
 
-Playing from a Vita copy of the game:
+With any copy of the game:
 
-- **People, treasure boxes and minimap marks** were missing from the field. They are there now.
-- **Sound effects** were silent in v0.8.0 and v0.8.1. They play again.
-- **VS wildcards** are read, and the status effects' lines in battle show properly.
+- **Finishers have their backgrounds and effects back.** The prologue's last skill, for one, played on plain black.
+- **Attacks make their swing sounds**, and effects that belong to a character's movements show, such as the light on
+  one character's staff.
+- **The party screen:** each character's card fills its panel instead of ending halfway, and a character without a gene
+  shows HP and MP.
 
-With any copy, the arrow keys no longer load the model browser's figures in an area.
+Playing from an iPhone / iPad or a Vita copy:
+
+- **Broken areas:** outside the house at night, early in the story, the camera ended up inside the scenery (iPhone /
+  iPad) or the ground was missing (Vita). That area, three dungeon areas and some menu graphics were loaded from
+  unfinished versions left in the game's files; the finished ones are used now.
 
 ## Downloads
 
