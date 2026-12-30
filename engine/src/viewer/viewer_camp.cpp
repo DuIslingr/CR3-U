@@ -103,7 +103,7 @@ void Viewer::useLanguage(size_t i, bool live) {
     optionLanguage = l.slot;
     applyUiLanguage(); // (Menu Language's Auto: the port's own text follows)
     originalTextJapanese = l.id == cr3::Language::Japanese;
-    japaneseText = l.slot == 0 && l.overlay < 0;
+    japaneseText = l.id == cr3::Language::Japanese;
     if (before == l.overlay) {
         archive.setActiveOverlay(l.overlay);
         if (live) setEventLanguage();
@@ -133,7 +133,7 @@ void Viewer::useLanguage(size_t i, bool live) {
     for (TextQuad& q : textQuads) dev->destroy(q.tex), dev->destroy(q.edge);
     for (TextQuad& q : nameQuads) dev->destroy(q.tex), dev->destroy(q.edge);
     textQuads.clear(), nameQuads.clear(), shownText.clear(), nameText.clear();
-    if (!archiveFont.empty()) { // (the Spanish translation's own font - its á, ñ, ¿ - while it's in use)
+    if (!archiveFont.empty()) { // (a translation's own font - the Spanish one's á, ñ, ¿, the Chinese one's characters - while it's in use)
         std::vector<uint8_t> bytes;
         std::string err;
         const std::string from = archive.sourceOf(archiveFont);
@@ -4986,7 +4986,7 @@ void Viewer::drawCampOptions(int w, int h, const Mat4& view) {
                     if (cr3UiCall(lang, "typeM_C01", tx, ty)) {
                         dev->setViewport(float(screenX), float(screenY), float(screenW), float(screenH));
                         const cr3::Language id = languages[languageIndex].id;
-                        const char* name = id == cr3::Language::Japanese ? "日本語" : id == cr3::Language::FanSpanish ? "Español" : "English";
+                        const char* name = id == cr3::Language::Japanese ? "日本語" : id == cr3::Language::FanSpanish ? "Español" : id == cr3::Language::FanChinese ? "简体中文" : "English";
                         drawUiText(name, 24, tx / 10, (ty - 0.12f * s) / 10, w, h, false, 0.26f);
                     }
                     if (cr3UiCall(lang, "call_optSltLbtn", cx, cy)) {

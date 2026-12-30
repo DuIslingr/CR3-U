@@ -666,9 +666,9 @@ msgstr "Ohne Übersetzung"
 
 #: src/viewer/setup.cpp
 msgid ""
-"This Vita release is in Japanese. A fan translation puts its text over it - gbatemp's English one or Joseas's Spanish one: its rePatch folder ({0}), or the .rar / .zip it comes in. Is one here too?"
+"This Vita release is in Japanese. A fan translation puts its text over it - an English, a Spanish or a Chinese one: its rePatch folder ({0}), or the .rar / .zip it comes in. Is one here too?"
 msgstr ""
-"Diese Vita-Version ist auf Japanisch. Eine Fan-Übersetzung legt ihren Text darüber – die englische von gbatemp oder die spanische von Joseas: ihr rePatch-Ordner ({0}) oder das .rar / .zip, in dem sie geliefert wird. Ist auch eine vorhanden?"
+"Diese Vita-Version ist auf Japanisch. Eine Fan-Übersetzung legt ihren Text darüber – eine englische, spanische oder chinesische: ihr rePatch-Ordner ({0}) oder das .rar / .zip, in dem sie geliefert wird. Ist auch eine vorhanden?"
 
 #: src/viewer/setup.cpp
 msgid "The fan translation (.rar, .zip, .7z)"

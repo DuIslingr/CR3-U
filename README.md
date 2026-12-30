@@ -73,8 +73,8 @@ Details, part by part: [docs/STATUS.md](docs/STATUS.md). Reports from every syst
 | **iPhone / iPad** 1.2.2 | the `.ipa` (or its unpacked `ChaosRings3_FINAL_ENG.app`) |
 | **PlayStation Vita** (PCSG00500) | the installed game (Vita3K's folder, or the `PCSG00500` folder), or a NoNpDrm dump - a folder or a `.zip` / `.rar` / `.7z` / `.vpk`. The Prequel Trilogy's Chaos Rings III (PCSG00457) works too. |
 
-The Android and iOS releases have English and Japanese. The Vita release is Japanese; the fan translations add English
-and Spanish to it (see [Languages and fan translations](#languages-and-fan-translations)). With any release, a
+The Android and iOS releases have English and Japanese. The Vita release is Japanese; the fan translations add English,
+Spanish and Chinese to it (see [Languages and fan translations](#languages-and-fan-translations)). With any release, a
 controller works the game the way the Vita release's own buttons do.
 
 With several copies in the game folder, the port uses the first of `vita/`, `android/`, `ios/`;
@@ -136,7 +136,7 @@ archive in `translation/` is unpacked when the app starts.
 ├── android/      the 1.1.3 .apks - or its base.apk with the asset packs' CRDB{bgm,voice,se,mov}.android.mvgl
 ├── ios/          the 1.2.2 .ipa (unpacked there when found) - or its ChaosRings3_FINAL_ENG.app (or Payload/... as unzipped)
 ├── vita/         PCSG00500/ (or PCSG00457/) as installed - or a NoNpDrm dump as dumped, or its archive
-├── translation/  optional: en/ and es/, the fan translations (over a Vita copy)
+├── translation/  optional: en/, es/ and zh/, the fan translations (over a Vita copy)
 ├── movies/       optional: story movies your release lacks (the iPad's lacks c04..c11)
 ├── artwork/      optional: card archives for Original Card Art
 ├── font/         optional: your own .ttf / .otf / .ttc (see Fonts)
@@ -187,7 +187,7 @@ single run ([Command line](#command-line)).
 | Setting | Choices |
 |---|---|
 | Resolution | the original's own row (Low, Medium, High); the port's picture settings are on the Graphics tab |
-| Language | where the copy has more than one: Japanese, English, and each fan translation (Español) - see [Languages and fan translations](#languages-and-fan-translations) |
+| Language | where the copy has more than one: Japanese, English, and each fan translation (Español, 简体中文) - see [Languages and fan translations](#languages-and-fan-translations) |
 | Menu Language | CR3-U's: the port's own text - Auto, English or one of eight translations (`ui_lang=` in `settings.ini`; `CR_UI_LANG=<code>` forces one for a run) |
 | Vita/iOS Saves | CR3-U's: Import (on the title's Options only) - see [Saves](#saves) |
 | Credits, Copyright Notice | the game's own |
@@ -334,12 +334,13 @@ on Android and iOS, Japanese on the Vita, plus any fan translation.
 
 **Fan translations:** over an **unpatched** Vita copy, the
 [Chaos Rings III Translation Project](https://gbatemp.net/threads/chaos-rings-iii-translation-project.443742/)'s English
-and Joseas's Spanish (with its own font for á, ñ, ¿, ¡) are each a language of their own, both at once too. Put each
-one's rePatch folder, or the archive it comes in, into `translation/en/` or `translation/es/` (an archive dropped
-straight into `translation/` is unpacked into the right one when the port starts). **Options > Other > Language**
+Joseas's Spanish (with its own font for á, ñ, ¿, ¡) and the Simplified Chinese translation (with its own font too) are
+each a language of their own, all at once too. Put each one's folder (`PCSG00500`, as it goes into `rePatch`), or the
+archive it comes in, into `translation/en/`, `translation/es/` or `translation/zh/` (an archive dropped straight into
+`translation/` is unpacked into the right one when the port starts). **Options > Other > Language**
 switches between Japanese and the translations while you play, and the choice is kept. A Vita copy with a translation
 already patched into it shows that translation as it is. `--patch <rePatch folder>` gives one from elsewhere;
-`--language ja|en|fan-en|fan-es` picks the language for a run.
+`--language ja|en|fan-en|fan-es|fan-zh` picks the language for a run.
 
 A translation's files work loose too, taken out of its `.psp2.mvgl` archives: its message files (`texts.dat`,
 `announcemenuname.dat` ...) straight in `translation/<code>/`, or with the archives' own folders
@@ -352,14 +353,14 @@ Chinese, Korean or Russian. *Auto* follows the game text's language; before you 
 used. The translations are machine translations, not yet reviewed; corrections are welcome
 ([engine/lang/README.md](engine/lang/README.md) says how, and how to try a `lang/<code>.po` without building).
 
-**Fonts:** the text is drawn in your copy's own font (TB Gothic; the Spanish translation's while it's in use), with a
+**Fonts:** the text is drawn in your copy's own font (TB Gothic; the Spanish or Chinese translation's while it's in use), with a
 system CJK font (Noto Sans CJK, Malgun Gothic, Microsoft YaHei; on an iPhone, iPad or Mac Apple SD Gothic Neo and
 PingFang, found by name) for the characters it lacks. On an Android phone whose maker ships none of the usual AOSP font
 files (Roboto, Noto Sans CJK in `/system/fonts`), the port reads the system's own font lists (`fonts.xml`, Android 15's
 `font_fallback.xml`, the product and vendor partitions') and takes its Japanese, then Chinese and Korean fonts, and its
 default sans-serif, then any font in the system's font folders; the same stands in for the game's font if that can't be
 read. To use your own, put .ttf / .otf / .ttc files in the game folder's `font/`: the first by file name draws the text
-in every language (the Spanish translation's too), and the others stand in for the characters it lacks, ahead of the
+in every language (those translations' too), and the others stand in for the characters it lacks, ahead of the
 system's. A file that isn't a font is left out (the log says so); with the folder empty nothing changes.
 `--font <file>` and `CR3_FONT` still come first. Its `README.txt` has the details.
 
@@ -463,7 +464,7 @@ iPhone or iPad it is in the app's folder in Files.
 `--renderer vulkan|opengl`, `--upscaler`, `--quality`, `--sharpness`, `--hd-textures` / `--no-hd-textures`,
 `--hd-models`, `--smooth-models 0|2|3`, `--original-art`, and `--set <key>=<value>` for any `settings.ini` setting
 (may be given more than once). For play: `--field-speed`, `--battle-speed`, `--cheats <list>` and `--mute`. Your copy:
-`--data <copy>` or `--game <copy>`, `--patch <folder>`, `--language ja|en|fan-en|fan-es` and `--font <file>`. Where
+`--data <copy>` or `--game <copy>`, `--patch <folder>`, `--language ja|en|fan-en|fan-es|fan-zh` and `--font <file>`. Where
 your files go: `--portable`, `--per-user` and `--user-dir <folder>`. For launchers, `cr3view --prepare
 [--game=<your copy>]` runs the first start's setup without a window, printing `progress <0..1> <text>` lines; its exit
 code is 0 when the copy is set up (or already was), 1 when the setup failed, 2 for bad arguments, 3 when it was

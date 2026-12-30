@@ -1318,8 +1318,8 @@ bool unpackArchive(const std::string& path, const std::string& to, const std::fu
 
 // a fan translation's archive (the .rar / .zip it comes in) unpacked, its <id>/ kept as `t`<id>/ (`t`:
 // the game folder's translation/): that folder; "" not (`error` why)
-// a fan translation's own folder in translation/: its language's (en/, es/ - the English one and the
-// Spanish one both kept), else the Vita id's
+// a fan translation's own folder in translation/: its language's (en/, es/, zh/ - so each is
+// kept), else the Vita id's
 std::string patchDir(const SetupGame& g, const std::string& patch) {
     const std::string n = g.patchName ? g.patchName(patch) : std::string();
     return n.empty() ? std::string(g.vitaId) : n;
@@ -2794,8 +2794,8 @@ bool runSetup(const SetupGame& g, const std::string& folder, const std::string& 
                     if (kArchives) b.push_back({2, tr("Its archive...")});
                     b.push_back({0, tr("Without it")});
                     const int a = ask(g,
-                                      trf("This Vita release is in Japanese. A fan translation puts its text over it - gbatemp's English one or "
-                                          "Joseas's Spanish one: its rePatch folder ({0}), or the .rar / .zip it comes in. Is one here too?",
+                                      trf("This Vita release is in Japanese. A fan translation puts its text over it - an English, a Spanish "
+                                          "or a Chinese one: its rePatch folder ({0}), or the .rar / .zip it comes in. Is one here too?",
                                           {g.vitaId}),
                                       b, SDL_MESSAGEBOX_INFORMATION);
                     if (a == 2) { // (its archive: unpacked, its <id>/ kept as translation/<id>/)

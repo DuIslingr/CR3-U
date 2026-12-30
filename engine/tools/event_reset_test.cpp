@@ -447,6 +447,21 @@ function round3Scene() {
                   gsSave.bloomLimit == 50 && gsSave.bloomScale == 25 && run2("function bo(){Cr3System.SetBloom(false, 0.6, 1.6, 0.9);}", "bo") &&
                   !gsSave.bloom,
               "SetBloom's defaults (off, 60 / 160 / 90) and its order: offset, limit, scale x 100");
+        // The field's effects: EnvironmentEffectPlay's flag is the screen's (Fld2Effect +0x161), not a loop's - it loops
+        // either way -; EffectResidentOut takes one away by its target's name, an environment's or the player's by its model's
+        check(run2("function ee(){Cr3FieldMapEffectResident.EnvironmentEffectPlay(\"fe201amb11\", true);"
+                   " Cr3FieldMapEffectResident.EnvironmentEffectPlay(\"inworld\", false);"
+                   " Cr3FieldMapEffectResident.EffectResidentPlay(\"fe007poin02\", \"c111_01\", 1, 1, 1, 0, 1.2, 0);}", "ee") &&
+                  gsSave.fieldEffects.size() == 3 && gsSave.fieldEffects[0].screen && gsSave.fieldEffects[0].loop &&
+                  !gsSave.fieldEffects[1].screen && gsSave.fieldEffects[1].loop && gsSave.fieldEffects[1].target.empty() &&
+                  !gsSave.fieldEffects[2].screen && gsSave.fieldEffects[2].target == "c111_01",
+              "EnvironmentEffectPlay: on the screen with its flag, in the world without, looped both ways");
+        check(run2("function eo(){Cr3FieldMapEffectResident.EffectResidentOut(\"\"); Cr3FieldMapEffectResident.EffectResidentOut(\"fe007poin02\");"
+                   " Cr3FieldMapEffectResident.EffectResidentOut(\"fe201amb11\");}", "eo") &&
+                  gsSave.fieldEffects.size() == 2 && gsSave.fieldEffects[0].model == "inworld" &&
+                  run2("function ep(){Cr3FieldMapEffectResident.EffectResidentOut(\"inworld\"); Cr3FieldMapEffectResident.EffectResidentOut(\"c111_01\");}", "ep") &&
+                  gsSave.fieldEffects.empty(),
+              "EffectResidentOut: an environment effect by its model, a target's by the target");
         game::GameState loaded2;
         check(loaded2.load(gsSave.save({{"area", "t0101"}}), &extra) && loaded2.cr3LastAttackLevel == gsSave.cr3LastAttackLevel &&
                   loaded2.cr3FinestArtsLevel == gsSave.cr3FinestArtsLevel,

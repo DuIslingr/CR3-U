@@ -299,8 +299,7 @@ void startUiText(const std::vector<std::string>& gameFolders) {
     if (const std::string pref = profileFolder(); !pref.empty()) uitext::addFolder(pref + "lang/");
     std::string want = storedSetting("ui_lang=");
     if (want == "auto") { // (the game text's: settings.ini's language= - cr3::Language + 1 -, else English)
-        const int l = std::atoi(storedSetting("language=").c_str()) - 1;
-        want = l == int(cr3::Language::Japanese) ? "ja" : l == int(cr3::Language::FanSpanish) ? "es" : "en";
+        want = cr3::uiLanguage(cr3::Language(std::atoi(storedSetting("language=").c_str()) - 1));
     }
     const char* forced = SDL_getenv("CR_UI_LANG"); // (tests)
     if (forced && *forced) want = forced;
@@ -1060,10 +1059,10 @@ static cr3::SetupGame cr3SetupGame() {
         cr3::Database db;
         return db.addOverlay(p);
     };
-    setup.patchName = [](const std::string& p) { // (translation/en/, translation/es/: its language's)
+    setup.patchName = [](const std::string& p) { // (translation/en/, es/, zh/: its language's)
         cr3::Database db;
         if (!db.addOverlay(p)) return std::string();
-        const std::string key = cr3::languageKey(cr3::overlayLanguage(db, 0)); // ("fan-en", "fan-es")
+        const std::string key = cr3::languageKey(cr3::overlayLanguage(db, 0)); // ("fan-en", "fan-es", "fan-zh")
         return key.compare(0, 4, "fan-") == 0 ? key.substr(4) : key;
     };
     setup.untranslated = [](const std::string& p) { // (a Vita copy without the fan translation installed into it)
@@ -1706,7 +1705,7 @@ static int printHelp() {
         "                     set the copy up without a window (for launchers), printing 'progress <0..1> <text>' lines.\n"
         "                     Exit codes: 0 set up (or already), 1 the setup failed, 2 bad arguments, 3 cancelled\n"
         "  --patch <folder>   a fan translation over the Vita release (else translation/ in the game folder)\n"
-        "  --language ja|en|fan-en|fan-es\n"
+        "  --language ja|en|fan-en|fan-es|fan-zh\n"
         "                     the game text's language\n"
         "\n"
         "HD textures\n"
@@ -1992,7 +1991,7 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[i], "--prepare") == 0) return prepareGame(argc, argv); // (a launcher's setup step: no window)
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     std::string data, model, capture, animName, renderer = "vulkan", lights = "d0101c", fieldName, at = "defaultPos", binary;
-    // --patch: a fan translation over the release (Database::addOverlay; once for each); --language ja | en | fan-en | fan-es
+    // --patch: a fan translation over the release (Database::addOverlay; once for each); --language ja | en | fan-en | fan-es | fan-zh
     std::vector<std::string> patches; // (--patch, each; else translation/'s)
     std::string languageArg;
     std::string bgmArg, seArg, voiceArg; // --bgm m01, --se bt_001, --voice <name>: played at the start
@@ -2467,7 +2466,7 @@ int main(int argc, char** argv) {
         // the fan translation's), else Japanese
         // (else the one the options last picked)
         cr3::Language want = cr3::Language::FanEnglish;
-        if (!languageArg.empty() && !cr3::parseLanguage(languageArg, want)) SDL_Log("--language %s: ja, en, fan-en or fan-es", languageArg.c_str());
+        if (!languageArg.empty() && !cr3::parseLanguage(languageArg, want)) SDL_Log("--language %s: ja, en, fan-en, fan-es or fan-zh", languageArg.c_str());
         else if (languageArg.empty() && v.settings.language > 0) want = cr3::Language(v.settings.language - 1);
         else if (!languageArg.empty()) { // (README: for a run - not the saves' options)
             // (what the saves' options are written with until a save or system.txt says: the language without --language - a

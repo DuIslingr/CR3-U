@@ -32,9 +32,9 @@ or, with a save, carries on from it. What works today:
   decodes (`cr3tool check`, `images`, `models`, `animations`)
 - **Languages**: Japanese and English on iOS / Android; the Vita's Japanese - and the **fan
   translations** ([Chaos Rings III Translation Project](https://gbatemp.net/threads/chaos-rings-iii-translation-project.443742/)'s
-  English, Joseas's Spanish) as *options*: each one given next to an unpatched Vita copy is a
-  language of its own, both at once too. The in-game Options' Language switches between them live
-  (the text, the pictures they translate, the Spanish one's font) and the choice is kept
+  English, Joseas's Spanish, the Simplified Chinese one) as *options*: each one given next to an unpatched Vita copy is a
+  language of its own, all at once too. The in-game Options' Language switches between them live
+  (the text, the pictures they translate, the Spanish and Chinese ones' fonts) and the choice is kept
   (`--patch`, once for each; `assets/language.hpp`)
 - **Scripts**: all 194 of CR3's compiled scripts in the game's own Squirrel 2.2.4, with its 600
   natives bound; every one of its 4,127 events plays through to its end (`cr3tool events`)

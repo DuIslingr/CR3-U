@@ -637,9 +637,9 @@ msgstr "不使用"
 
 #: src/viewer/setup.cpp
 msgid ""
-"This Vita release is in Japanese. A fan translation puts its text over it - gbatemp's English one or Joseas's Spanish one: its rePatch folder ({0}), or the .rar / .zip it comes in. Is one here too?"
+"This Vita release is in Japanese. A fan translation puts its text over it - an English, a Spanish or a Chinese one: its rePatch folder ({0}), or the .rar / .zip it comes in. Is one here too?"
 msgstr ""
-"此Vita版为日文版。民间翻译可替换其中的文本，例如gbatemp的英文版或Joseas的西班牙文版：选择其rePatch文件夹（{0}），或其附带的.rar / .zip。是否也有民间翻译？"
+"此Vita版为日文版。民间翻译可替换其中的文本，有英文版、西班牙文版和中文版：选择其rePatch文件夹（{0}），或其附带的.rar / .zip。是否也有民间翻译？"
 
 #: src/viewer/setup.cpp
 msgid "The fan translation (.rar, .zip, .7z)"

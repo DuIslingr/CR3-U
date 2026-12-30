@@ -22,7 +22,7 @@ folder you start it from - as `vita/`, `android/` or `ios/` ([Where the port loo
 | iPhone / iPad 1.2.2 | the `.ipa` (unpacked when found) or its `Payload/ChaosRings3_FINAL_ENG.app` |
 | Android 1.1.3 (`com.square_enix.chaosrings3gp`) | the `.apk` / `.apks`, or a folder with the APK unpacked; the asset packs (`CRDB{bgm,voice,se,mov}.android.mvgl`) anywhere under it. An `.apks` that holds them compressed (a repacked one) has them unpacked once into `assetpacks/` beside it: about 1.3 GB; one that holds its APKs themselves compressed (as some tools pack them - APKPure's `.xapk` too) has those unpacked once into `unpacked/` beside it: about 2.3 GB more |
 | PS Vita PCSG00500 / PCSG00457 | the installed (decrypted) title's folder, or its `CR3/resources` |
-| + a fan translation | `cr3tool --patch <its rePatch folder> ...` over an unpatched Vita copy (`cr3view`: `translation/` in the game folder): the Translation Project's English, or Joseas's Spanish (`CR3_ES`, with its own font for á, ñ, ¿, ¡); either one patched into the Vita copy itself is read as it is too |
+| + a fan translation | `cr3tool --patch <its rePatch folder> ...` over an unpatched Vita copy (`cr3view`: `translation/` in the game folder): the Translation Project's English, Joseas's Spanish (`CR3_ES`, with its own font for á, ñ, ¿, ¡) or the Simplified Chinese one (with its own font); any of them patched into the Vita copy itself is read as it is too |
 
 An encrypted Vita dump (NoNpDrm, still PFS-encrypted) has to be installed first for `cr3tool` (Vita3K does it);
 `cr3view` decrypts one put in `vita/` itself (below).
@@ -42,7 +42,7 @@ folder's if that one can't be written), the same layout as putting them there by
   `pref-path`, or `ux0`), or the game's own `PCSG00500` folder: copied into `vita/PCSG00500/` as Vita3K installs
   it (`eboot.bin`, `sce_sys/`, the game's folder); the Prequel Trilogy's `PCSG00457` too (into `vita/PCSG00457/`,
   without the other games) - then its fan translation (the `rePatch` folder: Vita3K's
-  `ux0/rePatch/PCSG00500` by itself, else asked for, or left out) into `translation/en/` or `translation/es/` (its language's).
+  `ux0/rePatch/PCSG00500` by itself, else asked for, or left out) into `translation/en/`, `es/` or `zh/` (its language's).
   A **NoNpDrm dump** (its files encrypted, `sce_sys/package/work.bin` its licence) - its folder, or packed as
   `.rar`, `.7z`, `.zip` or `.vpk` - is decrypted by the setup itself (the files Vita3K's install gives), this game's parts alone.
 
@@ -77,8 +77,8 @@ the program - it finds it by itself. The game folder is:
 │   └── PCSG00500/                      the installed title: CR3/resources/**.psp2.mvgl (or the Prequel Trilogy's PCSG00457)
 ├── translation/
 │   ├── en/                             a fan translation, a folder each (its rePatch/PCSG00500/CR3/resources/*.psp2.mvgl - or
-│   └── es/                             the .rar / .zip / .7z, unpacked into en/ or es/): over an unpatched Vita copy,
-│                                       "English (fan translation)" and "Spanish (fan translation)" in the Options' Language;
+│   ├── es/                             the .rar / .zip / .7z, unpacked into its language's): over an unpatched Vita copy,
+│   └── zh/                             English, Español and 简体中文 (Simplified Chinese) in the Options' Language;
 │                                       or its files loose, out of the archives: the message files (texts.dat ...) right in
 │                                       en/ - or message/, images/, script/, data/, shaders/ as the archives name them -,
 │                                       read over the archives' copies where there are both

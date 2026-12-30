@@ -16,32 +16,35 @@
 namespace cr3 {
 
 // A fan translation - an overlay, or patched into the release in place - is told apart by its
-// text: Spanish (Joseas's "Traducción al español", its own font with á, ñ, ¿, ¡ ...) where its
-// slot 0 has Spanish's letters, else English (gbatemp's Translation Project)
-enum class Language { Japanese, English, FanEnglish, FanSpanish };
-bool fanLanguage(Language l); // (FanEnglish, FanSpanish)
-// an overlay's language (its slot 0's: FanSpanish or FanEnglish)
+// text: Chinese (Simplified, its own font) where its slot 0 is Chinese characters with next to no
+// kana, Spanish (Joseas's "Traducción al español", its own font with á, ñ, ¿, ¡ ...) where it has
+// Spanish's letters, else English (gbatemp's Translation Project). (Kept in settings.ini by its number: new ones last)
+enum class Language { Japanese, English, FanEnglish, FanSpanish, FanChinese };
+bool fanLanguage(Language l); // (FanEnglish, FanSpanish, FanChinese)
+// an overlay's language (its slot 0's: FanChinese, FanSpanish or FanEnglish)
 Language overlayLanguage(const Database& db, size_t overlay);
 // the options' language picture for it (circlebtn_fr's languages in the messages' order: 0
-// Japanese, 1 English, 4 Spanish)
+// Japanese, 1 English, 4 Spanish, 5 Simplified Chinese)
 int pictureSlot(Language l);
 
 struct LanguageChoice {
     Language id;
-    const char* label; // "Japanese", "English", "English (fan translation)", "Spanish (fan translation)"
+    const char* label; // "Japanese", "English", "English (fan translation)", "Spanish (fan translation)", "Chinese (fan translation)"
     int slot;          // the messages' slot
     int overlay;       // the overlay on for it (Database::setActiveOverlay), -1 none
 };
 
 // the release's languages (its own, then each overlay's)
 std::vector<LanguageChoice> releaseLanguages(const Database& db);
-// the release's own text is the fan translation (patched in place: slot 0 English)
+// the release's own text is the fan translation (patched in place: slot 0 not Japanese)
 bool fanPatchedInPlace(const Database& db);
 // `want` if the release has it; else, a translation wanted, the first English or fan translation it
 // has; else its first. Its overlay on (or none). The slot it reads
 LanguageChoice applyLanguage(Database& db, Language want);
 
-const char* languageKey(Language l); // "ja", "en", "fan-en", "fan-es" (settings, --language)
+// a language's code as the port's own text has it (platform/ui_text): "ja", "en", "es", "zh-Hans"
+const char* uiLanguage(Language l);
+const char* languageKey(Language l); // "ja", "en", "fan-en", "fan-es", "fan-zh" (settings, --language)
 bool parseLanguage(const std::string& key, Language& out);
 
 } // namespace cr3

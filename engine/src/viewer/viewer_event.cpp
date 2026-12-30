@@ -2849,9 +2849,10 @@ void Viewer::drawInputDialog(int w, int h) {
     const float X = 0.27f, top = 0.25f, bottom = 0.03f; // (UI units: the screen 0.96 x 0.64 about its centre)
     box(-X - 0.003f, bottom - 0.003f, X + 0.003f, top + 0.003f, 0.45f, 0.45f, 0.48f, 1);
     box(-X, bottom, X, top, 0.13f, 0.13f, 0.15f, 0.97f);
-    static const char* const kHints[2][4] = {{"Name", "Team name", "Pet name", "Food name"}, {"名前", "チーム名", "ペットの名前", "食べ物の名前"}};
+    static const char* const kHints[3][4] = {{"Name", "Team name", "Pet name", "Food name"}, {"名前", "チーム名", "ペットの名前", "食べ物の名前"},
+                                               {"名字", "队伍名称", "宠物名字", "食物名字"}};
     const int kind = inputDialog.kind == 0 ? 0 : inputDialog.kind == 1 ? 1 : inputDialog.kind == 3 ? 2 : 3;
-    const char* hint = kHints[japaneseText ? 1 : 0][kind];
+    const char* hint = kHints[japaneseText ? 1 : !languages.empty() && languages[languageIndex].id == cr3::Language::FanChinese ? 2 : 0][kind];
     drawUiText(hint, 20, -X + 0.02f, 0.215f, w, h, true, 0.65f);
     box(-X + 0.02f, 0.125f, X - 0.02f, 0.185f, 0.92f, 0.92f, 0.94f, 1); // (the field)
     box(-X + 0.02f, 0.122f, X - 0.02f, 0.126f, 0.2f, 0.6f, 0.9f, 1);  // (its underline)

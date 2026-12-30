@@ -481,8 +481,12 @@ talked to. CR3-U logs each (`area t0104: effect fe007poin02 on c111_01`).
 
 ### The environment effects and Spark particles (CR3)
 
-EnvironmentEffectPlay(model, loop) (Fld2TaskGimmick::CreateEnvironmentEffect(name, loop)) plays a
-model where it is. EnvironmentPlayerPlay(model, joint, turned, ox, oy, oz, rx, ry, rz)
+EnvironmentEffectPlay(model, screen) (Fld2TaskGimmick::CreateEnvironmentEffect) loops a model where
+it is; with `screen` - every script passes true - Fld2Effect::Draw puts it through the interface's camera
+(InterfaceMain +0x38, `UITestCam`: 9.6 x 6.4) for layers 6 .. 8, so over the scene and under the menus:
+t02's sunbeams `fe201amb11` from the top left corner (between flags 2010 and 2015), the detector's sweep
+`fe004detec01`, the warp's error `fe010error01`. EffectResidentOut takes these away by their model's
+name, a target's effect by the target's (Fld2Effect +0x10). EnvironmentPlayerPlay(model, joint, turned, ox, oy, oz, rx, ry, rz)
 (Fld2SetEnvironmentEffectPlayer, then Fld2Effect::Create's attachment) puts it on the player's model
 instead: CrxModel::LoadAttachment, then SetConstrainAttachment on that joint (the scripts pass
 `RootLocator`). It follows the joint's position and scale, and its turn only when `turned` is set
@@ -714,7 +718,10 @@ cursor (PageSendCursorButton, the vista's): `comMsgPBtnMenu` looping `comMsgPBtn
 in over 1/6 s. The conversation's button `comMsgBtn` at `comMsgPosition`'s `call_comMsgBtn_fit3`,
 rendered while the page waits for a tap (MessageWindowMenu +0x62), typing or not. Speaker tags: 144 (CR2: 21), in
 EvtWindowMessage::GetNameTagNumber's order (`tools/gen_nametags.py`). The font: `F0001.bin` (iOS,
-Android) / `font/TBGB_0KP.TTC` (Vita) - TB Gothic B, the proportional face (1) for English.
+Android) / `font/TBGB_0KP.TTC` (Vita) - TB Gothic B: face 0 TBGothic-B, 1 TBPGothic-B, its Latin
+proportional. The releases take face 0 (iOS and Android by name or file, the Vita scePvfOpenUserFile);
+CR3-U draws every language in face 1, and in face 0 when 1 has not even ASCII: the Chinese
+translation for the Vita brings its own font as face 0 with a two-character stand-in as face 1.
 
 ### Cut-ins (CR3)
 

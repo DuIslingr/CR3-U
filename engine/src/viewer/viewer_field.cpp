@@ -1351,7 +1351,7 @@ void Viewer::dropSpark(ViewSpark& v) {
 
 void Viewer::stepFieldEffects(float dt) {
     for (cr3::GameState::FieldEffect& e : game.fieldEffects) {
-        if (e.age == 0) SDL_Log("area %s: effect %s on %s", area.name.c_str(), e.model.c_str(), e.target.empty() ? "the map" : e.target.c_str());
+        if (e.age == 0) SDL_Log("area %s: effect %s on %s", area.name.c_str(), e.model.c_str(), e.screen ? "the screen" : e.target.empty() ? "the map" : e.target.c_str());
         e.age += dt;
         auto it = fieldSparks.find(e.serial);
         if (it == fieldSparks.end()) {
@@ -1381,25 +1381,44 @@ void Viewer::stepFieldEffects(float dt) {
 void Viewer::drawFieldEffects(const float* vp, const cr3::Mat34& camera) {
     for (const cr3::GameState::FieldEffect& e : game.fieldEffects) {
         cr3::Vec3 at;
-        if (!fieldTargetAt(e.target, at)) continue;
-        auto it = fieldEffectFigs.find(e.model);
-        if (it == fieldEffectFigs.end()) {
-            ViewFigure f;
-            std::string err;
-            if (!loadFigure(e.model + ".geom", f, &err)) SDL_Log("effect %s: %s", e.model.c_str(), err.c_str());
-            f.absolute = true;
-            it = fieldEffectFigs.emplace(e.model, std::move(f)).first;
-        }
+        if (e.screen || !fieldTargetAt(e.target, at)) continue;
         cr3::Mat34 place;
         for (int k = 0; k < 3; ++k) place.m[k * 5] = e.scale[size_t(k)], place.m[3 + 4 * k] = at[size_t(k)] + e.offset[size_t(k)];
-        if (auto sp = fieldSparks.find(e.serial); sp != fieldSparks.end() && sp->second.fx) drawSpark(sp->second, place, camera, vp);
-        ViewFigure& f = it->second;
-        if (f.meshes.empty()) continue;
-        f.place = place;
-        const float d = f.animLoaded ? f.anim.duration() : 0.0f;
-        pose(f, d > 0 ? (e.loop ? std::fmod(e.age, d) : std::min(e.age, d)) : 0.0f, false);
-        drawFigure(f, vp);
+        drawFieldEffect(e, place, vp, camera);
     }
+}
+
+// (Fld2Effect::Draw with +0x161: the interface's camera - InterfaceMain +0x38, 9.6 x 6.4 - for its
+// layers, after the area's opaque ones, over it all but under the interface.) The models are made for
+// 16:9 at the most - the detector's sweep reaches 6.12 x 4.08 from the middle -: a wider or taller screen
+// has them stretched over it
+void Viewer::drawScreenEffects(int w, int h) {
+    if (std::none_of(game.fieldEffects.begin(), game.fieldEffects.end(), [](const cr3::GameState::FieldEffect& e) { return e.screen; })) return;
+    const Mat4 view = uiProjection(w, h, 10);
+    const float halfW = 1 / view[0], halfH = 1 / view[5];
+    cr3::Mat34 place;
+    place.m[0] = std::max(1.0f, halfW / (3.2f * 16 / 9)), place.m[5] = std::max(1.0f, halfH / 4.0f);
+    for (const cr3::GameState::FieldEffect& e : game.fieldEffects)
+        if (e.screen) drawFieldEffect(e, place, view.data(), cr3::Mat34());
+}
+
+void Viewer::drawFieldEffect(const cr3::GameState::FieldEffect& e, const cr3::Mat34& place, const float* vp, const cr3::Mat34& camera) {
+    auto it = fieldEffectFigs.find(e.model);
+    if (it == fieldEffectFigs.end()) {
+        ViewFigure f;
+        std::string err;
+        if (!loadFigure(e.model + ".geom", f, &err)) SDL_Log("effect %s: %s", e.model.c_str(), err.c_str());
+        f.absolute = true;
+        it = fieldEffectFigs.emplace(e.model, std::move(f)).first;
+    }
+    if (auto sp = fieldSparks.find(e.serial); sp != fieldSparks.end() && sp->second.fx) drawSpark(sp->second, place, camera, vp);
+    ViewFigure& f = it->second;
+    if (f.meshes.empty()) return;
+    f.place = place;
+    f.over = e.screen;
+    const float d = f.animLoaded ? f.anim.duration() : 0.0f;
+    pose(f, d > 0 ? (e.loop ? std::fmod(e.age, d) : std::min(e.age, d)) : 0.0f, false);
+    drawFigure(f, vp);
 }
 
 void Viewer::drawSpark(ViewSpark& v, const cr3::Mat34& root, const cr3::Mat34& camera, const float* vp) {
@@ -4090,6 +4109,7 @@ void Viewer::drawArea(int w, int h) {
         drawFigure(f, vp.data());
     }
     drawAreaRide(vp);
+    drawScreenEffects(w, h);
     if (!areaMask.meshes.empty() && !area2D.on) bloomMask.due = true, bloomMask.vp = vp, bloomMask.lighting = l;
 }
 

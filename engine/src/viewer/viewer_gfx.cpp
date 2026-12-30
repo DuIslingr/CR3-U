@@ -85,7 +85,7 @@ void Viewer::settingLine(const char* line) {
         else if (k == "pad_swap") s.padSwap = v != 0;
         else if (k == "field_speed") s.fieldSpeed = std::clamp(v, 1, 5);
         else if (k == "battle_speed") s.battleSpeed = std::clamp(v, 1, 5);
-        else if (k == "language") s.language = std::clamp(v, 0, 4);
+        else if (k == "language") s.language = std::clamp(v, 0, int(cr3::Language::FanChinese) + 1);
         else if (k == "cheat_hp") s.cheats.hp = v != 0;
         else if (k == "cheat_mp") s.cheats.mp = v != 0;
         else if (k == "cheat_one_hit") s.cheats.oneHit = v != 0;
@@ -184,14 +184,10 @@ std::string Viewer::settingsText() const {
 }
 
 // The port's own text (platform/ui_text): Auto is the game text's language - the release's Japanese or English, a fan
-// translation's English or Spanish
+// translation's English, Spanish or Chinese
 std::string Viewer::uiTextLanguage() const {
     if (languages.empty()) return optionLanguage == 0 ? "ja" : "en";
-    switch (languages[std::min(languageIndex, languages.size() - 1)].id) {
-    case cr3::Language::Japanese: return "ja";
-    case cr3::Language::FanSpanish: return "es";
-    default: return "en";
-    }
+    return cr3::uiLanguage(languages[std::min(languageIndex, languages.size() - 1)].id);
 }
 
 void Viewer::applyUiLanguage() {
@@ -1317,7 +1313,8 @@ void Viewer::drawFigure(const ViewFigure& f, const float* mvp) {
         m.material.state(0xa8, 1, v);
         st.depthWrite = v != 0;
         m.material.state(0xa9, 1, v);
-        st.depthTest = v != 0;
+        st.depthTest = v != 0 && !f.over;
+        if (f.over) st.depthWrite = false;
         // each texture with its own sampler (the material's texture entries)
         st.sampling = cr3::sampling(m.material.sampler(0x32));
         sh.texMode = m.texture ? 4 : -1; // (the built-in Figure shaders: modulate the vertex colour)

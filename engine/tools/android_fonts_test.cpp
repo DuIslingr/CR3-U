@@ -2,9 +2,11 @@
 // the AOSP files (Roboto-Regular.ttf, NotoSansCJK-Regular.ttc) aren't where AOSP puts them (CR2-U #4). Then,
 // with this machine's own fonts linked into a made-up system (skipped without them or FreeType), the main
 // font and the CJK fallbacks the viewer would take from it.
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -24,6 +26,52 @@ void check(bool ok, const char* what) {
 void put(const std::string& path, const std::string& text = "x") {
     fs::create_directories(fs::path(path).parent_path());
     std::ofstream(path, std::ios::binary) << text;
+}
+
+// A collection of two faces from one TrueType font: the font as it is, and a stand-in with two characters
+// (a control one, the space) whose box ends at the baseline - as the Chinese translation's for the Vita
+std::vector<uint8_t> withStandIn(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    const std::vector<uint8_t> font((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto be = [](const std::vector<uint8_t>& d, size_t at, int n) { uint32_t v = 0; while (n--) v = v << 8 | d[at++]; return v; };
+    auto put32 = [](std::vector<uint8_t>& d, size_t at, uint32_t v) { for (int k = 0; k < 4; ++k) d[at + size_t(k)] = uint8_t(v >> (24 - 8 * k)); };
+    if (font.size() < 12 || be(font, 0, 4) != 0x00010000) return {};
+    const size_t tables = be(font, 4, 2), dir = 12 + tables * 16;
+    if (font.size() < dir) return {};
+    std::vector<uint8_t> out(20 + dir * 2, 0);
+    std::copy_n("ttcf", 4, out.begin());
+    put32(out, 4, 0x00010000), put32(out, 8, 2), put32(out, 12, 20), put32(out, 16, uint32_t(20 + dir));
+    std::copy_n(font.begin(), dir, out.begin() + 20), std::copy_n(font.begin(), dir, out.begin() + 20 + long(dir));
+    const uint32_t base = uint32_t(out.size());
+    out.insert(out.end(), font.begin(), font.end());
+    // (cmap: Windows Unicode, format 6 - from the space, one character - after a segment's worth of nothing)
+    const std::vector<uint8_t> cmap{0, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12, 0, 6, 0, 12, 0, 0, 0, 32, 0, 1, 0, 3};
+    const uint32_t cmapAt = uint32_t(out.size());
+    out.insert(out.end(), cmap.begin(), cmap.end());
+    for (size_t t = 0; t < tables; ++t)
+        for (size_t face = 0; face < 2; ++face) {
+            const size_t e = 20 + dir * face + 12 + t * 16;
+            const uint32_t from = be(out, e + 8, 4);
+            const std::string tag(out.begin() + long(e), out.begin() + long(e) + 4);
+            put32(out, e + 8, base + from);
+            if (!face) continue;
+            if (tag == "cmap") put32(out, e + 8, cmapAt), put32(out, e + 12, uint32_t(cmap.size()));
+            if (tag == "head") { // (its own: yMin 0)
+                while (out.size() % 4) out.push_back(0);
+                put32(out, e + 8, uint32_t(out.size()));
+                out.insert(out.end(), font.begin() + long(from), font.begin() + long(from) + 54);
+                out[out.size() - 54 + 38] = out[out.size() - 54 + 39] = 0;
+            }
+        }
+    return out;
+}
+
+// the lowest row with ink; -1: none
+int lowest(const cr3::Image& i) {
+    for (int y = i.height - 1; y >= 0; --y)
+        for (int x = 0; x < i.width; ++x)
+            if (i.rgba[(size_t(y) * size_t(i.width) + size_t(x)) * 4 + 3] > 40) return y;
+    return -1;
 }
 
 std::string rel(const std::string& root, const std::string& p) { return p.rfind(root, 0) == 0 ? p.substr(root.size()) : p; }
@@ -295,6 +343,32 @@ int main() {
         cr3::TextRasterizer untouched;
         check(!cr3::loadAndroidFont(untouched, {{r + "/vendor/fonts/Broken.ttf", 0}}) && !untouched.loaded(),
               "real: nothing loaded from a list without a font");
+    }
+
+    // A translation's font whose second face - the one asked for - is a stand-in: the first drawn; and where the
+    // stand-in is loaded after all, a fallback's letters whole below its box
+    const std::vector<uint8_t> pair = latin.empty() ? std::vector<uint8_t>() : withStandIn(latin);
+    cr3::TextRasterizer whole;
+    if (pair.empty() || !whole.load(latin)) {
+        std::printf("stand-in face: skipped (no TrueType Latin font here, or no FreeType)\n");
+    } else {
+        int w = 0, h = 0, w2 = 0, h2 = 0;
+        const cr3::Image want = whole.render("Agjpqy", 40, w, h);
+        cr3::TextRasterizer t;
+        check(t.loadMemory(pair, "pair", nullptr, 1) && t.covers("Agjpqy"), "stand-in: the collection's first face taken");
+        check(t.render("Agjpqy", 40, w2, h2).rgba == want.rgba && w2 == w && h2 == h, "stand-in: drawn as that font");
+        const std::string file = base + "/pair.ttc";
+        put(file, std::string(pair.begin(), pair.end()));
+        cr3::TextRasterizer box;
+        check(box.load(file, nullptr, 1) && !box.covers("g") && box.addFallback(latin), "stand-in: loaded by its number");
+        const cr3::Image low = box.render("Agjpqy", 40, w2, h2);
+        check(lowest(want) > 40 && lowest(low) == lowest(want), "stand-in: a fallback's descenders whole");
+        const std::vector<uint8_t> two = [&] { // (a real second face stays: both the whole font)
+            std::vector<uint8_t> d = pair;
+            std::copy_n(d.begin() + 12, 4, d.begin() + 16);
+            return d;
+        }();
+        check(t.loadMemory(two, "two", nullptr, 1) && t.covers("Agjpqy"), "stand-in: a whole second face kept");
     }
 
     // UTF-8 with a lead byte whose continuation bytes are missing (gfx/text's decoding, with the Latin font): the lead

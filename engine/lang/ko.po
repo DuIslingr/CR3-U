@@ -645,9 +645,9 @@ msgstr "없이 진행"
 
 #: src/viewer/setup.cpp
 msgid ""
-"This Vita release is in Japanese. A fan translation puts its text over it - gbatemp's English one or Joseas's Spanish one: its rePatch folder ({0}), or the .rar / .zip it comes in. Is one here too?"
+"This Vita release is in Japanese. A fan translation puts its text over it - an English, a Spanish or a Chinese one: its rePatch folder ({0}), or the .rar / .zip it comes in. Is one here too?"
 msgstr ""
-"이 Vita판은 일본어판입니다. 팬 번역(gbatemp의 영어판이나 Joseas의 스페인어판)으로 텍스트를 바꿀 수 있습니다. 그 rePatch 폴더({0}) 또는 배포된 .rar / .zip 파일입니다. 이것도 있나요?"
+"이 Vita판은 일본어판입니다. 팬 번역(영어판, 스페인어판, 중국어판)으로 텍스트를 바꿀 수 있습니다. 그 rePatch 폴더({0}) 또는 배포된 .rar / .zip 파일입니다. 이것도 있나요?"
 
 #: src/viewer/setup.cpp
 msgid "The fan translation (.rar, .zip, .7z)"

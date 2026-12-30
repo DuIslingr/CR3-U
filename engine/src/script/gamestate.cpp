@@ -413,7 +413,7 @@ void bindGameState(ScriptVM& vm, GameState& state) {
     for (const bool loop : {true, false})
         vm.setNative("Cr3FieldMapEffectResident", loop ? "EffectResidentPlay" : "EffectResidentPlayOnce", [&state, loop](NativeCall& c) {
             GameState::FieldEffect e;
-            e.model = c.string(0), e.target = c.string(1), e.loop = loop;
+            e.model = c.string(0), e.target = e.name = c.string(1), e.loop = loop;
             for (int k = 0; k < 3; ++k) e.scale[size_t(k)] = c.number(2 + k, 1), e.offset[size_t(k)] = c.number(5 + k, 0);
             e.serial = ++state.fieldEffectSerial;
             state.fieldEffects.push_back(e);
@@ -422,12 +422,12 @@ void bindGameState(ScriptVM& vm, GameState& state) {
     vm.setNative("Cr3System", "IsPlayingMovie", [&state](NativeCall& c) { c.result(state.moviePlaying); });
     vm.setNative("Cr3FieldMapEffectResident", "EnvironmentEffectPlay", [&state](NativeCall& c) {
         GameState::FieldEffect e;
-        e.model = c.string(0), e.loop = c.boolean(1, true), e.serial = ++state.fieldEffectSerial;
+        e.model = e.name = c.string(0), e.screen = c.boolean(1, true), e.serial = ++state.fieldEffectSerial; // (looped: SetLoop(0, 1))
         state.fieldEffects.push_back(e);
     });
     vm.setNative("Cr3FieldMapEffectResident", "EnvironmentPlayerPlay", [&state](NativeCall& c) {
         GameState::FieldEffect e; // (name, joint - 'RootLocator' -, turned with it, offset xyz, rotation xyz)
-        e.model = c.string(0), e.target = "player", e.serial = ++state.fieldEffectSerial;
+        e.model = e.name = c.string(0), e.target = "player", e.serial = ++state.fieldEffectSerial;
         for (int k = 0; k < 3; ++k) e.offset[size_t(k)] = c.number(3 + k, 0);
         state.fieldEffects.push_back(e);
     });
@@ -440,9 +440,9 @@ void bindGameState(ScriptVM& vm, GameState& state) {
     vm.setNative("Cr3TabMenu", "AddTabMenu", [&state](NativeCall& c) { state.tabButtons |= 1u << (c.integer(0) & 31); }); // (Fld2TabMenu::AddTabButton)
     vm.setNative("Cr3TabMenu", "DelTabMenu", [&state](NativeCall& c) { state.tabButtons &= ~(1u << (c.integer(0) & 31)); }); // (DelTabButton)
     vm.setNative("Cr3FieldMapEffectResident", "EffectResidentOut", [&state](NativeCall& c) {
-        const std::string target = c.string(0);
+        const std::string name = c.string(0);
         state.fieldEffects.erase(std::remove_if(state.fieldEffects.begin(), state.fieldEffects.end(),
-                                                [&](const GameState::FieldEffect& e) { return e.target == target; }),
+                                                [&](const GameState::FieldEffect& e) { return e.name == name; }),
                                  state.fieldEffects.end());
     });
     vm.setNative("Cr3GimmickData", "SetMove", [&state](NativeCall& c) { state.moveRequests[c.string(0)] = {c.number(1), c.number(2)}; });

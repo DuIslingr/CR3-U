@@ -229,13 +229,16 @@ struct GameState {
     // the player's, + the offset, scaled; looped, or once; EffectResidentOut - DeleteEffect: the
     // target's gone) - not saved, an area's own; age: its clock, the viewer's. The environment's too
     // (EnvironmentEffectPlay - Fld2TaskGimmick::CreateEnvironmentEffect: the model where it is,
-    // target ""; EnvironmentPlayerPlay - Fld2SetEnvironmentEffectPlayer: an attachment of the
+    // target "", looped; `screen` - its second argument, Fld2Effect +0x161, true from every script -
+    // on the screen instead, through the interface's camera: the sunbeams of t02, the detector's
+    // sweep, the warp's error; EnvironmentPlayerPlay - Fld2SetEnvironmentEffectPlayer: an attachment of the
     // player's model on a joint - RootLocator -, target "player" + the offset, not turned with it).
-    // serial: its own (the viewer's particles - a .sprk's - by it)
+    // serial: its own (the viewer's particles - a .sprk's - by it). name: what EffectResidentOut
+    // takes it away by (Fld2Effect +0x10: the target's, the environment's and the player's their model's)
     struct FieldEffect {
-        std::string model, target;
+        std::string model, target, name;
         std::array<float, 3> scale{1, 1, 1}, offset{};
-        bool loop = true;
+        bool loop = true, screen = false;
         float age = 0;
         uint32_t serial = 0;
     };

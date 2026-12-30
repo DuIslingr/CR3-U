@@ -185,6 +185,7 @@ struct ViewFigure {
     float centre[3] = {0, 0, 0}, radius = 1;
     cr3::Mat34 place; // in the world (the skinning matrices are place * world * inverse bind)
     bool absolute = false; // its animation alone in slot 0 (map figures): not a motion over the base
+    bool over = false; // drawn over what is there, whatever its materials' depth test
     // a cross-fade (EvtMotionManager's two slots): the animation it fades from, where in it, how
     // far the fade is (1: none)
     std::string blendName;
@@ -1346,6 +1347,8 @@ struct Viewer {
     void dropSpark(ViewSpark& v);
     void stepFieldEffects(float dt);
     void drawFieldEffects(const float* vp, const cr3::Mat34& camera);
+    void drawScreenEffects(int w, int h); // (FieldEffect::screen)
+    void drawFieldEffect(const cr3::GameState::FieldEffect& e, const cr3::Mat34& place, const float* vp, const cr3::Mat34& camera);
     // a Spark effect's sprites (SparkSprite::DrawSprite): its material's texture times DiffuseColor
     // (the shader 08810000_00000111_00070300's), blended as the material says (SparkUtils::
     // SetupAssetRuntimeShader: +0x186 0 SRC_ALPHA ONE, 1 the same subtracted, 2 SRC_ALPHA

@@ -1,7 +1,7 @@
 Chaos Rings III (CR3-U): your own fonts, if you want them - .ttf, .otf or .ttc files put here.
 
 Leave this folder empty and the game draws its text in your copy's own font (TB Gothic - the
-Spanish fan translation's own while it's the language in use), with a system font (Noto Sans CJK,
+Spanish or Chinese fan translation's own while it's the language in use), with a system font (Noto Sans CJK,
 Malgun Gothic, Microsoft YaHei; Apple SD Gothic Neo and PingFang on an iPhone, iPad or Mac) for the
 characters it lacks. On an Android phone without Noto Sans CJK, the Japanese, Chinese or Korean font
 the phone's own font list names (or any in its font folders) stands in.

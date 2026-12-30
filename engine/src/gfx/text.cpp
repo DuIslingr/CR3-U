@@ -112,6 +112,14 @@ double emWidth(FT_Face f, FT_UInt g) {
     if (FT_Get_Advance(f, g, FT_LOAD_NO_SCALE, &adv) || !f->units_per_EM) return 0;
     return double(adv) / double(f->units_per_EM);
 }
+
+// the characters a font has, counted up to `most`
+size_t characters(FT_Face f, size_t most) {
+    size_t n = 0;
+    FT_UInt g = 0;
+    for (FT_ULong cp = FT_Get_First_Char(f, &g); g && n < most; cp = FT_Get_Next_Char(f, cp, &g)) ++n;
+    return n;
+}
 } // namespace
 
 TextRasterizer::TextRasterizer() : impl_(std::make_unique<Impl>()) {
@@ -148,6 +156,13 @@ bool TextRasterizer::loadMemory(std::vector<uint8_t> bytes, const std::string& n
     if (bytes.empty() || FT_New_Memory_Face(impl_->lib, bytes.data(), FT_Long(bytes.size()), FT_Long(face), &f)) {
         if (error) *error = name + ": not a font FreeType reads";
         return false;
+    }
+    if (face > 0 && characters(f, 95) < 95) { // (not even ASCII: a stand-in - the Chinese translation's second face, two characters)
+        FT_Face whole = nullptr;
+        if (!FT_New_Memory_Face(impl_->lib, bytes.data(), FT_Long(bytes.size()), 0, &whole)) {
+            if (characters(whole, 95) >= 95) std::swap(f, whole);
+            FT_Done_Face(whole);
+        }
     }
     if (impl_->face) FT_Done_Face(impl_->face);
     impl_->hints.clear();
@@ -256,6 +271,7 @@ Image TextRasterizer::render(const std::string& utf8, int sizePx, int& width, in
         float pen;
     };
     std::vector<Glyph> glyphs;
+    FT_Pos lowest = 0; // (the glyphs' own reach below the baseline, 1/64 pixel: a fallback's isn't in the loaded font's extremes)
     for (uint32_t cp : cps) {
         if (cp < 0x20) { // (a control character - the \r of a message not parsed -: nothing drawn)
             if (penX) penX->push_back(advance);
@@ -282,7 +298,10 @@ Image TextRasterizer::render(const std::string& utf8, int sizePx, int& width, in
         glyphs.push_back({gf, g, advance});
         if (penX) penX->push_back(advance);
         // (outlines only: an embedded bitmap strike - mono, or colour - isn't the 8-bit coverage drawn below)
-        if (!FT_Load_Glyph(gf, g, impl_->loadFlags(gf, g) | FT_LOAD_NO_BITMAP)) advance += float(gf->glyph->advance.x) / 64.0f;
+        if (!FT_Load_Glyph(gf, g, impl_->loadFlags(gf, g) | FT_LOAD_NO_BITMAP)) {
+            advance += float(gf->glyph->advance.x) / 64.0f;
+            lowest = std::max(lowest, gf->glyph->metrics.height - gf->glyph->metrics.horiBearingY);
+        }
         prev = g, prevFace = gf;
     }
     if (penX) penX->push_back(advance);
@@ -291,7 +310,7 @@ Image TextRasterizer::render(const std::string& utf8, int sizePx, int& width, in
     if (width <= 0 || height <= 0) return img;
     const int baseline = sizePx - 1; // (Text2Bitmap: drawText at y = size - 1)
     img.width = width;
-    img.height = std::max(height, baseline + 1 + int(std::ceil(bottom))); // (the descenders whole below `height`: CR3's Gothic reaches lower than its top leaves room for)
+    img.height = std::max(height, baseline + 1 + std::max(int(std::ceil(bottom)), int((lowest + 63) / 64))); // (the descenders whole below `height`: CR3's Gothic reaches lower than its top leaves room for)
     img.rgba.assign(size_t(width) * size_t(img.height) * 4, 0);
     for (size_t p = 0; p < img.rgba.size(); p += 4) img.rgba[p] = img.rgba[p + 1] = img.rgba[p + 2] = 255;
     for (const Glyph& gl : glyphs) {

@@ -3,6 +3,7 @@
 // animations, a PVRTC texture; a Vita effect's SXD and the Field table's rows. Synthetic files built here; no game assets.
 #include <algorithm>
 #include "assets/image.hpp"
+#include "assets/language.hpp"
 #include "assets/mbe.hpp"
 #include "assets/movie.hpp"
 #include "assets/mvgl.hpp"
@@ -573,6 +574,40 @@ int main() {
         }
     }
 #endif
+    // A fan translation's language by its message files' text (assets/language): the message files loose in a folder
+    {
+        auto text = [](const std::vector<std::string>& lines) { // (TextData: one language a record)
+            Bytes d(16 + lines.size() * 4, 0), strings;
+            le32(d, 0, 16), le32(d, 4, uint32_t(d.size())), le32(d, 8, uint32_t(lines.size()));
+            for (size_t n = 0; n < lines.size(); ++n) {
+                le32(d, 16 + n * 4, uint32_t(strings.size()));
+                strings.insert(strings.end(), lines[n].begin(), lines[n].end()), strings.push_back(0);
+            }
+            d.insert(d.end(), strings.begin(), strings.end()), d.insert(d.end(), 8, 0);
+            return d;
+        };
+        const auto language = [&](const char* name, const std::vector<std::string>& lines) {
+            const fs::path dir = root / "translations" / name;
+            fs::create_directories(dir);
+            const Bytes d = text(lines);
+            std::ofstream(dir / "texts.dat", std::ios::binary).write(reinterpret_cast<const char*>(d.data()), std::streamsize(d.size()));
+            cr3::Database db;
+            std::string why;
+            return db.addOverlay(dir.string(), &why) ? cr3::languageKey(cr3::overlayLanguage(db, 0)) : why;
+        };
+        check(language("a", {"Examine ladders to ascend or descend to different levels.", "New Game 新"}) == "fan-en", "a translation's language: English");
+        check(language("b", {"¿Qué es esto?", "Mañana"}) == "fan-es", "a translation's language: Spanish");
+        check(language("c", {"[梯子]", "梯子可以让你通往上一层或者下一层。", "通过探测器，找到了打开那扇门的方法！ HP MP Lv"}) == "fan-zh", "a translation's language: Chinese");
+        check(language("d", {"フィールドに設置されたハシゴを調べることで", "段差を昇り降りすることができます。", "未成年の方へ あらかじめ保護者の同意を得てから"}) != "fan-zh",
+              "a translation's language: Japanese is not Chinese");
+        for (const auto l : {cr3::Language::Japanese, cr3::Language::English, cr3::Language::FanEnglish, cr3::Language::FanSpanish, cr3::Language::FanChinese}) {
+            cr3::Language back = cr3::Language::Japanese;
+            check(cr3::parseLanguage(cr3::languageKey(l), back) && back == l, "a language's key read back");
+        }
+        check(int(cr3::Language::FanSpanish) == 3 && int(cr3::Language::FanChinese) == 4 && cr3::pictureSlot(cr3::Language::FanChinese) == 5 &&
+                  std::string(cr3::uiLanguage(cr3::Language::FanChinese)) == "zh-Hans",
+              "Chinese: its number in settings.ini, its picture, the menus' language");
+    }
     std::error_code ec;
     fs::remove_all(root, ec);
 

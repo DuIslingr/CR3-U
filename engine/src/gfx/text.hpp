@@ -25,7 +25,8 @@ public:
     // a font file (OpenType / TrueType; `face` a collection's); false: none could be read
     bool load(const std::string& path, std::string* error = nullptr, int face = 0);
     // the same from memory (the APK's fonts): `name` stands for its path; `face` a collection's
-    // (CR3's F0001.bin / TBGB_0KP.TTC: 0 TBGothic-B, 1 TBPGothic-B - proportional)
+    // (CR3's F0001.bin / TBGB_0KP.TTC: 0 TBGothic-B, 1 TBPGothic-B - proportional). A face with next to no
+    // characters - a fan translation's own font in the second's place: the game itself takes the first - gives way to the first
     bool loadMemory(std::vector<uint8_t> bytes, const std::string& name, std::string* error = nullptr, int face = 0);
     bool loaded() const;
     // the loaded font itself (not its fallbacks) has every code point of this UTF-8; false: none loaded
