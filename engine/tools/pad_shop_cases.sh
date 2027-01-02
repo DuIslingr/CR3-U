@@ -62,6 +62,19 @@ want vs && run vs-tutorial "0:until=gene_selector:_genes 1:right 1.5:east 2:east
 want vs && run vs-tutorial-camp "0:until=event_ended 0.1:until=vs_script:_ended 1:east 1.5:quit" \
     "vs: to the vista s910_t01_00701_evt|event ended|vs: script VS_Top|vs script: ended|vs: button 1 shut" \
     -- --area t0101 --cr3-party 1 --page 0.05 --flag 3501 --flag 3502 --input "vs:open"
+# The lifeline lesson (3501 .. 3507: s910_t01_00705's "8 Lifeline Items x2") with a controller and no coins: two of each
+# given, no tournament without four, Left from the list to the items (VsModeMenu's cursor, 0x81272806), one given back and
+# chosen again, the fourth's script (00706), then tournament 2 with them - its own vista, 00801
+lesson=$(for f in 3501 3502 3503 3504 3505 3506 3507 3618 3620 36; do printf ' --flag %d' $f; done)
+want vs lifeline && run vs-lifeline "0:until=lifeline_items_given 0.5:east 1:left 1.5:east 2:east 2.5:east 3:down 3.5:east 4:down 4.5:east 5:down 5.5:east 7:until=vs_script:_ended 0.5:right 1:east 2:east 3:east 4:until=reserved_tournament 0.5:quit" \
+    "vs: script VS_Normal_Top|vs: the tutorial's lifeline items given - 2 of each of 8|locked|vs: the cursor on lifeline item 1|vs: lifeline item 1 chosen (1 of 4)|vs: lifeline item 1 given back (0 of 4)|vs: lifeline item 1 chosen (1 of 4)|(2 of 4)|(3 of 4)|(4 of 4)|vs: script VS_Normal_SelectedFullItem|vs: the cursor back on the tournaments|vs: tournament 2 begun -> 200|s910_t01_00801_evt" \
+    -- --area t0101 --cr3-party 1 --page 0.05 $lesson --input "vs:open wait:1 vs:battle wait:1 vs:normal"
+# An item there are no coins for (the Special list, no lesson on it: none given - flag 3508 off): refused and told (0x100), × shuts that; Up / Down / Left stop
+# at the edges
+short=$(for f in 3501 3502 3503 3504 3505 3506 3509 3510 3511 3512 3513 3514 3515 3521 3522 3523 3619 33 34 35; do printf ' --flag %d' $f; done)
+want vs lifeline && run vs-lifeline-coins "0:until=special_tournaments 0.5:left 1:left 1.5:up 2:right 2.5:east 3.5:south 4:right 4.5:right 5:right 5.5:east 6:quit" \
+    "vs: the cursor on lifeline item 1|vs: the cursor on lifeline item 2|vs: lifeline item 2 refused|vs: the cursor on lifeline item 3|vs: the cursor on lifeline item 4|vs: the cursor back on the tournaments" \
+    -- --area t0101 $short --input "vs:open wait:1 vs:battle wait:1 vs:special"
 # Round 28: the colosseum's commentary through tournament 1 (commentators 1, 2; flag 7001 - battle_2001's start message
 # seen): the battle-in lines, category 6 cut on the first get-set while they still speak, the after-damage cuts (0xe: the
 # battle decided), the win's 0x7c, PlayContinue's 0x83 cut and the next battle once it is quiet, the get-set's 0x86 / 0x87,

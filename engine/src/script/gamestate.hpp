@@ -293,6 +293,12 @@ struct GameState {
         }
         sopiaOwned = 1u << 1;
     }
+    // The VS tutorial's free lifeline items ("8 Lifeline Items x2", item 500107): vs.nut's s910_t01_00705 only announces
+    // them (ItemGet_Msg with a count of 0 - the original's server kept the counts), so CR3-U gives them: two of each of
+    // `ids` (data\vsboostitems) once flag 3508 is on, once a save - one past the lesson that never got them too
+    bool lifelineItemsDue() const;
+    bool giveLifelineItems(const std::vector<int>& ids, int each, int most);
+
     // CR3-U's own save (not the game's format - cr3_savedata_game): "CR3-U save 1", then a line a
     // value ("flags 3 17 ...", "item 1 5", "equip 0 81 201 ..."); `extra` the caller's own lines
     // (the map, the place) - load gives back the lines it doesn't know there

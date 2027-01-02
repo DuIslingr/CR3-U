@@ -4745,6 +4745,15 @@ void Viewer::stepVsScript(float dt) {
             SDL_Log("vs: the entry greeting c121_701");
         }
     }
+    // (the tutorial's free lifeline items, once its lesson has announced them: GameState::giveLifelineItems)
+    if (vs.screen != 0 && !vsScriptRunning() && game.lifelineItemsDue()) {
+        std::vector<int> ids;
+        for (const VsBoost& b : vsBoostTable()) ids.push_back(b.id);
+        if (game.giveLifelineItems(ids, 2, game.cr3Db->constant("VS_BOOST_ITEM_COUNT_MAX", 99))) {
+            cr3SavePending = cr3SavePending || cr3Playing;
+            SDL_Log("vs: the tutorial's lifeline items given - 2 of each of %zu", ids.size());
+        }
+    }
     // (VsModeMain 0x11 / 0xd: back from the camp - on the top - or the gene lab: VS_Top)
     if (vsCampOpened && cr3Camp.stage == 0) {
         vsCampOpened = false;
@@ -5504,7 +5513,8 @@ void Viewer::vsList(int mode) {
     const auto& ts = game.cr3Db->vsTournaments();
     for (size_t k = 0; k < ts.size(); ++k)
         if (ts[k].mode == mode) vs.rows.push_back(int(k));
-    vs.screen = 3, vs.since = 0;
+    vs.screen = 3, vs.since = 0, vs.medals = vs.medalChosen = false, vs.medalFocus = 0;
+    if (vsRowLocked(0)) vsRowUnlocked();
     SDL_Log("vs: %zu %s tournaments", vs.rows.size(), mode ? "special" : "normal");
     runVsScript(mode ? "VS_Special_Top" : "VS_Normal_Top"); // (VsModeMain 0x1b / 0x1c)
 }
@@ -5548,6 +5558,110 @@ int Viewer::vsBoostCost() {
     return cost;
 }
 
+bool Viewer::vsBoostAffordable(const VsBoost& b) {
+    const auto held = game.cr3Vs.boosts.find(b.id);
+    return (held != game.cr3Vs.boosts.end() && held->second > 0) || vsBoostCost() + b.price <= game.cr3Coins;
+}
+
+void Viewer::vsBoostPick(int k) {
+    const std::vector<VsBoost> table = vsBoostTable();
+    if (k < 0 || k >= int(table.size())) return;
+    const VsBoost& b = table[size_t(k)];
+    vs.boostFocus = b.id; // (its text shown, taken or not)
+    if (std::find(vs.boosts.begin(), vs.boosts.end(), b.id) != vs.boosts.end()) return; // (hidden: chosen)
+    if (vs.boosts.size() >= 4) return void(audio.playSe("com_004", false));
+    if (!vsBoostAffordable(b)) { // (com_004 alone in the original: CR3-U says why)
+        audio.playSe("com_004", false);
+        vs.told = menuAnnounce(0x100), vs.toldSince = 0;
+        SDL_Log("vs: lifeline item %d refused - %d coins held, %d chosen for", b.id, game.cr3Coins, vsBoostCost());
+        return;
+    }
+    audio.playSe("com_037", false);
+    vs.boosts.push_back(b.id);
+    SDL_Log("vs: lifeline item %d chosen (%zu of 4)", b.id, vs.boosts.size());
+    if (vs.boosts.size() == 4) {
+        runVsScript("VS_Normal_SelectedFullItem"); // (VsModeMain 3's tap 0xd)
+        if (vsRowLocked(vs.row)) vsRowUnlocked();
+    }
+}
+
+bool Viewer::vsRowLocked(int row) const {
+    if (row < 0 || row >= int(vs.rows.size()) || !game.cr3Db) return false;
+    // (3509 / 3512: those steps over - a save with the lock still on past them not held by it)
+    const int id = game.cr3Db->vsTournaments()[size_t(vs.rows[size_t(row)])].id;
+    if (id == 1) return game.flag(3620) && !game.flag(3512);
+    return game.flag(3618) && game.flag(3508) && !game.flag(3509) && vs.boosts.size() < 4;
+}
+
+void Viewer::vsRowUnlocked() {
+    for (int k = 0; k < int(vs.rows.size()); ++k)
+        if (!vsRowLocked(k)) return void(vs.row = k);
+}
+
+// (two rows of four, a chosen one hidden, and the chosen row over them)
+bool Viewer::vsMedalKey(SDL_Keycode key) {
+    const std::vector<VsBoost> table = vsBoostTable();
+    const int n = std::min(int(table.size()), 8), chosen = int(vs.boosts.size());
+    auto shown = [&](int k) { return k >= 0 && k < n && std::find(vs.boosts.begin(), vs.boosts.end(), table[size_t(k)].id) == vs.boosts.end(); };
+    auto first = [&](int from) {
+        for (int k = from; k < n; ++k)
+            if (shown(k)) return k;
+        return -1;
+    };
+    const int was = vs.medalFocus;
+    const bool wasChosen = vs.medalChosen;
+    auto there = [&](int k) { return vs.medalChosen ? k < chosen : shown(k); };
+    if (!there(vs.medalFocus)) { // (what it was on is gone: the first left, else the chosen row)
+        const int k = first(0);
+        vs.medalChosen = k < 0, vs.medalFocus = std::max(k, 0);
+    }
+    const int row = vs.medalFocus / 4;
+    if (key == SDLK_LEFT) {
+        for (int k = vs.medalFocus - 1; k >= row * 4; --k)
+            if (there(k)) { vs.medalFocus = k; break; }
+    } else if (key == SDLK_RIGHT) {
+        int to = -1;
+        for (int k = vs.medalFocus + 1; k < row * 4 + 4 && to < 0; ++k)
+            if (there(k)) to = k;
+        if (to >= 0) vs.medalFocus = to;
+        else {
+            vs.medals = false;
+            audio.playSe("com_002", false);
+            SDL_Log("vs: the cursor back on the tournaments");
+            return true;
+        }
+    } else if (key == SDLK_DOWN) {
+        if (vs.medalChosen) {
+            const int k = shown(vs.medalFocus) ? vs.medalFocus : shown(vs.medalFocus + 4) ? vs.medalFocus + 4 : first(0);
+            if (k >= 0) vs.medalChosen = false, vs.medalFocus = k;
+        } else if (row == 0) {
+            const int k = shown(vs.medalFocus + 4) ? vs.medalFocus + 4 : first(4);
+            if (k >= 0) vs.medalFocus = k;
+        }
+    } else if (key == SDLK_UP) {
+        if (!vs.medalChosen && shown(vs.medalFocus - 4)) vs.medalFocus -= 4;
+        else if (!vs.medalChosen && chosen > 0) vs.medalChosen = true, vs.medalFocus = std::min(vs.medalFocus % 4, chosen - 1);
+    } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE) {
+        if (vs.medalChosen) { // (given back: the cursor on it)
+            const int id = vs.medalFocus < chosen ? vs.boosts[size_t(vs.medalFocus)] : 0;
+            chooseVs(520 + vs.medalFocus);
+            for (int k = 0; k < n; ++k)
+                if (table[size_t(k)].id == id) vs.medalChosen = false, vs.medalFocus = k;
+        } else {
+            chooseVs(500 + vs.medalFocus);
+            if (int(vs.boosts.size()) > chosen) vs.medalChosen = true, vs.medalFocus = chosen; // (taken: the cursor on its place)
+        }
+        return true;
+    } else
+        return key == SDLK_TAB; // (the tournaments' own: not while the cursor is here)
+    if (vs.medalFocus != was || vs.medalChosen != wasChosen) {
+        vs.boostFocus = vs.medalChosen ? vs.boosts[size_t(vs.medalFocus)] : table[size_t(vs.medalFocus)].id;
+        audio.playSe("com_002", false);
+        SDL_Log("vs: the cursor on %s item %d", vs.medalChosen ? "chosen" : "lifeline", vs.boostFocus);
+    }
+    return true;
+}
+
 int Viewer::vsBoostBonusPercent(int n) {
     static cr3::MbeFile f;
     static int readIn = -1; // (the language it was read in: textGeneration)
@@ -5570,9 +5684,14 @@ void Viewer::drawVsBoosts(int w, int h, const Mat4& view) {
     const std::vector<VsBoost> table = vsBoostTable();
     for (size_t k = 0; k < table.size() && k < 8; ++k) {
         const VsBoost& b = table[k];
-        if (cr3UiCall(menu, "call_VsListItemB_fr00_00" + std::to_string(k + 1), cx, cy)) {
+        const bool taken = std::find(vs.boosts.begin(), vs.boosts.end(), b.id) != vs.boosts.end();
+        if (!taken && cr3UiCall(menu, "call_VsListItemB_fr00_00" + std::to_string(k + 1), cx, cy)) { // (SetVsListItemBIcon: hidden once chosen)
             const bool focused = vs.boostFocus == b.id;
+            // (CanSelectBattleItem 0xb65090: 0.5 with four chosen, or the coins short of it; the Vita's cursor (0.5, 1, 1.5))
+            if (vs.medals && !vs.medalChosen && vs.medalFocus == int(k)) cr3UiTint[0] = 0.5f, cr3UiTint[1] = 1.0f, cr3UiTint[2] = 1.5f;
+            else if (vs.boosts.size() >= 4 || !vsBoostAffordable(b)) cr3UiTint[0] = cr3UiTint[1] = cr3UiTint[2] = 0.5f;
             UiFig& item = cr3UiPut("vslistitemb_fr00", "", float(b.id - 1) / 30, cx, cy, view, focused ? 1.0f : 0.85f);
+            cr3UiTint[0] = cr3UiTint[1] = cr3UiTint[2] = 1;
             float ax, ay, ex, ey;
             if (cr3UiCall(item, "tapAreaS01", ax, ay) && cr3UiCall(item, "tapAreaE01", ex, ey)) vsTaps.push_back({ax, ay, ex, ey, 500 + int(k)});
         }
@@ -5583,7 +5702,7 @@ void Viewer::drawVsBoosts(int w, int h, const Mat4& view) {
             float tx, ty;
             if (cr3UiCall(stock, "call_VSListTxt_fr00", tx, ty)) cr3UiPut("vslisttxt_fr00", "", n > 0 ? 1.0f / 30 : 0.0f, tx, ty, view);
             // (SetVsListItemBIcon: the count held - digits 10 on -, else the price)
-            const int value = n > 0 ? n : b.price;
+            const int value = n > 0 ? n - int(taken) : b.price;
             const std::string digits = std::to_string(std::clamp(value, 0, 999));
             for (int d = 0; d < int(digits.size()); ++d) {
                 float dx, dy;
@@ -5594,7 +5713,9 @@ void Viewer::drawVsBoosts(int w, int h, const Mat4& view) {
     }
     for (size_t k = 0; k < vs.boosts.size() && k < 4; ++k)
         if (cr3UiCall(menu, "call_VsListItemA_fr00_00" + std::to_string(k + 1), cx, cy)) {
+            if (vs.medals && vs.medalChosen && vs.medalFocus == int(k)) cr3UiTint[0] = 0.5f, cr3UiTint[1] = 1.0f, cr3UiTint[2] = 1.5f;
             UiFig& item = cr3UiPut("vslistitema_fr00", "", float(vs.boosts[k] - 1) / 30, cx, cy, view);
+            cr3UiTint[0] = cr3UiTint[1] = cr3UiTint[2] = 1;
             float ax, ay, ex, ey;
             if (cr3UiCall(item, "tapAreaS01", ax, ay) && cr3UiCall(item, "tapAreaE01", ex, ey)) vsTaps.push_back({ax, ay, ex, ey, 520 + int(k)});
         }
@@ -6228,7 +6349,10 @@ void Viewer::drawVs(int w, int h) {
                 for (int k = top; k < int(vs.rows.size()) && k < top + 3; ++k) {
                     const cr3::Cr3OfflineDb::VsTournament& tt = ts[size_t(vs.rows[size_t(k)])];
                     const float ry = ly - 1.4f * float(k - top);
-                    UiFig& row = cr3UiPut("vslistlist", "", 0, lx + (k == vs.row ? 0.05f : 0.0f), ry, view, k == vs.row ? 1.0f : 0.8f);
+                    const bool here = k == vs.row && !vs.medals; // (the Vita's cursor on the lifeline items: none of these in focus)
+                    if (vsRowLocked(k)) cr3UiTint[0] = cr3UiTint[1] = cr3UiTint[2] = here ? 0.5f : 0.35f; // (SetCanSelect 0xb68e34)
+                    UiFig& row = cr3UiPut("vslistlist", "", 0, lx + (here ? 0.05f : 0.0f), ry, view, here ? 1.0f : 0.8f);
+                    cr3UiTint[0] = cr3UiTint[1] = cr3UiTint[2] = 1;
                     float bx, by;
                     if (cr3UiCall(row, "call_VsListBoss_fr00", bx, by)) cr3UiPut("vslistboss_fr00", "", float(tt.icon) / 30, bx, by, view);
                     if (tt.cleared && cr3UiCall(row, "call_VsListClear", bx, by)) cr3UiPut("vslistclear", "", 0, bx, by, view);
@@ -6580,6 +6704,19 @@ void Viewer::chooseVs(int id) {
         return;
     }
     if ((vs.screen == 1 || vs.screen == 2) && (id == 12 || id == 13) && !game.flag(33)) return; // (not up before the tutorial's end)
+    if (vs.screen == 3 && id >= 500 && id < 508) return vsBoostPick(id - 500);
+    if (vs.screen == 3 && id >= 520 && id < 524) { // (one given back)
+        if (id - 520 >= int(vs.boosts.size())) return;
+        audio.playSe("com_038", false);
+        vs.boostFocus = vs.boosts[size_t(id - 520)], vs.boosts.erase(vs.boosts.begin() + (id - 520));
+        SDL_Log("vs: lifeline item %d given back (%zu of 4)", vs.boostFocus, vs.boosts.size());
+        return;
+    }
+    if (vs.screen == 3 && id >= 100 && id - 100 == vs.row && vsRowLocked(vs.row)) { // (VsModeListMenu: com_004)
+        audio.playSe("com_004", false);
+        SDL_Log("vs: tournament %d locked", game.cr3Db->vsTournaments()[size_t(vs.rows[size_t(vs.row)])].id);
+        return;
+    }
     if (vs.screen == 11 && id >= 1110 && id < 1113) { // (a Disabled panel: not tapped - UpdateBuyPanel)
         const auto boxes = spBoxes();
         if (!vs.boxBuy || vs.boxFocus >= int(boxes.size()) || !spBoxBuyable(boxes[size_t(vs.boxFocus)], id - 1110)) return (void)SDL_Log("shop: box buy panel %d disabled", id - 1110);
@@ -6618,16 +6755,6 @@ void Viewer::chooseVs(int id) {
             SDL_Log("vs: the gene lab");
         } else if (id == 13)
             openMyPage(); // (VsModeMain 0x15: CreateMyPageTop)
-    } else if (vs.screen == 3 && id >= 500 && id < 508) { // (a lifeline item chosen: four at most)
-        const std::vector<VsBoost> table = vsBoostTable();
-        if (id - 500 >= int(table.size())) return;
-        vs.boostFocus = table[size_t(id - 500)].id;
-        if (vs.boosts.size() < 4 && std::find(vs.boosts.begin(), vs.boosts.end(), vs.boostFocus) == vs.boosts.end()) {
-            vs.boosts.push_back(vs.boostFocus);
-            if (vs.boosts.size() == 4) runVsScript("VS_Normal_SelectedFullItem"); // (VsModeMain 3's tap 0xd)
-        }
-    } else if (vs.screen == 3 && id >= 520 && id < 524) {
-        if (id - 520 < int(vs.boosts.size())) vs.boostFocus = vs.boosts[size_t(id - 520)], vs.boosts.erase(vs.boosts.begin() + (id - 520));
     } else if (vs.screen == 8 && id >= 700) {
         const int k = id - 700;
         if (k != vs.row) vs.row = k;
@@ -6641,6 +6768,7 @@ void Viewer::chooseVs(int id) {
     else if (vs.screen == 3 && id >= 100) {
         const int k = id - 100;
         if (k < 0 || k >= int(vs.rows.size())) return;
+        vs.medals = false;
         if (k != vs.row) {
             vs.row = k;
             return;
@@ -6688,6 +6816,7 @@ void Viewer::vsAnswered() {
     if (ask == 1) {
         const int r = game.cr3Db->beginVSTournament(game, vs.chosen, vs.boosts, std::time(nullptr));
         SDL_Log("vs: tournament %d begun -> %d", game.cr3Db->vsTournaments()[size_t(vs.chosen)].id, r);
+        if (r == cr3::kDbNoCoins) vs.told = menuAnnounce(0x100), vs.toldSince = 0; // (the coins spent since they were chosen)
         if (r != cr3::kDbOk) return;
         game.cr3Db->pickWildcard();
         vs.battle = 0, vs.lost = false, vs.result = false, vs.drops.clear(); // (AcquireDrop: the tournament's drops from its first battle)
@@ -6727,7 +6856,7 @@ bool Viewer::vsClick(float fx, float fy) {
 bool Viewer::vsShoulder(bool right) {
     if (cr3Camp.stage || vs.screen != 4 || vs.ask || !vs.told.empty() || vs.rows.empty()) return false;
     const int to = std::clamp(vs.row + (right ? 1 : -1), 0, int(vs.rows.size()) - 1);
-    if (to != vs.row) {
+    if (to != vs.row && !vsRowLocked(to)) {
         vs.row = to, vs.chosen = vs.rows[size_t(to)], vs.since = 0;
         audio.playSe("com_003", false);
         SDL_Log("vs: tournament detail %d", to);
@@ -6809,6 +6938,7 @@ bool Viewer::vsKey(SDL_Keycode key) {
         else if (key == SDLK_ESCAPE || key == SDLK_BACKSPACE) chooseVs(-1);
         return true;
     }
+    if (vs.screen == 3 && vs.medals && vsMedalKey(key)) return true;
     if (vs.screen == 3 && key >= SDLK_1 && key <= SDLK_8) return chooseVs(500 + int(key - SDLK_1)), true; // (1 .. 8: a lifeline item)
     if (vs.screen == 6) return enter ? tapVsScore() : true;
     if (vitaButtons() && (vs.screen == 1 || vs.screen == 2)) {
@@ -6834,7 +6964,18 @@ bool Viewer::vsKey(SDL_Keycode key) {
         chooseVs(100 + vs.row);
         if (vs.screen == 4) chooseVs(200);
     }
-    else if (vs.screen == 3 && vitaButtons() && key == SDLK_LEFT) chooseVs(-1);
+    else if (vs.screen == 3 && vitaButtons() && key == SDLK_LEFT) { // (VsModeListMenu 0x8126adba: over to the lifeline items)
+        const std::vector<VsBoost> table = vsBoostTable();
+        if (table.empty()) return true;
+        vs.medals = true;
+        if (!vs.medalChosen) // (not on one that is hidden)
+            for (int k = 0; k < int(table.size()) && std::find(vs.boosts.begin(), vs.boosts.end(), table[size_t(vs.medalFocus)].id) != vs.boosts.end(); ++k)
+                vs.medalFocus = k;
+        if (vs.medalChosen && vs.medalFocus >= int(vs.boosts.size())) vs.medalChosen = false, vs.medalFocus = 0;
+        vs.boostFocus = vs.medalChosen ? vs.boosts[size_t(vs.medalFocus)] : table[size_t(vs.medalFocus)].id;
+        audio.playSe("com_002", false);
+        SDL_Log("vs: the cursor on %s item %d", vs.medalChosen ? "chosen" : "lifeline", vs.boostFocus);
+    }
     else if (vs.screen == 4 && enter) chooseVs(200);
     else if (vs.screen == 7 && enter) chooseVs(300);
     return true;

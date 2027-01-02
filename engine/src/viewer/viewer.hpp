@@ -4458,6 +4458,10 @@ struct Viewer {
         // (8 the Sp Shop, 9 the tournament's results - then 7 its prizes)
         std::vector<int> boosts; // (the lifeline items chosen: vsboostitems ids, four at most)
         int boostFocus = 0;      // (the last touched: its name shown)
+        // (the Vita's cursor over them - VsModeMenu +0x2fc on, +0x300 its place, +0x304 on the chosen row: Left from the list,
+        // Right past the row's end back to it)
+        bool medals = false, medalChosen = false;
+        int medalFocus = 0;
         int wildChosen[3] = {-1, -1, -1}; // (each battle's wildcard: wildcards() indices)
         bool wildOpen = false;   // (the battle's wildcards up)
         float wildAt = 0;
@@ -4648,6 +4652,13 @@ struct Viewer {
     std::vector<VsBoost> vsBoostTable();
     std::string vsBoostName(int id);
     int vsBoostCost();
+    bool vsBoostAffordable(const VsBoost& b); // (one held, or the coins for it on top of the chosen ones')
+    void vsBoostPick(int k);                  // (the k-th of the eight chosen - TouchGestureTap 0xb648d0)
+    bool vsMedalKey(SDL_Keycode key);         // (the cursor's keys over the lifeline items: 0x81272806)
+    // VsModeListMenu::Update (0xb5bddc): while the tutorial waits for four lifeline items (flag 3618) no tournament starts
+    // without them; tournament 1, already fought, not again before its end (flag 3620)
+    bool vsRowLocked(int row) const;
+    void vsRowUnlocked(); // (the cursor off a locked one, on the first that is not)
     int vsBoostBonusPercent(int n);
     void drawVsBoosts(int w, int h, const Mat4& view);
     void drawVsListFooter(int w, int h, const Mat4& view);

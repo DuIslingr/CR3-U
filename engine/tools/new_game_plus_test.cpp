@@ -138,6 +138,25 @@ int main() {
                   target.goodsButtons.empty() && target.gimmickShown.empty() && target.brokenRocks.empty() &&
                   target.popPoint2.empty() && target.encountEnable && !target.next.title && target.next.battle == -1,
               "Field/script state leaked");
+        { // the VS tutorial's free lifeline items: two of each, once, and never a lesson without any
+            const std::vector<int> ids = {1, 2, 3, 4, 5, 6, 7, 8};
+            cr3::GameState g;
+            check(!g.giveLifelineItems(ids, 2, 99) && g.cr3Vs.boosts.empty(), "Lifeline items given before their lesson");
+            g.setFlag(3508, true);
+            g.cr3Vs.boosts[3] = 98;
+            check(g.giveLifelineItems(ids, 2, 99) && g.cr3Vs.boosts[1] == 2 && g.cr3Vs.boosts[8] == 2 && g.cr3Vs.boosts[3] == 99,
+                  "The lesson's lifeline items not given");
+            cr3::GameState h;
+            check(h.load(g.save()) && h.cr3Vs.lifelineGiven && !h.giveLifelineItems(ids, 2, 99) && h.cr3Vs.boosts == g.cr3Vs.boosts,
+                  "Lifeline items given again after loading");
+            h.cr3Vs.boosts.clear();
+            check(h.giveLifelineItems(ids, 2, 99), "The lesson left without lifeline items");
+            h.setFlag(3509, true), h.cr3Vs.boosts.clear();
+            check(!h.giveLifelineItems(ids, 2, 99), "Used lifeline items given back after the lesson");
+            cr3::GameState old; // (a save from before this fix, past the lesson)
+            old.setFlag(3508, true), old.setFlag(3509, true);
+            check(old.giveLifelineItems(ids, 2, 99) && !old.giveLifelineItems(ids, 2, 99), "An older save's lifeline items");
+        }
         cr3::GameState loaded;
         check(loaded.load(target.save({{"area", "t0108"}})) && loaded.save() == target.save(), "NG+ save round trip failed");
         loaded.setFlag(6016, true);

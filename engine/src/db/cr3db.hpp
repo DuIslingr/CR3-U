@@ -92,6 +92,7 @@ struct Cr3Vs {
     int season = -1, seasonPoints = 0, seasonCount = 0, seasonLevel = 0;
     bool seasonDrop = false; // (be4: this tournament may drop the season's item - season_prob, or the bonus boost)
     std::map<int, int> boosts; // (c00 ..: vsboostitems _id -> how many held, VS_BOOST_ITEM_COUNT_MAX at most)
+    bool lifelineGiven = false; // (CR3-U's: the tutorial's two of each given - GameState::giveLifelineItems)
     // the tournament (c68 ..): playing, its battles won, its prize given, the last of each mode
     bool playing = false, rewarded = false;
     int battles = 0, last[2] = {-1, -1};

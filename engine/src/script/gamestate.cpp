@@ -622,6 +622,22 @@ bool GameState::makeNewGamePlus(GameState& out, std::string* error) const {
     return true;
 }
 
+bool GameState::lifelineItemsDue() const {
+    if (!flag(3508)) return false; // (s910_t01_00705's: the lesson that announces them)
+    if (!cr3Vs.lifelineGiven) return true;
+    if (flag(3509)) return false; // (s910_t01_00706's: four chosen - the lesson over)
+    for (const auto& [id, n] : cr3Vs.boosts)
+        if (n > 0) return false;
+    return true; // (the lesson goes on only with four chosen: never left without any)
+}
+
+bool GameState::giveLifelineItems(const std::vector<int>& ids, int each, int most) {
+    if (ids.empty() || !lifelineItemsDue()) return false;
+    for (const int id : ids) cr3Vs.boosts[id] = std::clamp(cr3Vs.boosts[id] + each, 0, most);
+    cr3Vs.lifelineGiven = true;
+    return true;
+}
+
 std::string GameState::save(const std::map<std::string, std::string>& extra) const {
     std::ostringstream o;
     o << "CR3-U save 1\n";
@@ -714,6 +730,7 @@ std::string GameState::save(const std::map<std::string, std::string>& extra) con
     o << "cr3vsboosts";
     for (const auto& [id, n] : v.boosts) o << ' ' << id << ' ' << n;
     o << '\n';
+    if (v.lifelineGiven) o << "cr3vslifeline 1\n";
     o << "cr3vscleared";
     for (int id : v.cleared) o << ' ' << id;
     o << '\n';
@@ -936,6 +953,10 @@ bool GameState::parse(const std::string& text, std::map<std::string, std::string
             v.missionCleared = mc != 0, v.seasonDrop = sd != 0, v.playing = pl != 0, v.rewarded = rw != 0;
         } else if (key == "cr3vsboosts") {
             for (int id, n; l >> id >> n;) cr3Vs.boosts[id] = n;
+        } else if (key == "cr3vslifeline") {
+            int given = 0;
+            l >> given;
+            cr3Vs.lifelineGiven = given != 0;
         } else if (key == "cr3vscleared") {
             for (int id; l >> id;) cr3Vs.cleared.insert(id);
         } else if (key == "cr3mp") {

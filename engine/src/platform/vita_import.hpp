@@ -810,6 +810,7 @@ inline std::string thirdGame(const Json &d) {
       << d["vs_prev_special_tournament"].n(-1) << "\ncr3vsboosts";
     for (const Json &x : v["items"].array)
         o << ' ' << x["masterId"].n() << ' ' << x["count"].n();
+    o << "\ncr3vslifeline 1"; // (the original's own counts: the tutorial's are in them)
     o << "\ncr3vscleared";
     numbers(o, v["completed"]);
     o << "\ncr3records";

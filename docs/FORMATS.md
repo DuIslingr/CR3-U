@@ -1054,6 +1054,13 @@ results, the prizes, back to B.
   effect for the battle (110 critical +50/256 - kind 44, 111 the four stats x1.5, 112 MP cost x0.5 -
   kind 129, 113 the score's bonus +10 - kind 130, 115 30% HP a turn, 116 damage taken x0.5, 117 rare
   drops); type 1 (79, Format) cures the party's passing effects at each turn's end.
+- The lifeline lesson (vs.nut's `s910_t01_00705`, flag 3508): its "8 Lifeline Items x2" is only a
+  message (`ItemGet_Msg(500107, 0)` - no `GetItem`); the original's server kept the counts. CR3-U
+  gives two of each once flag 3508 is on, once a save (`cr3vslifeline` - an older save past the
+  lesson gets them too). Until four are chosen (flag 3618 - `VsModeListMenu::Update` 0xb5bddc) no
+  tournament can be entered, and tournament 1 not again before the tutorial's end (flag 3620): dimmed,
+  `com_004`. An item neither held nor affordable is at 0.5 and refused (`com_004`; CR3-U also tells
+  0x100, "not enough coins").
 - Wildcards (BtlSysStateSelect::phaseOpenWildCard, at each VS battle's start before the first turn):
   the five picked (PickWildcard) as WildCardMenu's cards - `VsWildNull` (`_in`), `VsWildTouch` 1.86
   apart, each `w_card_default` with `w_card_<id>` on its `picture` material (4.6 x) and its bonus on
