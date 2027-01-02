@@ -1,28 +1,21 @@
-# CR3-U v0.8.6
+# CR3-U v0.8.7
 
-Fixes for what was reported after v0.8.5 in [#23](https://github.com/DuIslingr/CR3-U/issues/23): Chinese text cut off at
-the bottom, and a bright streak of light on the grass. Since
-[v0.8.5](https://github.com/DuIslingr/CR3-U/releases/tag/v0.8.5); everything in its notes still applies.
+Fixes the Modern Colosseum's tutorial, where you could get stuck at the lifeline items. Since
+[v0.8.6](https://github.com/DuIslingr/CR3-U/releases/tag/v0.8.6); everything in its notes still applies.
 
 ## Fixed
 
 With any copy of the game:
 
-- **Effects meant for the whole screen are on the screen.** The sunbeams outside the house lay on the grass as a
-  small bright streak; they now fall across the picture from the top left corner. The detector's "SEARCH" sweep and the
-  red "ERROR" of a blocked warp were drawn out of sight; both now show.
-
-Playing with the Chinese translation for the Vita:
-
-- **The text is drawn in the translation's own font**, whole. CR3-U took an empty stand-in from its font file, so the
-  text came out in the device's font with the bottom of every line cut off.
-
-## New
-
-- **The Simplified Chinese fan translation is a language of its own**, as the English and Spanish ones are: *简体中文* in
-  Options > Other > Language, together with the others if you have them. CR3-U took it for the English one before. It
-  goes into `translation/zh/` (one the setup has put into `translation/en/` keeps working), or can be patched into the
-  Vita copy itself. With Menu Language on *Auto*, CR3-U's own menus are in Chinese with it.
+- **The colosseum tutorial's free lifeline items arrive.** The host announced two of each, but you never got them, and
+  without enough coins the next battle wouldn't start. If you're stuck there, or played past it without them, update
+  and open the colosseum again: you get them then.
+- **Too few coins for a lifeline item is no longer silent.** The item is dimmed, and choosing it says so.
+- **A controller can choose lifeline items.** In the list of battles, Left moves to the items; the confirm button
+  chooses one or puts it back, and Right past the last one returns to the battles. Left closed the list before; the
+  back button still does.
+- **The lesson can't be skipped by accident.** As in the original, no battle starts there until four items are chosen,
+  and the first battle can't be fought again until the tutorial is over.
 
 ## Downloads
 
